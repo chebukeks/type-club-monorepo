@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { createPortal } from "react-dom";
+import { ShortcutSettings } from "./ShortcutSettings";
 import { useEditor } from "../context/EditorContext";
 import {
   Palette,
@@ -1446,25 +1447,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
               )}
 
               {/* TAB: KEYBOARD SHORTCUTS */}
-              {activeTab === "shortcuts" && (
-                <div
-                  className="flex-1 flex flex-col items-center justify-center text-center rounded-xl bg-[var(--bg-surface)] select-none"
-                  style={{ padding: "24px" }}
-                >
-                  <div
-                    className="rounded-full bg-[var(--bg-base)] flex items-center justify-center text-[var(--accent)] shadow-xs"
-                    style={{ width: "40px", height: "40px", marginBottom: "12px" }}
-                  >
-                    <Sparkles size={18} />
-                  </div>
-                  <h4 className="text-sm font-medium text-[var(--text-primary)] mb-1">
-                    {t("settings.comingSoon")}
-                  </h4>
-                  <p className="text-xs text-[var(--text-muted)]" style={{ maxWidth: "280px" }}>
-                    {t("settings.comingSoonDesc")}
-                  </p>
-                </div>
-              )}
+              {activeTab === "shortcuts" && <ShortcutSettings />}
             </div>
           </div>
         </div>

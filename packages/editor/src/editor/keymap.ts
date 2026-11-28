@@ -579,27 +579,9 @@ const selectAllInCodeBlock: Command = (state, dispatch) => {
   return false
 }
 
-/** Кастомные горячие клавиши */
-const customKeymap = keymap({
+const editKeys = {
   // Выделение всего текста внутри блока кода
   'Mod-a': selectAllInCodeBlock,
-
-  // Форматирование
-  'Mod-b': toggleMark(schema.marks.strong),
-  'Mod-i': toggleMark(schema.marks.em),
-  'Mod-e': toggleMark(schema.marks.code),
-  'Mod-Shift-x': toggleMark(schema.marks.s),
-  'Mod-Shift-h': toggleMark(schema.marks.highlight),
-  'Mod-Shift-.': wrapIn(schema.nodes.blockquote),
-
-  // Уровни заголовков
-  'Mod-1': setHeadingLevel(1),
-  'Mod-2': setHeadingLevel(2),
-  'Mod-3': setHeadingLevel(3),
-  'Mod-4': setHeadingLevel(4),
-  'Mod-5': setHeadingLevel(5),
-  'Mod-6': setHeadingLevel(6),
-
 
   // Умный Enter: цепочка команд (первая вернувшая true перехватывает событие)
   'Enter': chainCommands(
@@ -626,14 +608,26 @@ const customKeymap = keymap({
   'Tab': chainCommands(indentInCode(), sinkListItem(schema.nodes.list_item)),
 
   'Shift-Tab': chainCommands(indentInCode(true), liftListItem(schema.nodes.list_item)),
+}
 
-  // Undo/Redo
-  'Mod-z': chainCommands(pmUndo, yUndo),
-  'Mod-Shift-z': chainCommands(pmRedo, yRedo),
-  'Mod-y': chainCommands(pmRedo, yRedo),
+export const editorShortcutCommands = {
+  bold: toggleMark(schema.marks.strong),
+  italic: toggleMark(schema.marks.em),
+  inlineCode: toggleMark(schema.marks.code),
+  strike: toggleMark(schema.marks.s),
+  highlight: toggleMark(schema.marks.highlight),
+  quote: wrapIn(schema.nodes.blockquote),
+  heading1: setHeadingLevel(1),
+  heading2: setHeadingLevel(2),
+  heading3: setHeadingLevel(3),
+  heading4: setHeadingLevel(4),
+  heading5: setHeadingLevel(5),
+  heading6: setHeadingLevel(6),
+  undo: chainCommands(pmUndo, yUndo),
+  redo: chainCommands(pmRedo, yRedo),
+  redoAlternate: chainCommands(pmRedo, yRedo),
 
-  // Suggestion Note (Ctrl+Q)
-  'Mod-q': (state, dispatch) => {
+  note: ((state, dispatch) => {
     if (!state.schema.nodes.suggestion_note) return false;
     if (dispatch) {
       if (typeof window !== "undefined") {
@@ -641,8 +635,29 @@ const customKeymap = keymap({
       }
     }
     return true;
-  },
+  }) as Command,
+}
+
+const customKeymap = keymap({
+  ...editKeys,
+  'Mod-b': editorShortcutCommands.bold,
+  'Mod-i': editorShortcutCommands.italic,
+  'Mod-e': editorShortcutCommands.inlineCode,
+  'Mod-Shift-x': editorShortcutCommands.strike,
+  'Mod-Shift-h': editorShortcutCommands.highlight,
+  'Mod-Shift-.': editorShortcutCommands.quote,
+  'Mod-1': editorShortcutCommands.heading1,
+  'Mod-2': editorShortcutCommands.heading2,
+  'Mod-3': editorShortcutCommands.heading3,
+  'Mod-4': editorShortcutCommands.heading4,
+  'Mod-5': editorShortcutCommands.heading5,
+  'Mod-6': editorShortcutCommands.heading6,
+  'Mod-z': editorShortcutCommands.undo,
+  'Mod-Shift-z': editorShortcutCommands.redo,
+  'Mod-y': editorShortcutCommands.redoAlternate,
+  'Mod-q': editorShortcutCommands.note,
 })
+const editKeymap = keymap(editKeys)
 
 // Команда: оборачивание выделенного текста в пару скобок/кавычек (#38)
 function wrapSelection(open: string, close: string): Command {
@@ -678,8 +693,8 @@ const bracketKeymap = keymap({
 const baseKeys = keymap(baseKeymap)
 
 /** Все клавиатурные плагины в правильном порядке */
-export function getKeymapPlugins(): Plugin[] {
-  return [customKeymap, bracketKeymap, baseKeys]
+export function getKeymapPlugins(useDefaultCommands = true): Plugin[] {
+  return [useDefaultCommands ? customKeymap : editKeymap, bracketKeymap, baseKeys]
 }
 
 export const undoCommand: Command = chainCommands(pmUndo, yUndo)

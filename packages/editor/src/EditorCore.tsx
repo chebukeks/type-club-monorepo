@@ -109,6 +109,7 @@ export function EditorCore({
   readOnly = false,
   nativeTextAssistance = false,
   onEditorView,
+  useDefaultCommandShortcuts = true,
   onRawTextarea,
   rawSearchMatch,
   interactiveTasks,
@@ -357,7 +358,7 @@ export function EditorCore({
       ? [...historyPlugins, dropCursor(), gapCursor(), syncPlugin, foldingPlugin, interactivePlugin, syntaxHighlightPlugin, typographyPlugin(), focusModePlugin(() => focusModeRef.current || 'none'), tocPlugin((toc, sug) => onTocUpdateRef.current?.(toc, sug)), customColumnResizing({}), selectionTrackingPlugin, ...(interactiveTasks ? [taskProgressPlugin(taskProgressKey, onSaveTask)] : []), ...collabPlugins, ...(extraPlugins || [])]
       : [
           ...suggestionPlugins,
-          ...getKeymapPlugins(),
+          ...getKeymapPlugins(useDefaultCommandShortcuts),
           getInputRulesPlugin(),
           customColumnResizing({}),
           selectionTrackingPlugin,
@@ -424,7 +425,7 @@ export function EditorCore({
       view.destroy();
       viewRef.current = null;
     };
-  }, [editorMode, readOnly, nativeTextAssistance, collaboration, userRole, userId, userNickname, suggestionModeActive, resolveImageSrc, interactiveTasks, taskProgressKey, onSaveTask]);
+  }, [editorMode, readOnly, nativeTextAssistance, collaboration, userRole, userId, userNickname, suggestionModeActive, resolveImageSrc, interactiveTasks, taskProgressKey, onSaveTask, useDefaultCommandShortcuts]);
 
   useEffect(() => {
     const handleFlushSync = () => {

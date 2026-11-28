@@ -8,6 +8,7 @@ export { stripMarkdown } from "./editor/stripMarkdown";
 export { getEditorStyles } from "./editor/editorTheme";
 export {
   getKeymapPlugins,
+  editorShortcutCommands,
   universalExitCommand,
   undoCommand,
   redoCommand,

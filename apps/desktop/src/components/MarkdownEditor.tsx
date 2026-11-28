@@ -1,3 +1,6 @@
+import { editorShortcutCommands } from '@type-club/editor'
+import { runShortcut, useShortcuts } from '../context/ShortcutContext'
+import { eventShortcut, formatBinding, getBinding, shortcuts, type ShortcutId } from '../utils/shortcuts'
 /**
  * MarkdownEditor.tsx — Desktop wrapper around @type-club/editor EditorCore.
  * Adds desktop-specific features: zoom, data URI placeholders, search bar,
@@ -36,6 +39,7 @@ function imageBlobToDataUrl(blob: Blob): Promise<string> {
 }
 
 export function MarkdownEditor() {
+  const { overrides } = useShortcuts()
   const { state, dispatch, setTextZoom, setDocumentZoom, t } = useEditor()
   const [editorView, setEditorView] = useState<EditorView | null>(null)
   const [rawTextarea, setRawTextarea] = useState<HTMLTextAreaElement | null>(null)
@@ -543,41 +547,47 @@ export function MarkdownEditor() {
     return () => window.removeEventListener('wheel', onWheel)
   }, [state.documentZoom, state.textZoom, setDocumentZoom, setTextZoom, showZoomToast])
 
-  // ── Zoom: keyboard shortcuts ──
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const isPlus = e.code === 'Equal' || e.code === 'NumpadAdd'
-      const isMinus = e.code === 'Minus' || e.code === 'NumpadSubtract'
-      const isZero = e.code === 'Digit0' || e.code === 'Numpad0'
-
-      if (e.ctrlKey || e.metaKey) {
-        if (e.code === 'KeyF' && !e.shiftKey && !e.altKey) {
-          e.preventDefault()
-          setShowSearch(s => !s)
-          return
-        }
-        if (!isPlus && !isMinus && !isZero) return
-
-        if (e.altKey && !e.shiftKey) {
-          e.preventDefault()
-          const next = isZero ? 100 : Math.max(50, Math.min(300, state.documentZoom + (isPlus ? 10 : -10)))
-          setDocumentZoom(next)
-          showZoomToast('document', next)
-        } else if (e.shiftKey && !e.altKey) {
-          e.preventDefault()
-          const next = isZero ? 100 : Math.max(50, Math.min(200, state.textZoom + (isPlus ? 10 : -10)))
-          setTextZoom(next)
-          showZoomToast('text', next)
-        } else if (!e.shiftKey && !e.altKey) {
-          e.preventDefault()
-          const pct = isZero ? window.api?.zoomReset?.() : isPlus ? window.api?.zoomIn?.() : window.api?.zoomOut?.()
-          if (pct != null) showZoomToast('app', pct)
-        }
+    const zoomDocument = (delta: number) => {
+      const next = delta ? Math.max(50, Math.min(300, state.documentZoom + delta)) : 100
+      setDocumentZoom(next)
+      showZoomToast('document', next)
+    }
+    const zoomText = (delta: number) => {
+      const next = delta ? Math.max(50, Math.min(200, state.textZoom + delta)) : 100
+      setTextZoom(next)
+      showZoomToast('text', next)
+    }
+    const zoomApp = (delta: number) => {
+      const next = delta === 0 ? window.api.zoomReset() : delta > 0 ? window.api.zoomIn() : window.api.zoomOut()
+      if (next != null) showZoomToast('app', next)
+    }
+    const editorIds = Object.keys(editorShortcutCommands) as (keyof typeof editorShortcutCommands)[]
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (document.documentElement.dataset.shortcutRecording) return
+      if (runShortcut(event, overrides, {
+        search: () => setShowSearch(open => !open),
+        appZoomIn: () => zoomApp(1), appZoomOut: () => zoomApp(-1), appZoomReset: () => zoomApp(0),
+        textZoomIn: () => zoomText(10), textZoomOut: () => zoomText(-10), textZoomReset: () => zoomText(0),
+        documentZoomIn: () => zoomDocument(10), documentZoomOut: () => zoomDocument(-10), documentZoomReset: () => zoomDocument(0),
+      })) {
+        event.stopPropagation()
+        return
+      }
+      if (!editorView?.editable || editorView.isDestroyed || !editorView.hasFocus()) return
+      const binding = eventShortcut(event)
+      const command = editorIds.find(id => getBinding(overrides, id) === binding)
+      if (command || editorIds.some(id => shortcuts[id][2] === binding && !applicationShortcutUses(binding))) {
+        event.preventDefault()
+        event.stopPropagation()
+        if (command) editorShortcutCommands[command](editorView.state, editorView.dispatch, editorView)
       }
     }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [state.textZoom, state.documentZoom, setTextZoom, setDocumentZoom, showZoomToast])
+    const applicationShortcutUses = (binding: string) =>
+      (Object.keys(shortcuts) as ShortcutId[]).some(id => shortcuts[id][0] !== 'editor' && getBinding(overrides, id) === binding)
+    window.addEventListener('keydown', handleKeyDown, true)
+    return () => window.removeEventListener('keydown', handleKeyDown, true)
+  }, [editorView, overrides, state.textZoom, state.documentZoom, setTextZoom, setDocumentZoom, showZoomToast])
 
   const activeTabId = activeTab?.id
   // ── Content handlers ──
@@ -1234,12 +1244,12 @@ export function MarkdownEditor() {
   }
 
   const formatItems = [
-    { label: t('editor.format.bold'), hotkey: 'Ctrl+B', command: 'strong' },
-    { label: t('editor.format.italic'), hotkey: 'Ctrl+I', command: 'em' },
-    { label: t('editor.format.code'), hotkey: 'Ctrl+E', command: 'code' },
-    { label: t('editor.format.strikethrough'), hotkey: 'Ctrl+Shift+X', command: 's' },
-    { label: t('editor.format.highlight'), hotkey: 'Ctrl+Shift+H', command: 'highlight' },
-    { label: t('editor.format.spoiler'), hotkey: 'Ctrl+Shift+S', command: 'spoiler' },
+    { label: t('editor.format.bold'), hotkey: formatBinding(getBinding(overrides, 'bold')), command: 'strong' },
+    { label: t('editor.format.italic'), hotkey: formatBinding(getBinding(overrides, 'italic')), command: 'em' },
+    { label: t('editor.format.code'), hotkey: formatBinding(getBinding(overrides, 'inlineCode')), command: 'code' },
+    { label: t('editor.format.strikethrough'), hotkey: formatBinding(getBinding(overrides, 'strike')), command: 's' },
+    { label: t('editor.format.highlight'), hotkey: formatBinding(getBinding(overrides, 'highlight')), command: 'highlight' },
+    { label: t('editor.format.spoiler'), hotkey: '', command: 'spoiler' },
   ]
 
   const sep = <div className="border-t border-[var(--border-default)] my-1 mx-1.5 opacity-80" />
@@ -1384,6 +1394,7 @@ export function MarkdownEditor() {
         content={state.editorMode === 'raw' ? (rawContent ?? content) : content}
         editorMode={state.editorMode}
         onChange={state.editorMode === 'raw' ? handleRawChange : handleChange}
+        useDefaultCommandShortcuts={false}
         textZoom={state.textZoom}
         documentZoom={state.documentZoom}
         readOnly={isReadOnly}
@@ -1499,7 +1510,7 @@ export function MarkdownEditor() {
           {isSuggestionActive && (
             <>
               {sep}
-              {ctxMenuItem(t('editor.menu.createNote'), 'Ctrl+Q', () => {
+              {ctxMenuItem(t('editor.menu.createNote'), formatBinding(getBinding(overrides, 'note')), () => {
                 closeCtxMenu()
                 setShowAddNoteModal(true)
               })}

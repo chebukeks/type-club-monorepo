@@ -5,6 +5,7 @@
  */
 import { useState, useRef, useEffect, useCallback } from 'react'
 import { EditorProvider, useEditor } from './context/EditorContext'
+import { ShortcutProvider } from './context/ShortcutContext'
 import { TitleBar } from './components/TitleBar'
 import { Sidebar } from './components/Sidebar'
 import { TabBar } from './components/TabBar'
@@ -109,7 +110,7 @@ function AppLayout() {
 function App() {
   return (
     <EditorProvider>
-      <AppLayout />
+      <ShortcutProvider><AppLayout /></ShortcutProvider>
     </EditorProvider>
   )
 }

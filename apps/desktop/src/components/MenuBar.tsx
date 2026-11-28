@@ -1,6 +1,8 @@
 import { ExportModal } from './ExportModal'
 import { useState, useRef, useEffect } from 'react'
 import { ChevronRight } from 'lucide-react'
+import { runShortcut, useShortcuts } from '../context/ShortcutContext'
+import { formatBinding, getBinding } from '../utils/shortcuts'
 import { useEditor } from '../context/EditorContext'
 import { Locale } from '@type-club/editor'
 import type { Tab, ThemeMode, FocusMode } from '../types'
@@ -67,6 +69,7 @@ function AnimatedMenu({
 }
 
 export function MenuBar() {
+  const { overrides } = useShortcuts()
   const {
     state, dispatch,
     saveActiveFile, openFolder, openFile,
@@ -101,60 +104,37 @@ export function MenuBar() {
 
   // Глобальные горячие клавиши
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const ctrl = e.ctrlKey || e.metaKey
-      const shift = e.shiftKey
-      const code = e.code // физическая клавиша — не зависит от раскладки
-
-      if (ctrl && !shift && code === 'KeyS') { e.preventDefault(); saveActiveFile() }
-      else if (ctrl && shift && code === 'KeyS') { e.preventDefault(); saveActiveFileAs() }
-      else if (ctrl && !shift && code === 'KeyO') { e.preventDefault(); openFileViaDialog() }
-      else if (ctrl && shift && code === 'KeyO') { e.preventDefault(); openFolder() }
-      else if (ctrl && shift && code === 'KeyB') { e.preventDefault(); toggleSidebar() }
-      else if (ctrl && !shift && code === 'KeyN') {
-        e.preventDefault()
-        if (folderPath) {
-          startCreating('file')
-        } else {
-          dispatch({
-            type: 'CREATE_DRAFT_TAB',
-            payload: {
-              content: '',
-              fileName: state.language === 'ru' ? 'Без названия' : 'Untitled',
-            },
-          })
-        }
-      }
-      else if (ctrl && shift && code === 'KeyN') {
-        e.preventDefault()
-        if (folderPath) startCreating('folder')
-      }
-      else if (e.code === 'F5') {
-        e.preventDefault()
-        if (activeTabId) refreshTab(activeTabId)
-      }
-      else if (e.code === 'F2') {
-        if (activeTab) {
-          e.preventDefault()
-          startRenaming(activeTab.filePath, 'file')
-        }
-      }
-      // Ctrl+Tab / Ctrl+Shift+Tab — переключение между вкладками
-      else if (ctrl && e.key === 'Tab') {
-        e.preventDefault()
-        const { tabs } = state
-        if (tabs.length < 2) return
-        const currentIndex = tabs.findIndex(t => t.id === activeTabId)
-        if (currentIndex === -1) return
-        const nextIndex = shift
-          ? (currentIndex - 1 + tabs.length) % tabs.length
-          : (currentIndex + 1) % tabs.length
-        dispatch({ type: 'SET_ACTIVE_TAB', payload: { tabId: tabs[nextIndex].id } })
-      }
+    const switchTab = (step: number) => {
+      if (tabs.length < 2) return
+      const index = tabs.findIndex(tab => tab.id === activeTabId)
+      if (index === -1) return
+      const next = tabs[(index + step + tabs.length) % tabs.length]
+      dispatch({ type: 'SET_ACTIVE_TAB', payload: { tabId: next.id } })
     }
-    document.addEventListener('keydown', handleKeyDown)
-    return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [saveActiveFile, saveActiveFileAs, openFileViaDialog, openFolder, folderPath, dispatch, activeTabId, activeTab, refreshTab, startRenaming, startCreating, state])
+    const handleKeyDown = (event: KeyboardEvent) => {
+      runShortcut(event, overrides, {
+        save: saveActiveFile,
+        saveAs: saveActiveFileAs,
+        openFile: openFileViaDialog,
+        openFolder,
+        sidebar: toggleSidebar,
+        newFile: () => {
+          if (folderPath) startCreating('file')
+          else dispatch({
+            type: 'CREATE_DRAFT_TAB',
+            payload: { content: '', fileName: language === 'ru' ? 'Без названия' : 'Untitled' },
+          })
+        },
+        newFolder: () => { if (folderPath) startCreating('folder') },
+        refresh: () => { if (activeTabId) refreshTab(activeTabId) },
+        rename: () => { if (activeTab) startRenaming(activeTab.filePath, 'file') },
+        nextTab: () => switchTab(1),
+        previousTab: () => switchTab(-1),
+      })
+    }
+    document.addEventListener('keydown', handleKeyDown, true)
+    return () => document.removeEventListener('keydown', handleKeyDown, true)
+  }, [saveActiveFile, saveActiveFileAs, openFileViaDialog, openFolder, folderPath, dispatch, activeTabId, activeTab, refreshTab, startRenaming, startCreating, tabs, language, toggleSidebar, overrides])
 
   const closeMenu = () => { setOpenMenu(null); setSubmenu(null) }
   const toggleMenu = (name: string) => {
@@ -244,20 +224,20 @@ export function MenuBar() {
         <button onClick={() => toggleMenu('file')} className={menuBtnCls('file')} style={{ padding: '2px 12px' }}>{t('menu.file')}</button>
         <AnimatedMenu isOpen={openMenu === 'file'} className="absolute top-full left-0 mt-1 min-w-[240px] w-max py-1 bg-[var(--bg-elevated)] backdrop-blur-xl border border-[var(--border-strong)] rounded-xl shadow-2xl z-50">
           <div className={itemCls(true)} onClick={handleCreateFile}>
-            <span>{t('menu.file.newFile')}</span><span className="text-[11px] text-[var(--text-dim)]">Ctrl+N</span>
+            <span>{t('menu.file.newFile')}</span><span className="text-[11px] text-[var(--text-dim)]">{formatBinding(getBinding(overrides, 'newFile'))}</span>
           </div>
           <div className={itemCls(!!folderPath)} onClick={folderPath ? handleCreateFolder : undefined}>
-            <span>{t('menu.file.newFolder')}</span><span className="text-[11px] text-[var(--text-dim)]">Ctrl+Shift+N</span>
+            <span>{t('menu.file.newFolder')}</span><span className="text-[11px] text-[var(--text-dim)]">{formatBinding(getBinding(overrides, 'newFolder'))}</span>
           </div>
           {sep}
           <div className={itemCls(true)} onClick={handleOpenFile}>
-            <span>{t('menu.file.openFile')}</span><span className="text-[11px] text-[var(--text-dim)]">Ctrl+O</span>
+            <span>{t('menu.file.openFile')}</span><span className="text-[11px] text-[var(--text-dim)]">{formatBinding(getBinding(overrides, 'openFile'))}</span>
           </div>
           <div className={itemCls(true)} onClick={handleImport}>
             <span>{t('menu.file.import')}</span>
           </div>
           <div className={itemCls(true)} onClick={handleOpenFolder}>
-            <span>{t('menu.file.openFolder')}</span><span className="text-[11px] text-[var(--text-dim)]">Ctrl+Shift+O</span>
+            <span>{t('menu.file.openFolder')}</span><span className="text-[11px] text-[var(--text-dim)]">{formatBinding(getBinding(overrides, 'openFolder'))}</span>
           </div>
           {sep}
           {/* Недавние файлы */}
@@ -336,10 +316,10 @@ export function MenuBar() {
           </div>
           {sep}
           <div className={itemCls(!!activeTabId)} onClick={activeTabId ? handleSave : undefined}>
-            <span>{t('menu.file.save')}</span><span className="text-[11px] text-[var(--text-dim)]">Ctrl+S</span>
+            <span>{t('menu.file.save')}</span><span className="text-[11px] text-[var(--text-dim)]">{formatBinding(getBinding(overrides, 'save'))}</span>
           </div>
           <div className={itemCls(!!activeTabId)} onClick={activeTabId ? handleSaveAs : undefined}>
-            <span>{t('menu.file.saveAs')}</span><span className="text-[11px] text-[var(--text-dim)]">Ctrl+Shift+S</span>
+            <span>{t('menu.file.saveAs')}</span><span className="text-[11px] text-[var(--text-dim)]">{formatBinding(getBinding(overrides, 'saveAs'))}</span>
           </div>
           {sep}
           <div className={itemCls(!!activeTabId)} onClick={activeTabId ? handleOpenExportModal : undefined}>
@@ -362,11 +342,11 @@ export function MenuBar() {
         <AnimatedMenu isOpen={openMenu === 'view'} className="absolute top-full left-0 mt-1 min-w-[240px] w-max py-1 bg-[var(--bg-elevated)] backdrop-blur-xl border border-[var(--border-strong)] rounded-xl shadow-2xl z-50">
           {/* Обновить */}
           <div className={itemCls(!!activeTabId)} onClick={activeTabId ? handleRefresh : undefined}>
-            <span>{t('menu.view.refresh')}</span><span className="text-[11px] text-[var(--text-dim)]">F5</span>
+            <span>{t('menu.view.refresh')}</span><span className="text-[11px] text-[var(--text-dim)]">{formatBinding(getBinding(overrides, 'refresh'))}</span>
           </div>
           {/* Боковая панель */}
           <div className={itemCls(true)} onClick={() => { closeMenu(); toggleSidebar() }}>
-            <span>{state.sidebarOpen ? t('menu.view.collapseSidebar') : t('menu.view.expandSidebar')}</span><span className="text-[11px] text-[var(--text-dim)]">Ctrl+Shift+B</span>
+            <span>{state.sidebarOpen ? t('menu.view.collapseSidebar') : t('menu.view.expandSidebar')}</span><span className="text-[11px] text-[var(--text-dim)]">{formatBinding(getBinding(overrides, 'sidebar'))}</span>
           </div>
           {/* Панель вкладок */}
           <div className={itemCls(true)} onClick={() => { closeMenu(); toggleTabBar() }}>

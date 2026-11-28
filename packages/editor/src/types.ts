@@ -32,6 +32,7 @@ export interface EditorProps {
   readOnly?: boolean
   nativeTextAssistance?: boolean
   onEditorView?: (view: EditorView) => void
+  useDefaultCommandShortcuts?: boolean
   onRawTextarea?: (textarea: HTMLTextAreaElement | null) => void
   rawSearchMatch?: { from: number; to: number } | null
   interactiveTasks?: boolean
