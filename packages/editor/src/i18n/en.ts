@@ -42,6 +42,9 @@ export const en = {
   // Menu: View
   'menu.view': 'View',
   'menu.view.refresh': 'Refresh',
+  'files.overwriteExternal': 'The file was changed or removed outside Type Club. Save your version over it?',
+  'files.reloadDiscard': 'Reload the file from disk and discard your unsaved changes?',
+  'files.reloadFailed': 'Could not reload the file. Check whether it still exists and is accessible.',
   'menu.view.collapseSidebar': 'Hide Sidebar',
   'menu.view.expandSidebar': 'Show Sidebar',
   'menu.view.hideTabs': 'Hide Tabs',

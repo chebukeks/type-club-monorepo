@@ -142,7 +142,7 @@ export interface Tab {
   content: string;
   isModified: boolean;
   /** Счётчик для принудительного обновления */
-  refreshCounter: number;
+  diskContent?: string;
   /** Позиция прокрутки (для восстановления при переключении вкладок) */
   scrollTop: number;
   /** Если заполнен — вкладка является онлайн-статьёй с type-club.ru */
@@ -244,9 +244,9 @@ export type AppAction =
   | { type: 'UPDATE_CONTENT'; payload: { tabId: string; content: string } }
   | { type: 'CREATE_DRAFT_TAB'; payload: { content: string; fileName?: string } }
   | { type: 'OPEN_IMPORTED_DOCUMENT'; payload: { fileName: string; content: string } }
-  | { type: 'SAVE_DRAFT_SUCCESS'; payload: { tabId: string; filePath: string; fileName: string } }
+  | { type: 'SAVE_DRAFT_SUCCESS'; payload: { tabId: string; filePath: string; fileName: string; content: string } }
   | { type: 'SET_FILE_TREE'; payload: { folderPath: string; fileTree: FileEntry[] } }
-  | { type: 'MARK_SAVED'; payload: { tabId: string } }
+  | { type: 'MARK_SAVED'; payload: { tabId: string; filePath?: string; content?: string } }
   | { type: 'START_CREATING'; payload: { itemType: 'file' | 'folder', targetPath: string } }
   | { type: 'STOP_CREATING' }
   | { type: 'START_RENAMING'; payload: { path: string; itemType: 'file' | 'folder' } }
@@ -259,7 +259,9 @@ export type AppAction =
   | { type: 'SET_LANGUAGE'; payload: { language: import('@type-club/editor').Locale } }
   | { type: 'SET_TOC_LAYOUT_MODE'; payload: { mode: TocLayoutMode } }
   | { type: 'SET_EDITOR_MODE'; payload: { mode: EditorMode } }
-  | { type: 'REFRESH_TAB'; payload: { tabId: string } }
+  | { type: 'RELOAD_LOCAL_TAB'; payload: { previous: Tab; content: string } }
+  | { type: 'REFRESH_FILE_TREE'; payload: { folderPath: string; fileTree: FileEntry[] } }
+  | { type: 'CLEAR_ONLINE_WORKSPACE' }
   | { type: 'SET_AUTOSAVE'; payload: { enabled: boolean } }
   | { type: 'SET_SHOW_STATS'; payload: { enabled: boolean } }
   | { type: 'SET_WORD_LIMIT'; payload: WordLimit }
@@ -316,7 +318,9 @@ export interface IElectronAPI {
   resolvePath: (...paths: string[]) => string;
   readFile: (filePath: string) => Promise<string>;
   readLocalImageAsDataUrl: (fileUrl: string) => Promise<string>;
-  writeFile: (filePath: string, content: string) => Promise<void>;
+  writeFile: (filePath: string, content: string, expectedContent?: string) => Promise<boolean>;
+  watchWorkspace: (folder: string | null, files: string[]) => Promise<void>;
+  onWorkspaceChanged: (callback: (change: { tree: boolean; files: string[] }) => void) => () => void;
   readDir: (dirPath: string) => Promise<FileEntry[]>;
   exists: (filePath: string) => Promise<boolean>;
   createDir: (dirPath: string) => Promise<void>;

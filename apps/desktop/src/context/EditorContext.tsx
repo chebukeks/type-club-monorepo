@@ -1,9 +1,10 @@
 /**
  * EditorContext.tsx — Централизованное управление состоянием приложения.
  */
-import React, { createContext, useContext, useReducer, useCallback, useEffect, useRef } from 'react'
+import React, { createContext, useContext, useReducer, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import type { AppState, AppAction, FileEntry, ThemeMode, EditorMode, WordLimit, FocusMode, TocLayoutMode, StatsLayoutMode, AppTheme, Tab } from '../types'
-import { articlesApi } from '../api'
+import { articlesApi, getToken } from '../api'
+import { useAuth } from './AuthContext'
 import { Locale, TranslationKey, getTranslation } from '@type-club/editor'
 import { DARK_THEME, LIGHT_THEME, BUILTIN_THEMES, applyThemeToDOM as applyCustomThemeToDOM } from '../utils/themePresets'
 import { suggestFileName } from '../utils/fileUtils'
@@ -77,7 +78,7 @@ function appReducer(state: AppState, action: AppAction): AppState {
         id: crypto.randomUUID(),
         filePath, fileName, content,
         isModified: false,
-        refreshCounter: 0,
+        diskContent: articleId === undefined ? content : undefined,
         scrollTop: 0,
       }
       if (articleId !== undefined) newTab.articleId = articleId
@@ -108,7 +109,7 @@ function appReducer(state: AppState, action: AppAction): AppState {
       return {
         ...state,
         tabs: state.tabs.map((t) =>
-          t.id === tabId ? { ...t, content, isModified: t.articleId ? false : true } : t
+          t.id === tabId ? { ...t, content, isModified: !t.articleId && content !== t.diskContent } : t
         ),
       }
     }
@@ -120,7 +121,6 @@ function appReducer(state: AppState, action: AppAction): AppState {
         fileName: fileName || (state.language === 'ru' ? 'Без названия.md' : 'Untitled.md'),
         content,
         isModified: true,
-        refreshCounter: 0,
         scrollTop: 0,
       }
       return {
@@ -147,7 +147,6 @@ function appReducer(state: AppState, action: AppAction): AppState {
         fileName: fileName || (state.language === 'ru' ? 'Без названия' : 'Untitled'),
         content,
         isModified: true,
-        refreshCounter: 0,
         scrollTop: 0,
         isDraft: true,
       }
@@ -158,13 +157,13 @@ function appReducer(state: AppState, action: AppAction): AppState {
       }
     }
     case 'SAVE_DRAFT_SUCCESS': {
-      const { tabId, filePath, fileName } = action.payload
+      const { tabId, filePath, fileName, content } = action.payload
       const sep = filePath.includes('/') ? '/' : '\\'
       const dirPath = filePath.substring(0, filePath.lastIndexOf(sep))
       return {
         ...state,
         tabs: state.tabs.map((t) =>
-          t.id === tabId ? { ...t, filePath, fileName, isModified: false, isDraft: false } : t
+          t.id === tabId ? { ...t, filePath, fileName, diskContent: content, isModified: t.content !== content, isDraft: false } : t
         ),
         activeExplorerPath: dirPath,
       }
@@ -179,10 +178,15 @@ function appReducer(state: AppState, action: AppAction): AppState {
         pinnedLocalPaths: folderPinned,
       }
     }
-    case 'MARK_SAVED':
+    case 'REFRESH_FILE_TREE':
+      return state.folderPath === action.payload.folderPath ? { ...state, fileTree: action.payload.fileTree } : state
+    case 'MARK_SAVED': {
+      const { tabId, filePath, content } = action.payload
       return { ...state, tabs: state.tabs.map((t) =>
-        t.id === action.payload.tabId ? { ...t, isModified: false } : t
+        t.id !== tabId || (filePath !== undefined && filePath !== t.filePath) ? t
+          : { ...t, diskContent: content ?? t.diskContent, isModified: content !== undefined && t.content !== content }
       )}
+    }
     case 'START_CREATING':
       return { ...state, creating: { type: action.payload.itemType, targetPath: action.payload.targetPath } }
     case 'STOP_CREATING':
@@ -233,10 +237,15 @@ function appReducer(state: AppState, action: AppAction): AppState {
       return { ...state, statsLayoutMode: action.payload.mode }
     case 'SET_EDITOR_MODE':
       return { ...state, editorMode: action.payload.mode }
-    case 'REFRESH_TAB':
-      return { ...state, tabs: state.tabs.map((t) =>
-        t.id === action.payload.tabId ? { ...t, refreshCounter: t.refreshCounter + 1 } : t
-      )}
+    case 'RELOAD_LOCAL_TAB': {
+      const { previous, content } = action.payload
+      return { ...state, tabs: state.tabs.map(tab =>
+        tab.id === previous.id && tab.filePath === previous.filePath &&
+        tab.content === previous.content && tab.diskContent === previous.diskContent &&
+        tab.isModified === previous.isModified
+          ? { ...tab, content, diskContent: content, isModified: false } : tab
+      ) }
+    }
     case 'SET_AUTOSAVE':
       return { ...state, autosave: action.payload.enabled }
     case 'SET_SHOW_STATS':
@@ -275,6 +284,27 @@ function appReducer(state: AppState, action: AppAction): AppState {
       return { ...state, sidebarMode: action.payload.mode }
     case 'SET_ONLINE_ARTICLES':
       return { ...state, onlineArticles: action.payload.articles }
+    case 'CLEAR_ONLINE_WORKSPACE': {
+      const tabs = state.tabs.filter(isLocalTab)
+      const current = tabs.find(tab => tab.id === state.activeTabId)
+      const activeIndex = state.tabs.findIndex(tab => tab.id === state.activeTabId)
+      const next = current ?? state.tabs.slice(activeIndex + 1).find(isLocalTab) ?? tabs[tabs.length - 1]
+      const nextPath = next?.filePath
+      const nextFolder = nextPath && nextPath !== '__draft__'
+        ? nextPath.slice(0, Math.max(nextPath.lastIndexOf('/'), nextPath.lastIndexOf('\\')))
+        : state.folderPath
+      return {
+        ...state,
+        tabs,
+        activeTabId: next?.id ?? null,
+        activeExplorerPath: current ? state.activeExplorerPath : nextFolder,
+        sidebarMode: 'local',
+        onlineArticles: [],
+        collabStatus: 'idle',
+        creating: state.creating?.targetPath === '__online__' ? null : state.creating,
+        renaming: state.renaming?.path.startsWith('__online__/') ? null : state.renaming,
+      }
+    }
     case 'SET_SUGGESTION_MODE':
       return {
         ...state,
@@ -436,8 +466,22 @@ interface EditorContextValue {
 
 const EditorContext = createContext<EditorContextValue | null>(null)
 
+function isLocalTab(tab: Tab) {
+  return tab.articleId == null && !tab.filePath.startsWith('__online__/')
+}
+
 export function EditorProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(appReducer, initialState)
+  const stateRef = useRef(state)
+  stateRef.current = state
+  const userId = useAuth().user?.id
+  const previousUserId = useRef(userId)
+  useLayoutEffect(() => {
+    if (previousUserId.current !== undefined && previousUserId.current !== userId) {
+      dispatch({ type: 'CLEAR_ONLINE_WORKSPACE' })
+    }
+    previousUserId.current = userId
+  }, [userId])
 
   // --- Инициализация темы, языка и autosave при загрузке ---
   useEffect(() => {
@@ -655,6 +699,8 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
 
   // --- Сохранить онлайн-статью ---
   const saveOnlineArticle = useCallback(async (tabId: string) => {
+    const session = getToken()
+    if (!session) return
     const tab = state.tabs.find(t => t.id === tabId)
     if (!tab) return
     try {
@@ -665,6 +711,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
         // Create new
         const slug = tab.fileName.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '')
         const article = await articlesApi.create({ title: tab.fileName, content: tab.content, slug: slug || 'untitled' })
+        if (getToken() !== session) return
         // Update the tab with the server-assigned articleId
         dispatch({
           type: 'OPEN_FILE',
@@ -708,7 +755,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
       if (activeTab?.filePath === '__draft__') {
         dispatch({
           type: 'SAVE_DRAFT_SUCCESS',
-          payload: { tabId: activeTab.id, filePath: result.filePath, fileName },
+          payload: { tabId: activeTab.id, filePath: result.filePath, fileName, content: contentToSave },
         })
       } else {
         dispatch({ type: 'OPEN_FILE', payload: { filePath: result.filePath, fileName, content: contentToSave } })
@@ -716,34 +763,46 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
 
       if (state.folderPath) {
         const fileTree: FileEntry[] = await window.api.readDir(state.folderPath)
-        dispatch({ type: 'SET_FILE_TREE', payload: { folderPath: state.folderPath, fileTree } })
+        dispatch({ type: 'REFRESH_FILE_TREE', payload: { folderPath: state.folderPath, fileTree } })
       }
     } catch (err) {
       console.error('Ошибка сохранения файла как:', err)
     }
   }, [state.tabs, state.activeTabId, state.folderPath, state.language])
 
+  const saveLocalTab = useCallback(async (tab: Tab, automatic: boolean) => {
+    const { id: tabId, filePath, content, diskContent } = tab
+    const saved = await window.api.writeFile(filePath, content, diskContent)
+    if (!saved) {
+      if (automatic || !window.confirm(getTranslation(stateRef.current.language, 'files.overwriteExternal'))) return false
+      await window.api.writeFile(filePath, content)
+    }
+    dispatch({ type: 'MARK_SAVED', payload: { tabId, filePath, content } })
+    return true
+  }, [])
+
   // --- Сохранить ---
-  const saveActiveFile = useCallback(async () => {
+  const saveCurrentTab = useCallback(async (automatic: boolean) => {
     try {
       window.dispatchEvent(new CustomEvent('editor-flush-sync'))
     } catch { /* ignore */ }
-    const activeTab = state.tabs.find((t) => t.id === state.activeTabId)
+    const current = stateRef.current
+    const activeTab = current.tabs.find((t) => t.id === current.activeTabId)
     if (!activeTab || activeTab.filePath === '__draft__') {
-      await saveActiveFileAs()
+      if (!automatic) await saveActiveFileAs()
       return
     }
-    if (activeTab.articleId || activeTab.filePath.startsWith('__online__')) {
+    if (!isLocalTab(activeTab)) {
       await saveOnlineArticle(activeTab.id)
       return
     }
     try {
-      await window.api.writeFile(activeTab.filePath, activeTab.content)
-      dispatch({ type: 'MARK_SAVED', payload: { tabId: activeTab.id } })
+      await saveLocalTab(activeTab, automatic)
     } catch (err) {
       console.error('Ошибка сохранения файла:', err)
     }
-  }, [state.tabs, state.activeTabId, saveOnlineArticle, saveActiveFileAs])
+  }, [saveOnlineArticle, saveActiveFileAs, saveLocalTab])
+  const saveActiveFile = useCallback(() => saveCurrentTab(false), [saveCurrentTab])
 
   // --- Открыть папку ---
   const openFolder = useCallback(async () => {
@@ -799,7 +858,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
       
       if (state.folderPath) {
         const fileTree: FileEntry[] = await window.api.readDir(state.folderPath)
-        dispatch({ type: 'SET_FILE_TREE', payload: { folderPath: state.folderPath, fileTree } })
+        dispatch({ type: 'REFRESH_FILE_TREE', payload: { folderPath: state.folderPath, fileTree } })
       }
       dispatch({ type: 'STOP_CREATING' })
     } catch (err) {
@@ -817,7 +876,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
       
       if (state.folderPath) {
         const fileTree: FileEntry[] = await window.api.readDir(state.folderPath)
-        dispatch({ type: 'SET_FILE_TREE', payload: { folderPath: state.folderPath, fileTree } })
+        dispatch({ type: 'REFRESH_FILE_TREE', payload: { folderPath: state.folderPath, fileTree } })
       }
       dispatch({ type: 'STOP_CREATING' })
     } catch (err) {
@@ -827,13 +886,16 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
   }, [state.folderPath])
 
   // --- Обновить дерево файлов ---
+  const treeRead = useRef(0)
   const refreshFileTree = useCallback(async () => {
-    if (!state.folderPath) return
+    const { folderPath } = stateRef.current
+    if (!folderPath) return
+    const read = ++treeRead.current
     try {
-      const fileTree: FileEntry[] = await window.api.readDir(state.folderPath)
-      dispatch({ type: 'SET_FILE_TREE', payload: { folderPath: state.folderPath, fileTree } })
+      const fileTree = await window.api.readDir(folderPath)
+      if (read === treeRead.current) dispatch({ type: 'REFRESH_FILE_TREE', payload: { folderPath, fileTree } })
     } catch (err) { /* ignore */ }
-  }, [state.folderPath])
+  }, [])
 
   // --- Найти тему по ID ---
   const findThemeById = useCallback((id: string, customList?: AppTheme[]): AppTheme => {
@@ -1004,9 +1066,65 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
     }, 500)
   }, [])
 
-  // --- Обновить вкладку ---
+  const localReads = useRef(new Map<string, { manual: boolean }>())
+  const reloadLocalTab = useCallback(async (previous: Tab, manual = false) => {
+    if (!isLocalTab(previous) || previous.filePath === '__draft__' || (!manual && previous.isModified)) return
+    const language = stateRef.current.language
+    if (!manual && localReads.current.get(previous.id)?.manual) return
+    const request = { manual }
+    localReads.current.set(previous.id, request)
+    try {
+      const content = await window.api.readFile(previous.filePath)
+      if (localReads.current.get(previous.id) !== request) return
+      const current = stateRef.current.tabs.find(tab => tab.id === previous.id)
+      if (!current || current.filePath !== previous.filePath || current.diskContent !== previous.diskContent) return
+      if (content === current.content && !current.isModified) return
+      if (current.isModified && (!manual || (content !== current.content &&
+        !window.confirm(getTranslation(language, 'files.reloadDiscard'))))) return
+      if (stateRef.current.activeTabId === current.id) {
+        window.dispatchEvent(new CustomEvent('editor-flush-sync'))
+      }
+      dispatch({ type: 'RELOAD_LOCAL_TAB', payload: { previous: current, content } })
+    } catch {
+      if (manual && localReads.current.get(previous.id) === request) window.alert(getTranslation(language, 'files.reloadFailed'))
+    } finally {
+      if (localReads.current.get(previous.id) === request) localReads.current.delete(previous.id)
+    }
+  }, [])
+
   const refreshTab = useCallback((tabId: string) => {
-    dispatch({ type: 'REFRESH_TAB', payload: { tabId } })
+    if (stateRef.current.activeTabId === tabId) window.dispatchEvent(new CustomEvent('editor-flush-sync'))
+    const tab = stateRef.current.tabs.find(tab => tab.id === tabId)
+    if (tab) void reloadLocalTab(tab, true)
+  }, [reloadLocalTab])
+
+  const watchedFiles = JSON.stringify([...new Set(state.tabs
+    .filter(tab => isLocalTab(tab) && tab.filePath !== '__draft__')
+    .map(tab => tab.filePath))].sort())
+  useEffect(() => {
+    return window.api.onWorkspaceChanged(({ tree, files }) => {
+      if (tree) void refreshFileTree()
+      const changed = new Set(files)
+      for (const tab of stateRef.current.tabs) {
+        if (changed.has(tab.filePath)) void reloadLocalTab(tab)
+      }
+    })
+  }, [refreshFileTree, reloadLocalTab])
+
+  useEffect(() => {
+    const syncFromDisk = () => {
+      const files: string[] = JSON.parse(watchedFiles)
+      void window.api.watchWorkspace(state.folderPath, files).catch(() => {})
+      void refreshFileTree()
+      for (const tab of stateRef.current.tabs) void reloadLocalTab(tab)
+    }
+    syncFromDisk()
+    window.addEventListener('focus', syncFromDisk)
+    return () => window.removeEventListener('focus', syncFromDisk)
+  }, [state.folderPath, watchedFiles, refreshFileTree, reloadLocalTab])
+
+  useEffect(() => () => {
+    void window.api.watchWorkspace(null, []).catch(() => {})
   }, [])
 
   // --- Установить автосохранение ---
@@ -1172,8 +1290,8 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
   // Автосохранение: debounce 1 сек после последнего изменения
   // ============================================================
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const saveActiveFileRef = useRef(saveActiveFile)
-  saveActiveFileRef.current = saveActiveFile
+  const saveCurrentTabRef = useRef(saveCurrentTab)
+  saveCurrentTabRef.current = saveCurrentTab
   const saveOnlineArticleRef = useRef(saveOnlineArticle)
   saveOnlineArticleRef.current = saveOnlineArticle
 
@@ -1186,7 +1304,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
     if (activeTab?.articleId || activeTab?.filePath === '__draft__') return
 
     autosaveTimerRef.current = setTimeout(() => {
-      saveActiveFileRef.current()
+      void saveCurrentTabRef.current(true)
     }, 1000)
 
     return () => {
@@ -1203,7 +1321,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
         if (tab.articleId) {
           saveOnlineArticleRef.current(tab.id)
         } else if (tab.filePath !== '__draft__') {
-          saveActiveFileRef.current()
+          void saveCurrentTabRef.current(true)
         }
       }
     }
@@ -1223,7 +1341,8 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
             if (prevTab.articleId) {
               await articlesApi.update(prevTab.articleId, { title: prevTab.fileName, content: prevTab.content })
             } else {
-              await window.api.writeFile(prevTab.filePath, prevTab.content)
+              await saveLocalTab(prevTab, true)
+              return
             }
             dispatch({ type: 'MARK_SAVED', payload: { tabId: prevTab.id } })
           } catch (err) { console.error('Ошибка автосохранения при переключении:', err) }
@@ -1231,7 +1350,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
       }
     }
     prevActiveTabIdRef.current = state.activeTabId
-  }, [state.activeTabId, state.autosave, state.tabs])
+  }, [state.activeTabId, state.autosave, state.tabs, saveLocalTab])
 
   // --- Автосохранение онлайн-статей: интервал 20 сек ---
   useEffect(() => {
@@ -1247,8 +1366,6 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
   }, [state.autosave, state.tabs])
 
   // --- Диалог при закрытии окна (#16) ---
-  const stateRef = useRef(state)
-  stateRef.current = state
   useEffect(() => {
     const unsubscribe = window.api.onBeforeClose(async () => {
       const currentState = stateRef.current
@@ -1268,9 +1385,12 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
             } else if (tab.filePath === '__draft__') {
               await saveActiveFileAs()
             } else {
-              await window.api.writeFile(tab.filePath, tab.content)
+              if (!await saveLocalTab(tab, false)) return
             }
-          } catch (err) { console.error('Ошибка сохранения:', err) }
+          } catch (err) {
+            console.error('Ошибка сохранения:', err)
+            return
+          }
         }
         window.api.confirmClose()
       } else if (result === 'discard') {
@@ -1279,7 +1399,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
       // 'cancel' — ничего не делаем, окно не закроется
     })
     return unsubscribe
-  }, [confirmExit, saveActiveFileAs])
+  }, [confirmExit, saveActiveFileAs, saveLocalTab])
 
   // --- Закрытие вкладки с проверкой несохранённых изменений ---
   const closeTab = useCallback(async (tabId: string) => {
@@ -1295,10 +1415,12 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
           if (tab.filePath === '__draft__') {
             await saveActiveFileAs()
           } else {
-            await window.api.writeFile(tab.filePath, tab.content)
-            dispatch({ type: 'MARK_SAVED', payload: { tabId: tab.id } })
+            if (!await saveLocalTab(tab, false)) return
           }
-        } catch (err) { console.error('Ошибка сохранения:', err) }
+        } catch (err) {
+          console.error('Ошибка сохранения:', err)
+          return
+        }
         dispatch({ type: 'CLOSE_TAB', payload: { tabId } })
       } else if (result === 'discard') {
         dispatch({ type: 'CLOSE_TAB', payload: { tabId } })
@@ -1306,20 +1428,25 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
     } else {
       dispatch({ type: 'CLOSE_TAB', payload: { tabId } })
     }
-  }, [state.tabs, confirmExit, saveActiveFileAs])
+  }, [state.tabs, confirmExit, saveActiveFileAs, saveLocalTab])
 
   // ============================================================
   // Online articles
   // ============================================================
 
   const fetchOnlineArticles = useCallback(async () => {
+    const session = getToken()
+    if (!session) return
     try {
       const articles = await articlesApi.myListPaged({ page: 1, size: 100, roles: ['author', 'co_author', 'editor'] })
+      if (getToken() !== session) return
       dispatch({ type: 'SET_ONLINE_ARTICLES', payload: { articles: articles || [] } })
     } catch (err) { console.error('Ошибка загрузки статей:', err) }
   }, [])
 
   const openOnlineArticle = useCallback(async (id: number) => {
+    const session = getToken()
+    if (!session) return
     try {
       // Check if already open
       const existing = state.tabs.find(t => t.articleId === id)
@@ -1328,6 +1455,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
         return
       }
       const article = await articlesApi.get(id)
+      if (getToken() !== session) return
       dispatch({
         type: 'OPEN_FILE',
         payload: {
@@ -1386,6 +1514,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
   }, [state.tabs])
 
   const setSidebarMode = useCallback((mode: 'local' | 'online') => {
+    if (mode === 'online' && !getToken()) return
     dispatch({ type: 'SET_SIDEBAR_MODE', payload: { mode } })
     if (mode === 'online') {
       fetchOnlineArticles()
@@ -1443,6 +1572,8 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   const createOnlineArticle = useCallback(async (title: string) => {
+    const session = getToken()
+    if (!session) return
     try {
       const baseSlug = title.toLowerCase().replace(/[^a-z0-9а-яё-]+/gi, '-').replace(/^-|-$/g, '') || 'untitled'
       const slug = `${baseSlug}-${Date.now().toString(36)}`
@@ -1451,7 +1582,9 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
         content: `# ${title}\n\n`,
         slug,
       })
+      if (getToken() !== session) return
       await fetchOnlineArticles()
+      if (getToken() !== session) return
       dispatch({
         type: 'OPEN_FILE',
         payload: {

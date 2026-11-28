@@ -108,8 +108,17 @@ contextBridge.exposeInMainWorld('api', {
   },
 
   /** Сохранение содержимого в файл */
-  writeFile: (filePath: string, content: string): Promise<void> => {
-    return ipcRenderer.invoke('fs:writeFile', filePath, content)
+  writeFile: (filePath: string, content: string, expectedContent?: string): Promise<boolean> => {
+    return ipcRenderer.invoke('fs:writeFile', filePath, content, expectedContent)
+  },
+
+  watchWorkspace: (folder: string | null, files: string[]): Promise<void> =>
+    ipcRenderer.invoke('fs:watchWorkspace', folder, files),
+
+  onWorkspaceChanged: (callback: (change: { tree: boolean; files: string[] }) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, change: Parameters<typeof callback>[0]) => callback(change)
+    ipcRenderer.on('fs:workspaceChanged', listener)
+    return () => ipcRenderer.removeListener('fs:workspaceChanged', listener)
   },
 
   /** Получение дерева файлов в директории */

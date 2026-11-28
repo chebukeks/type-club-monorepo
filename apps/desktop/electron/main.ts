@@ -15,6 +15,7 @@ import { relaunchAppImage, replaceAppImage } from './appImageUpdate'
 import { LOCAL_IMAGE_SCHEME } from '../src/utils/fileUtils'
 import { BUILTIN_THEMES, validateThemeJson } from '../src/utils/themePresets'
 import { readReleaseNotes } from '../src/utils/releaseNotes'
+import { createWorkspaceWatcher } from './workspaceWatcher'
 import type { UpdateInfo } from '../src/types'
 
 // Используем встроенный оффлайн Hunspell вместо Windows Native Spellchecker.
@@ -779,7 +780,9 @@ async function readDirRecursive(dirPath: string): Promise<FileEntry[]> {
 // --- Чтение файла ---
 ipcMain.handle('fs:readFile', async (_event, filePath: string): Promise<string> => {
   assertPathAllowed(filePath)
-  return fs.readFileSync(filePath, 'utf-8')
+  const realPath = await fs.promises.realpath(filePath)
+  assertPathAllowed(realPath)
+  return fs.promises.readFile(realPath, 'utf-8')
 })
 
 ipcMain.handle('fs:readLocalImageAsDataUrl', async (_event, fileUrl: string): Promise<string> => {
@@ -790,9 +793,49 @@ ipcMain.handle('fs:readLocalImageAsDataUrl', async (_event, fileUrl: string): Pr
 })
 
 // --- Запись файла ---
-ipcMain.handle('fs:writeFile', async (_event, filePath: string, content: string): Promise<void> => {
+ipcMain.handle('fs:writeFile', async (_event, filePath: string, content: string, expectedContent?: string): Promise<boolean> => {
   assertPathAllowed(filePath)
+  if (expectedContent !== undefined) {
+    try {
+      const realPath = fs.realpathSync(filePath)
+      assertPathAllowed(realPath)
+      if (fs.readFileSync(realPath, 'utf-8') !== expectedContent) return false
+      filePath = realPath
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+      throw error
+    }
+  }
   fs.writeFileSync(filePath, content, 'utf-8')
+  return true
+})
+
+const workspaceWatchers = new Map<number, ReturnType<typeof createWorkspaceWatcher>>()
+ipcMain.handle('fs:watchWorkspace', ({ sender }, folder: string | null, files: string[]) => {
+  const watchable = (directory: string) => {
+    try {
+      return isPathAllowed(directory) && isPathAllowed(fs.realpathSync(directory))
+    } catch {
+      return false
+    }
+  }
+  const root = typeof folder === 'string' && folder && watchable(folder) ? path.resolve(folder) : null
+  const paths = Array.isArray(files) ? files.filter(file =>
+    typeof file === 'string' && isPathAllowed(file) && watchable(path.dirname(file))
+  ) : []
+  let watcher = workspaceWatchers.get(sender.id)
+  if (!watcher) {
+    watcher = createWorkspaceWatcher(change => {
+      if (!sender.isDestroyed()) sender.send('fs:workspaceChanged', change)
+    })
+    const senderId = sender.id
+    workspaceWatchers.set(senderId, watcher)
+    sender.once('destroyed', () => {
+      workspaceWatchers.get(senderId)?.close()
+      workspaceWatchers.delete(senderId)
+    })
+  }
+  watcher.setTargets(root, paths)
 })
 
 // --- Сохранение локального изображения ---

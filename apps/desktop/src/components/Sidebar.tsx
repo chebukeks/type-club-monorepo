@@ -122,7 +122,7 @@ export function Sidebar({ width }: { width: number }) {
     })
   }, [])
 
-  const isOnline = state.sidebarMode === 'online'
+  const isOnline = Boolean(user) && state.sidebarMode === 'online'
 
   const filterTree = (nodes: FileEntry[]): FileEntry[] => {
     return nodes.reduce<FileEntry[]>((acc, node) => {
@@ -196,6 +196,14 @@ export function Sidebar({ width }: { width: number }) {
   const [savedOnlineMenu, setSavedOnlineMenu] = useState<typeof onlineMenu>(null)
   const [contextMenuMounted, setContextMenuMounted] = useState(false)
   const [onlineMenuMounted, setOnlineMenuMounted] = useState(false)
+
+  useEffect(() => {
+    if (isOnline) return
+    setOnlineMenu(null)
+    setSavedOnlineMenu(null)
+    setContextMenu(menu => menu?.path === '__online_empty__' ? null : menu)
+    setSavedCtxMenu(menu => menu?.path === '__online_empty__' ? null : menu)
+  }, [isOnline])
 
   useEffect(() => {
     if (contextMenu) {
@@ -961,7 +969,7 @@ export function Sidebar({ width }: { width: number }) {
       })()}
 
       {/* Context menu — online articles */}
-      {onlineMenuMounted && (onlineMenu || savedOnlineMenu) && (() => {
+      {isOnline && onlineMenuMounted && (onlineMenu || savedOnlineMenu) && (() => {
         const menu = onlineMenu || savedOnlineMenu!
         const isAuthor = !menu.article.my_roles || menu.article.my_roles.includes('author')
         const isPinned = state.pinnedOnlineArticleIds.includes(menu.article.id)

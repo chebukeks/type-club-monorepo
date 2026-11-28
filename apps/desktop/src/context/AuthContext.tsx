@@ -23,13 +23,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (getToken()) {
+    const session = getToken();
+    if (session) {
       authApi.me()
-        .then(setUser)
+        .then(user => { if (getToken() === session) setUser(user); })
         .catch((err) => {
           // Only clear token if server explicitly returned 401 Unauthorized
           // If server is deploying (502/503) or offline, do not clear token!
-          if ((err instanceof ApiError && err.status === 401) || (err as any)?.status === 401) {
+          if (getToken() === session && ((err instanceof ApiError && err.status === 401) || (err as any)?.status === 401)) {
             setToken(null);
             setUser(null);
           }
@@ -41,12 +42,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refresh = async () => {
-    if (!getToken()) return;
+    const session = getToken();
+    if (!session) return;
     try {
       const u = await authApi.me();
-      setUser(u);
+      if (getToken() === session) setUser(u);
     } catch (err: any) {
-      if ((err instanceof ApiError && err.status === 401) || (err as any)?.status === 401) {
+      if (getToken() === session && ((err instanceof ApiError && err.status === 401) || (err as any)?.status === 401)) {
         setUser(null);
         setToken(null);
       }

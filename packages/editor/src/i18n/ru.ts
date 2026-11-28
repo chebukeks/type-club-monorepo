@@ -44,6 +44,9 @@ export const ru: Record<TranslationKey, string> = {
   // Menu: View
   'menu.view': 'Вид',
   'menu.view.refresh': 'Обновить',
+  'files.overwriteExternal': 'Файл изменён или удалён вне Type Club. Сохранить вашу версию поверх него?',
+  'files.reloadDiscard': 'Перечитать файл с диска и сбросить несохранённые изменения?',
+  'files.reloadFailed': 'Не удалось перечитать файл. Проверьте, что он всё ещё существует и доступен.',
   'menu.view.collapseSidebar': 'Свернуть панель',
   'menu.view.expandSidebar': 'Показать панель',
   'menu.view.hideTabs': 'Скрыть вкладки',
