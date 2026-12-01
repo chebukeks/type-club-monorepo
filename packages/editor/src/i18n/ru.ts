@@ -705,6 +705,7 @@ export const ru: Record<TranslationKey, string> = {
   'download.linux': 'Linux',
   'download.macos': 'macOS',
   'download.sourceCode': 'Исходный код',
+  'download.openRepository': 'Открыть репозиторий',
   'download.setupExe': 'Установщик (.exe)',
   'download.portableZip': 'Портативная (.zip)',
   'download.appImage': 'AppImage',

@@ -1,6 +1,21 @@
 import { useEffect, useState } from "react";
-import { Download, Monitor, Terminal, Apple, GitBranch, Clock } from "lucide-react";
+import { Download, Monitor, Terminal, Apple, GitBranch, Clock, ExternalLink } from "lucide-react";
 import { useLanguage } from "../context/LanguageContext";
+
+function resolveSourceRepositoryUrl(value: string | undefined): string {
+  if (value) {
+    try {
+      const url = new URL(value);
+      if (url.protocol === "https:" || url.protocol === "http:") return url.href;
+    } catch {
+      // Use the upstream repository if the configured URL is invalid.
+    }
+  }
+
+  return "https://github.com/chebukeks/type-club-monorepo";
+}
+
+const sourceRepositoryUrl = resolveSourceRepositoryUrl(import.meta.env.VITE_SOURCE_REPOSITORY_URL);
 
 interface FileInfo {
   file: string;
@@ -146,9 +161,13 @@ export default function DownloadPage() {
           <ComingSoon detail={t('download.comingSoon')} />
         </DownloadCard>
 
-        {/* GitHub */}
         <DownloadCard icon={<GitBranch size={28} />} title={t('download.sourceCode')}>
-          <ComingSoon detail={t('download.comingSoon')} />
+          <a
+            href={sourceRepositoryUrl}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition-colors"
+          >
+            {t('download.openRepository')} <ExternalLink size={14} aria-hidden="true" />
+          </a>
         </DownloadCard>
       </div>
     </div>

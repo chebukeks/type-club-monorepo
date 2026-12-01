@@ -703,6 +703,7 @@ export const en = {
   'download.linux': 'Linux',
   'download.macos': 'macOS',
   'download.sourceCode': 'Source Code',
+  'download.openRepository': 'Open repository',
   'download.setupExe': 'Setup (.exe)',
   'download.portableZip': 'Portable (.zip)',
   'download.appImage': 'AppImage',

@@ -9,6 +9,14 @@ cd /path/to/type-club-monorepo
 npm run build:web          # → apps/web/dist/
 ```
 
+Чтобы указать репозиторий своего форка в разделе «Исходный код» на странице `/download`, добавьте в `apps/web/.env.local` полный URL репозитория и выполните `npm run build:web`:
+
+```dotenv
+VITE_SOURCE_REPOSITORY_URL=https://git.example.com/team/type-club-monorepo
+```
+
+Если переменная не задана или URL некорректен, страница использует ссылку на основной репозиторий Type Club на GitHub.
+
 ### Деплой фронтенда
 
 ```bash
