@@ -1,11 +1,14 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import path from 'node:path'
+import nspell from 'nspell'
+import dictionaryRu from 'dictionary-ru'
 import {
   MODERN_WORDS,
   RUSSIAN_PRODUCTIVE_PREFIXES,
   RUSSIAN_NOUN_SUFFIXES,
 } from '../../../electron/modernWords.ts'
+import { addRussianYoWords } from '../../../electron/russianYoWords.ts'
 
 describe('Desktop Security & Spellcheck Dictionary', () => {
   describe('Path Traversal Guard Logic', () => {
@@ -57,6 +60,22 @@ describe('Desktop Security & Spellcheck Dictionary', () => {
   })
 
   describe('Modern Words & Spellcheck Rules', () => {
+    it('accepts attested ё variants alongside the existing е spellings', () => {
+      const spell = nspell(dictionaryRu)
+      addRussianYoWords(spell)
+
+      for (const word of [
+        'недоумённо', 'Недоумённо', 'недоумёнными', 'недоумённостью', 'недоуменно',
+        'видеосъёмка', 'видеосъемка', 'обёрнуты', 'обернуты', 'слоёв', 'слоев',
+      ]) {
+        assert.equal(spell.correct(word), true, word)
+      }
+
+      for (const word of ['недоумёние', 'сосредоточённо', 'щёкам', 'бёрёг']) {
+        assert.equal(spell.correct(word), false, word)
+      }
+    })
+
     it('should contain essential modern development & UI vocabulary', () => {
       const set = new Set(MODERN_WORDS)
       assert.ok(set.has('десктоп'))

@@ -16,6 +16,7 @@ import { LOCAL_IMAGE_SCHEME } from '../src/utils/fileUtils'
 import { BUILTIN_THEMES, validateThemeJson } from '../src/utils/themePresets'
 import { readLocalizedReleaseNotes, readReleaseNotes } from '../src/utils/releaseNotes'
 import { createWorkspaceWatcher } from './workspaceWatcher'
+import { addRussianYoWords } from './russianYoWords'
 import type { UpdateInfo } from '../src/types'
 
 // Используем встроенный оффлайн Hunspell вместо Windows Native Spellchecker.
@@ -54,6 +55,7 @@ async function ensureSpellcheckerReady(): Promise<void> {
       ])
 
       spellRu = nspell(dictRu)
+      addRussianYoWords(spellRu)
       spellEn = nspell(dictEn)
 
       // Добавляем расширенный словарь терминов
