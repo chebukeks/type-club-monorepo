@@ -412,6 +412,7 @@ export interface UpdateInfo {
   latestVersion: string;
   releaseDate?: string;
   releaseNotes?: string[];
+  releaseNotesByLocale?: import('./utils/releaseNotes').LocalizedReleaseNotes;
   installType?: 'portable' | 'installer' | 'appimage' | 'dmg';
   fileInfo?: { file: string; size: number; sha256?: string } | null;
   downloadUrl?: string | null;

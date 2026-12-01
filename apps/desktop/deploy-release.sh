@@ -4,13 +4,28 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 DOWNLOAD_DIR="${TYPECLUB_DOWNLOADS_DIR:-./downloads}"
 
-cd "$SCRIPT_DIR"
+PATCH_NOTES_DIR="${TYPECLUB_PATCH_NOTES_DIR:?Set TYPECLUB_PATCH_NOTES_DIR to the directory containing en.txt and ru.txt}"
+RELEASE_NOTES_JSON=$(python3 - "$PATCH_NOTES_DIR" <<'PYEOF'
+import json
+from pathlib import Path
+import sys
 
-PATCH_NOTES_FILE="${TYPECLUB_PATCH_NOTES_FILE:-}"
-if [[ -n "$PATCH_NOTES_FILE" && ! -r "$PATCH_NOTES_FILE" ]]; then
-    echo "Cannot read patch notes file: $PATCH_NOTES_FILE" >&2
-    exit 1
-fi
+directory = Path(sys.argv[1])
+translations = {}
+for locale in ("en", "ru"):
+    filename = directory / f"{locale}.txt"
+    try:
+        entries = [line.strip() for line in filename.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
+    except (OSError, UnicodeError) as error:
+        raise SystemExit(f"Cannot read patch notes for {locale}: {error}")
+    if not 1 <= len(entries) <= 8 or any(len(entry) > 250 for entry in entries):
+        raise SystemExit(f"{filename}: use 1 to 8 notes of up to 250 characters each")
+    translations[locale] = entries
+print(json.dumps(translations))
+PYEOF
+)
+
+cd "$SCRIPT_DIR"
 
 VERSION=$(node -p "require('./package.json').version")
 RELEASE_DIR="release/${VERSION}"
@@ -29,31 +44,26 @@ done
 
 echo "==> Generating latest.json..."
 
-python3 - "$DOWNLOAD_DIR" "$RELEASE_DIR" "$VERSION" "$DATE" "$PATCH_NOTES_FILE" <<'PYEOF'
+python3 - "$DOWNLOAD_DIR" "$RELEASE_DIR" "$VERSION" "$DATE" "$RELEASE_NOTES_JSON" <<'PYEOF'
 import hashlib
 import json
 import os
 import sys
 
-downloads, release_dir, version, date, notes_file = sys.argv[1:]
+downloads, release_dir, version, date, notes_json = sys.argv[1:]
+translations = json.loads(notes_json)
 
 manifest = {
     "version": version,
     "releaseDate": date,
+    "releaseNotesByLocale": translations,
+    "releaseNotes": translations["en"],
     "platforms": {
         "windows": None,
         "linux": None,
         "macos": None,
     }
 }
-
-if notes_file:
-    with open(notes_file, encoding="utf-8-sig") as notes:
-        entries = [line.strip() for line in notes if line.strip()]
-    if len(entries) > 8 or any(len(entry) > 250 for entry in entries):
-        raise SystemExit("Use at most 8 patch notes of up to 250 characters each")
-    if entries:
-        manifest["releaseNotes"] = entries
 
 for f in sorted(os.listdir(release_dir)):
     if not f.startswith((f"TypeClub-Windows-{version}.", f"TypeClub-Linux-{version}.", f"TypeClub-Mac-{version}-")):

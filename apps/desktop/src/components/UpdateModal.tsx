@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useEditor } from "../context/EditorContext";
 import type { UpdateInfo } from "../types";
+import { selectReleaseNotes } from "../utils/releaseNotes";
 
 interface UpdateModalProps {
   updateInfo: UpdateInfo | null;
@@ -30,8 +31,9 @@ export function UpdateModal({
   onRefreshUpdateInfo,
   onClose,
 }: UpdateModalProps) {
-  const { t } = useEditor();
+  const { state: { language }, t } = useEditor();
   const [info, setInfo] = useState<UpdateInfo | null>(initialUpdateInfo);
+  const releaseNotes = selectReleaseNotes(language, info?.releaseNotesByLocale, info?.releaseNotes);
   const [status, setStatus] = useState<"idle" | "checking" | "downloading" | "ready" | "error">(
     !initialUpdateInfo ? "checking" : "idle"
   );
@@ -361,7 +363,7 @@ export function UpdateModal({
               </div>
 
               {/* Description or Progress */}
-              {status === "idle" && info.releaseNotes?.length ? (
+              {status === "idle" && releaseNotes?.length ? (
                 <section
                   aria-labelledby="update-release-notes"
                   style={{
@@ -385,7 +387,7 @@ export function UpdateModal({
                     maxHeight: "min(144px, 26vh)",
                     overflowY: "auto",
                   }}>
-                    {info.releaseNotes.map((note, index) => (
+                    {releaseNotes.map((note, index) => (
                       <li key={index} style={{ marginTop: index ? "5px" : 0 }}>{note}</li>
                     ))}
                   </ul>

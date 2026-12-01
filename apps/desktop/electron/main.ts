@@ -14,7 +14,7 @@ import { markdownToDocxBuffer, DocxExportOptions } from './docxExporter'
 import { relaunchAppImage, replaceAppImage } from './appImageUpdate'
 import { LOCAL_IMAGE_SCHEME } from '../src/utils/fileUtils'
 import { BUILTIN_THEMES, validateThemeJson } from '../src/utils/themePresets'
-import { readReleaseNotes } from '../src/utils/releaseNotes'
+import { readLocalizedReleaseNotes, readReleaseNotes } from '../src/utils/releaseNotes'
 import { createWorkspaceWatcher } from './workspaceWatcher'
 import type { UpdateInfo } from '../src/types'
 
@@ -1574,6 +1574,7 @@ ipcMain.handle('app:check-update', async (_event, siteUrl: string) => {
       latestVersion,
       releaseDate: manifestData.releaseDate,
       releaseNotes: readReleaseNotes(manifestData.releaseNotes),
+      releaseNotesByLocale: readLocalizedReleaseNotes(manifestData.releaseNotesByLocale),
       installType,
       fileInfo,
       downloadUrl,
