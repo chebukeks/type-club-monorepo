@@ -116,6 +116,7 @@ jobs:
             export CSC_IDENTITY_AUTO_DISCOVERY=true
             npm exec -w apps/desktop -- electron-builder --mac --${{ matrix.arch }} --publish never -c.forceCodeSigning=true
           else
+            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
             npm exec -w apps/desktop -- electron-builder --mac --${{ matrix.arch }} --publish never
           fi
 
