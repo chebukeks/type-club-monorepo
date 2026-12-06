@@ -1,0 +1,3 @@
+The editor remembers text limit settings between sessions.
+Article invitations and collaboration have been improved.
+Added macOS builds and AppImage, DEB, and RPM packages for Linux x86‑64 and ARM64.
