@@ -413,9 +413,10 @@ export interface UpdateInfo {
   releaseDate?: string;
   releaseNotes?: string[];
   releaseNotesByLocale?: import('./utils/releaseNotes').LocalizedReleaseNotes;
-  installType?: 'portable' | 'installer' | 'appimage' | 'dmg';
+  installType?: 'portable' | 'installer' | 'appimage' | 'linux-package' | 'dmg';
   fileInfo?: { file: string; size: number; sha256?: string } | null;
   downloadUrl?: string | null;
+  downloadsPageUrl?: string;
   error?: string;
 }
 

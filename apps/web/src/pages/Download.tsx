@@ -29,13 +29,17 @@ interface PlatformInfo {
   dmg?: FileInfo;
 }
 
+type Architecture = "x64" | "arm64";
+type PackageFormat = "appimage" | "deb" | "rpm" | "dmg" | "zip";
+type ArchitecturePackages = Partial<Record<Architecture, Partial<Record<PackageFormat, FileInfo>>>>;
+
 interface Manifest {
   version: string;
   releaseDate: string;
   platforms: {
     windows: PlatformInfo | null;
-    linux: PlatformInfo | null;
-    macos: PlatformInfo | null;
+    linux: (PlatformInfo & { architectures?: ArchitecturePackages }) | null;
+    macos: (PlatformInfo & { architectures?: ArchitecturePackages }) | null;
   };
 }
 
@@ -67,7 +71,7 @@ function DownloadCard({
 function DownloadButton({ file, label }: { file: FileInfo; label?: string }) {
   return (
     <a
-      href={`/downloads/${file.file}`}
+      href={`/downloads/${encodeURIComponent(file.file)}`}
       className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition-colors"
     >
       <Download size={14} /> {label || file.file}
@@ -87,10 +91,35 @@ function ComingSoon({ detail }: { detail: string }) {
   );
 }
 
+function PackageGroups({ groups, titles, labels }: {
+  groups: ArchitecturePackages;
+  titles: Record<Architecture, string>;
+  labels: Record<PackageFormat, string>;
+}) {
+  return (["x64", "arm64"] as const).map((arch) => {
+    const group = groups[arch];
+    if (!group) return null;
+    return (
+      <div key={arch} className="space-y-2">
+        <h3 className="text-sm font-medium">{titles[arch]}</h3>
+        <div className="flex flex-wrap gap-2">
+          {(Object.keys(labels) as PackageFormat[]).map((format) => {
+            const file = group[format];
+            return file && <DownloadButton key={format} file={file} label={labels[format]} />;
+          })}
+        </div>
+      </div>
+    );
+  });
+}
+
 export default function DownloadPage() {
   const { t } = useLanguage();
   const [manifest, setManifest] = useState<Manifest | null>(null);
   const [error, setError] = useState(false);
+  const linux = manifest?.platforms.linux;
+  const macos = manifest?.platforms.macos;
+  const labels = { appimage: t('download.appImage'), deb: 'DEB', rpm: 'RPM', dmg: 'DMG', zip: 'ZIP' };
 
   useEffect(() => {
     fetch("/downloads/latest.json")
@@ -141,12 +170,11 @@ export default function DownloadPage() {
 
         {/* Linux */}
         <DownloadCard icon={<Terminal size={28} />} title={t('download.linux')}>
-          {manifest?.platforms.linux?.appimage ? (
+          {linux?.architectures || linux?.appimage ? (
             <div className="space-y-3">
-              <DownloadButton
-                file={manifest.platforms.linux.appimage}
-                label={t('download.appImage')}
-              />
+              {linux.architectures ? (
+                <PackageGroups groups={linux.architectures} titles={{ x64: 'x86-64', arm64: 'ARM64' }} labels={labels} />
+              ) : linux.appimage && <DownloadButton file={linux.appimage} label={labels.appimage} />}
               <p className="text-xs text-gray-400 dark:text-gray-500">
                 {t('download.linuxInstruction')}
               </p>
@@ -158,7 +186,11 @@ export default function DownloadPage() {
 
         {/* macOS */}
         <DownloadCard icon={<Apple size={28} />} title={t('download.macos')}>
-          <ComingSoon detail={t('download.comingSoon')} />
+          {macos?.architectures ? (
+            <PackageGroups groups={macos.architectures} titles={{ x64: 'Intel', arm64: 'Apple Silicon' }} labels={labels} />
+          ) : macos?.dmg ? (
+            <DownloadButton file={macos.dmg} label={labels.dmg} />
+          ) : <ComingSoon detail={t('download.comingSoon')} />}
         </DownloadCard>
 
         <DownloadCard icon={<GitBranch size={28} />} title={t('download.sourceCode')}>

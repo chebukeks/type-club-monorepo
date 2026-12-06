@@ -17,53 +17,50 @@ VITE_SOURCE_REPOSITORY_URL=https://git.example.com/team/type-club-monorepo
 
 Если переменная не задана или URL некорректен, страница использует ссылку на основной репозиторий Type Club на GitHub.
 
-### Деплой фронтенда
-
-```bash
-# Скопировать собранные файлы в директорию nginx
-sudo cp -r apps/web/dist/* /usr/share/nginx/type-club/
-sudo nginx -s reload
-```
-
-### Бэкенд
+### Деплой на сервере
 
 ```bash
 cd /path/to/type-club-monorepo
+git pull --ff-only origin main
+npm ci
+npm run build:web
 docker compose up -d --build
+docker restart edge-nginx
+docker exec edge-nginx nginx -t
+curl -fsS https://type-club.ru/api/health
+curl -fsS -o /dev/null https://type-club.ru/download
 ```
 
-Для первого запуска — скопировать `.env.example` в `.env` и заполнить реальными значениями.
+`edge-nginx` монтирует `apps/web/dist` и каталог загрузок. После изменения `nginx/type-club.conf` нужен перезапуск контейнера, чтобы перечитать смонтированный файл. Проверьте логи `type-club-backend` и `type-club-collab` после запуска. Для первого запуска скопируйте `.env.example` в `.env` и заполните реальными значениями.
 
 ## Десктоп-версия (релизы)
 
-### Сборка релизов
+### Подготовка коммита релиза
+
+1. Обновите версии в `apps/desktop/package.json`, `apps/web/package.json`, `packages/editor/package.json` и соответствующих записях `package-lock.json`.
+2. Утвердите RU и EN патчноуты. Сохраните их в `apps/desktop/release-notes/X.Y.Z/ru.txt` и `en.txt`, где `X.Y.Z` — версия desktop. Используйте UTF-8 и по одному пункту на строку. Допустимо от 1 до 8 пунктов длиной до 250 символов каждый.
+3. Выполните `python3 apps/desktop/release_tools.py check vX.Y.Z`, закоммитьте версии и патчноуты и отправьте коммит в `main`.
+
+### Сборка, GitHub Release и публикация на сайте
+
+После успешного веб-деплоя из коммита релиза на сервере выполните из корня репозитория:
 
 ```bash
-cd /path/to/type-club-monorepo/apps/desktop
-npm run build          # tsc + vite + electron-builder --linux --win
+export TYPECLUB_DOWNLOADS_DIR="$HOME/typeclub-downloads"
+bash apps/desktop/deploy-release.sh start vX.Y.Z
 ```
 
-Артефакты: `apps/desktop/release/<version>/`
+Скрипт отправляет тег того же коммита, ждёт GitHub Release и переносит готовые файлы на сайт. Workflow `Build Type Club Desktop` собирает Windows x64 (EXE и ZIP), Linux x64 и ARM64 (AppImage, DEB и RPM), macOS Intel и Apple Silicon (DMG и ZIP). После проверки всех 12 файлов workflow публикует GitHub Release с `latest.json` и двуязычными патчноутами. Ручной запуск workflow с `verify_release=true` проверяет сборку и синхронизацию в тестовый каталог.
 
-### Публикация на сайт
+Сервер скачивает файлы по тегу и сверяет размеры и SHA-256. Предыдущий `latest.json` действует до завершения всех проверок. При проблеме с GitHub повторите синхронизацию после публикации релиза:
 
 ```bash
-cd /path/to/type-club-monorepo/apps/desktop
-TYPECLUB_PATCH_NOTES_DIR=/path/to/patch-notes \
-  TYPECLUB_DOWNLOADS_DIR=/usr/share/nginx/downloads ./deploy-release.sh
+bash apps/desktop/deploy-release.sh sync vX.Y.Z
 ```
 
-При повышении версии подготовьте два файла в каталоге патчноута этого релиза. В `en.txt` запишите английский текст, в `ru.txt` — русский. Используйте UTF-8 и пишите по одному пункту на строку без маркеров. В каждом файле должен быть хотя бы один пункт и не больше восьми пунктов по 250 символов. Пустые строки пропускаются. Скрипт проверит оба файла до сборки.
+Скрипт проверяет версию в публичном `/downloads/latest.json`. Старые файлы сохраняются. Для старых клиентов манифест содержит Windows EXE и ZIP в прежних полях, x64 AppImage в `linux.appimage` и английские патчноуты в `releaseNotes`. Для двух архитектур macOS используйте ссылки на странице загрузок при переходе со старых клиентов.
 
-В `latest.json` поле `releaseNotesByLocale` содержит оба перевода. Окно обновления выбирает перевод по языку интерфейса. Поле `releaseNotes` содержит английский текст для прежних версий приложения.
-
-### Docker-сборка (кроссплатформенная)
-
-```bash
-cd /path/to/type-club-monorepo/apps/desktop
-docker compose up --build
-# Артефакты в ./release/
-```
+Для подписи и нотарификации macOS добавьте в GitHub Actions Secrets `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` и `APPLE_TEAM_ID`. Без этих настроек workflow собирает пакеты macOS без Developer ID и нотарификации. Установки Linux из DEB и RPM открывают страницу загрузок для обновления пакета.
 
 ## Переключение со старых репозиториев
 

@@ -116,6 +116,8 @@ export function UpdateModal({
         return t("update.formatInstaller");
       case "appimage":
         return t("update.formatLinux");
+      case "linux-package":
+        return "Linux";
       case "dmg":
         return t("update.formatMac");
       default:
@@ -467,14 +469,25 @@ export function UpdateModal({
                     >
                       {t("update.later")}
                     </button>
-                    <button
-                      type="button"
-                      onClick={handleStartDownload}
-                      className="btn-primary"
-                      style={{ fontSize: "12px", padding: "6px 16px" }}
-                    >
-                      {t("update.downloadBtn")}
-                    </button>
+                    {info.downloadUrl && info.fileInfo ? (
+                      <button
+                        type="button"
+                        onClick={handleStartDownload}
+                        className="btn-primary"
+                        style={{ fontSize: "12px", padding: "6px 16px" }}
+                      >
+                        {t("update.downloadBtn")}
+                      </button>
+                    ) : info.downloadsPageUrl && (
+                      <button
+                        type="button"
+                        onClick={() => info.downloadsPageUrl && window.api.openExternal(info.downloadsPageUrl)}
+                        className="btn-primary"
+                        style={{ fontSize: "12px", padding: "6px 16px" }}
+                      >
+                        {t("update.openDownloads")}
+                      </button>
+                    )}
                   </>
                 )}
 

@@ -1,107 +1,64 @@
-#!/bin/bash
+#!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-DOWNLOAD_DIR="${TYPECLUB_DOWNLOADS_DIR:-./downloads}"
+script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+repo_dir=$(cd -- "$script_dir/../.." && pwd)
+downloads_dir=${TYPECLUB_DOWNLOADS_DIR:?Set TYPECLUB_DOWNLOADS_DIR to the nginx downloads directory}
+site_url=${TYPECLUB_SITE_URL:-https://type-club.ru}
+mode=${1:-}
+tag=${2:-}
 
-PATCH_NOTES_DIR="${TYPECLUB_PATCH_NOTES_DIR:?Set TYPECLUB_PATCH_NOTES_DIR to the directory containing en.txt and ru.txt}"
-RELEASE_NOTES_JSON=$(python3 - "$PATCH_NOTES_DIR" <<'PYEOF'
-import json
-from pathlib import Path
-import sys
+if [[ $# != 2 || ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+    echo "Usage: bash apps/desktop/deploy-release.sh {start|sync} vX.Y.Z" >&2
+    exit 2
+fi
 
-directory = Path(sys.argv[1])
-translations = {}
-for locale in ("en", "ru"):
-    filename = directory / f"{locale}.txt"
-    try:
-        entries = [line.strip() for line in filename.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
-    except (OSError, UnicodeError) as error:
-        raise SystemExit(f"Cannot read patch notes for {locale}: {error}")
-    if not 1 <= len(entries) <= 8 or any(len(entry) > 250 for entry in entries):
-        raise SystemExit(f"{filename}: use 1 to 8 notes of up to 250 characters each")
-    translations[locale] = entries
-print(json.dumps(translations))
-PYEOF
-)
+case "$mode" in
+    start)
+        cd "$repo_dir"
+        python3 "$script_dir/release_tools.py" check "$tag"
+        if [[ -n $(git status --porcelain) ]]; then
+            echo 'The deployed checkout has uncommitted changes.' >&2
+            exit 1
+        fi
 
-cd "$SCRIPT_DIR"
+        commit=$(git rev-parse HEAD)
+        remote_tag=$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}")
+        if [[ -n "$remote_tag" ]]; then
+            remote_commit=$(awk '/\^\{\}$/ { peeled = $1 } NR == 1 { first = $1 } END { print peeled ? peeled : first }' <<< "$remote_tag")
+            if [[ "$remote_commit" != "$commit" ]]; then
+                echo "Remote tag $tag points to a different commit." >&2
+                exit 1
+            fi
+        else
+            remote_main=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+            if [[ "$remote_main" != "$commit" ]]; then
+                echo 'The deployed commit differs from origin/main.' >&2
+                exit 1
+            fi
+            curl --fail --silent --show-error --max-time 15 "${site_url%/}/api/health" |
+                python3 -c 'import json, sys; sys.exit(json.load(sys.stdin).get("status") != "ok")'
+            git push origin "HEAD:refs/tags/$tag"
+        fi
 
-VERSION=$(node -p "require('./package.json').version")
-RELEASE_DIR="release/${VERSION}"
-DATE=$(date -u +%Y-%m-%d)
+        manifest_url="https://github.com/chebukeks/type-club-monorepo/releases/download/$tag/latest.json"
+        deadline=$((SECONDS + 1800))
+        until curl --head --fail --silent --location --max-time 15 "$manifest_url" >/dev/null; do
+            if (( SECONDS >= deadline )); then
+                echo "Release $tag is not available from this server. Check GitHub Actions and retry with sync." >&2
+                exit 1
+            fi
+            sleep 15
+        done
+        ;;
+    sync) ;;
+    *)
+        echo "Expected start or sync, got $mode" >&2
+        exit 2
+        ;;
+esac
 
-echo "==> Building Type Club v${VERSION}..."
-npm run build
-
-echo "==> Copying artifacts to ${DOWNLOAD_DIR}..."
-mkdir -p "$DOWNLOAD_DIR"
-for artifact in "${RELEASE_DIR}/"*; do
-    if [[ -f "$artifact" ]]; then
-        cp -v "$artifact" "${DOWNLOAD_DIR}/"
-    fi
-done
-
-echo "==> Generating latest.json..."
-
-python3 - "$DOWNLOAD_DIR" "$RELEASE_DIR" "$VERSION" "$DATE" "$RELEASE_NOTES_JSON" <<'PYEOF'
-import hashlib
-import json
-import os
-import sys
-
-downloads, release_dir, version, date, notes_json = sys.argv[1:]
-translations = json.loads(notes_json)
-
-manifest = {
-    "version": version,
-    "releaseDate": date,
-    "releaseNotesByLocale": translations,
-    "releaseNotes": translations["en"],
-    "platforms": {
-        "windows": None,
-        "linux": None,
-        "macos": None,
-    }
-}
-
-for f in sorted(os.listdir(release_dir)):
-    if not f.startswith((f"TypeClub-Windows-{version}.", f"TypeClub-Linux-{version}.", f"TypeClub-Mac-{version}-")):
-        continue
-    path = os.path.join(downloads, f)
-    if not os.path.isfile(path):
-        continue
-    size = os.path.getsize(path)
-    with open(path, "rb") as artifact:
-        digest = hashlib.sha256()
-        for chunk in iter(lambda: artifact.read(1024 * 1024), b""):
-            digest.update(chunk)
-    entry = {"file": f, "size": size, "sha256": digest.hexdigest()}
-
-    lower = f.lower()
-    if "linux" in lower and f.endswith(".AppImage"):
-        manifest["platforms"]["linux"] = {"appimage": entry}
-    elif "windows" in lower:
-        plat = manifest["platforms"].get("windows") or {}
-        if f.endswith(".exe"):
-            plat["installer"] = entry
-        elif f.endswith(".zip"):
-            plat["portable"] = entry
-        manifest["platforms"]["windows"] = plat
-    elif "mac" in lower and f.endswith(".dmg"):
-        manifest["platforms"]["macos"] = {"dmg": entry}
-
-if not manifest["platforms"]["linux"]:
-    raise SystemExit("The current Linux AppImage is missing from the release")
-
-manifest_path = os.path.join(downloads, "latest.json")
-with open(manifest_path + ".tmp", "w") as fp:
-    json.dump(manifest, fp, indent=2)
-os.replace(manifest_path + ".tmp", manifest_path)
-
-print(json.dumps(manifest, indent=2))
-PYEOF
-
-echo ""
-echo "==> Done! Artifacts saved to ${DOWNLOAD_DIR}"
-echo "    Update the web frontend and restart the web server"
+python3 "$script_dir/release_tools.py" sync "$tag" "$downloads_dir"
+curl --fail --silent --show-error --max-time 15 "${site_url%/}/downloads/latest.json" |
+    python3 -c 'import json, sys; sys.exit(json.load(sys.stdin)["version"] != sys.argv[1])' "${tag#v}"
+echo "Verified $tag at ${site_url%/}/download"

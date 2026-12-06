@@ -394,6 +394,7 @@ export const ru: Record<TranslationKey, string> = {
   'update.formatMac': 'macOS',
   'update.availableDesc': 'Вышла новая версия Type Club. Рекомендуется обновить программу для получения новых функций и исправлений.',
   'update.downloadBtn': 'Скачать и обновить',
+  'update.openDownloads': 'Открыть страницу загрузок',
   'update.downloading': 'Загрузка обновления...',
   'update.readyToInstall': 'Обновление готово к установке',
   'update.readyDesc': 'Обновление загружено. Нажмите кнопку ниже, чтобы перезапустить приложение и применить обновление.',

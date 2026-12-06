@@ -392,6 +392,7 @@ export const en = {
   'update.formatMac': 'macOS',
   'update.availableDesc': 'A new version of Type Club is available. Updating is recommended to get new features and fixes.',
   'update.downloadBtn': 'Download & update',
+  'update.openDownloads': 'Open downloads',
   'update.downloading': 'Downloading update...',
   'update.readyToInstall': 'Update ready to install',
   'update.readyDesc': 'Update downloaded. Click below to restart the application and apply the update.',

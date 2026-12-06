@@ -1488,7 +1488,7 @@ function isNewerVersion(remoteVersion: string, localVersion: string): boolean {
   return false
 }
 
-function detectInstallType(): 'portable' | 'installer' | 'appimage' | 'dmg' {
+function detectInstallType(): NonNullable<UpdateInfo['installType']> {
   if (process.platform === 'win32') {
     if (!app.isPackaged) return 'portable'
     if (process.env.PORTABLE_EXECUTABLE_DIR) return 'portable'
@@ -1499,7 +1499,7 @@ function detectInstallType(): 'portable' | 'installer' | 'appimage' | 'dmg' {
       fs.existsSync(path.join(exeDir, 'Uninstall.exe'))
     return hasUninstaller ? 'installer' : 'portable'
   } else if (process.platform === 'linux') {
-    return 'appimage'
+    return process.env.APPIMAGE ? 'appimage' : 'linux-package'
   } else if (process.platform === 'darwin') {
     return 'dmg'
   }
@@ -1559,9 +1559,12 @@ ipcMain.handle('app:check-update', async (_event, siteUrl: string) => {
     } else if (installType === 'installer') {
       fileInfo = manifestData.platforms?.windows?.installer || manifestData.platforms?.windows?.portable
     } else if (installType === 'appimage') {
-      fileInfo = manifestData.platforms?.linux?.appimage
+      const linux = manifestData.platforms?.linux
+      fileInfo = linux?.architectures
+        ? linux.architectures[process.arch]?.appimage
+        : process.arch === 'x64' ? linux?.appimage : null
     } else if (installType === 'dmg') {
-      fileInfo = manifestData.platforms?.macos?.dmg
+      fileInfo = manifestData.platforms?.macos?.architectures?.[process.arch]?.dmg
     }
 
     if (fileInfo && fileInfo.file) {
@@ -1580,6 +1583,7 @@ ipcMain.handle('app:check-update', async (_event, siteUrl: string) => {
       installType,
       fileInfo,
       downloadUrl,
+      downloadsPageUrl: `${cleanSite}/download`,
     } satisfies UpdateInfo
   } catch (err: any) {
     console.warn('[UPDATER] Check failed:', err.message)

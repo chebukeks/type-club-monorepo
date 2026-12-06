@@ -1,13 +1,55 @@
 name: Build Type Club Desktop
 
 on:
+  push:
+    tags:
+      - 'v*.*.*'
   workflow_dispatch:
+    inputs:
+      verify_release:
+        description: Validate the release bundle without publishing it
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check version and release notes
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          VERIFY_RELEASE: ${{ inputs.verify_release }}
+        run: |
+          version=$(node -p "require('./apps/desktop/package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$REF_TYPE" == 'tag' || "$VERIFY_RELEASE" == 'true' ]]; then
+            tag="v$version"
+            if [[ "$REF_TYPE" == 'tag' && "$REF_NAME" != "$tag" ]]; then
+              echo "Expected tag $tag, got $REF_NAME" >&2
+              exit 1
+            fi
+            python3 apps/desktop/release_tools.py check "$tag"
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Test manifest publication and validate server script
+        if: steps.version.outputs.tag != ''
+        run: |
+          python3 -m unittest discover -s apps/desktop -p test_release_tools.py
+          bash -n apps/desktop/deploy-release.sh
+
   build:
+    needs: validate
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -55,9 +97,27 @@ jobs:
       - run: npm exec -w apps/desktop -- tsc
       - run: npm exec -w apps/desktop -- vite build
 
-      - name: Package Windows or macOS
-        if: matrix.target != 'linux'
-        run: npm exec -w apps/desktop -- electron-builder --${{ matrix.target }} --${{ matrix.arch }} --publish never
+      - name: Package Windows
+        if: matrix.target == 'win'
+        run: npm exec -w apps/desktop -- electron-builder --win --x64 --publish never
+
+      - name: Package macOS
+        if: matrix.target == 'mac'
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [[ -n "$CSC_LINK$CSC_KEY_PASSWORD$APPLE_ID$APPLE_APP_SPECIFIC_PASSWORD$APPLE_TEAM_ID" ]]; then
+            : "${CSC_LINK:?Missing signing certificate}" "${CSC_KEY_PASSWORD:?Missing certificate password}"
+            : "${APPLE_ID:?Missing Apple ID}" "${APPLE_APP_SPECIFIC_PASSWORD:?Missing notarization password}" "${APPLE_TEAM_ID:?Missing Apple team ID}"
+            export CSC_IDENTITY_AUTO_DISCOVERY=true
+            npm exec -w apps/desktop -- electron-builder --mac --${{ matrix.arch }} --publish never -c.forceCodeSigning=true
+          else
+            npm exec -w apps/desktop -- electron-builder --mac --${{ matrix.arch }} --publish never
+          fi
 
       - name: Package Linux
         if: matrix.target == 'linux'
@@ -72,9 +132,70 @@ jobs:
           name: TypeClub-${{ matrix.name }}
           if-no-files-found: error
           path: |
-            apps/desktop/release/*/TypeClub-*.exe
-            apps/desktop/release/*/TypeClub-*.zip
-            apps/desktop/release/*/TypeClub-*.dmg
-            apps/desktop/release/*/TypeClub-*.AppImage
-            apps/desktop/release/*/TypeClub-*.deb
-            apps/desktop/release/*/TypeClub-*.rpm
+            apps/desktop/release/${{ needs.validate.outputs.version }}/TypeClub-*.exe
+            apps/desktop/release/${{ needs.validate.outputs.version }}/TypeClub-*.zip
+            apps/desktop/release/${{ needs.validate.outputs.version }}/TypeClub-*.dmg
+            apps/desktop/release/${{ needs.validate.outputs.version }}/TypeClub-*.AppImage
+            apps/desktop/release/${{ needs.validate.outputs.version }}/TypeClub-*.deb
+            apps/desktop/release/${{ needs.validate.outputs.version }}/TypeClub-*.rpm
+
+  release:
+    if: needs.validate.outputs.tag != ''
+    needs: [validate, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: desktop-release-${{ needs.validate.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: TypeClub-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify and prepare release
+        env:
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+        run: python3 apps/desktop/release_tools.py prepare "$RELEASE_TAG" release-assets release-assets/latest.json release-notes.md
+
+      - name: Upload release manifest for a verification run
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-manifest
+          path: |
+            release-assets/latest.json
+            release-notes.md
+
+      - name: Verify mirroring the release on Linux
+        if: github.ref_type != 'tag'
+        env:
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+        run: |
+          mirror=$(mktemp -d)
+          trap 'rm -rf -- "$mirror"' EXIT
+          python3 apps/desktop/release_tools.py sync "$RELEASE_TAG" "$mirror" --assets release-assets
+          cmp release-assets/latest.json "$mirror/latest.json"
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+        run: |
+          if existing=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft); then
+            if [[ "$existing" == 'false' ]]; then
+              echo "Release $RELEASE_TAG is already published"
+              exit 0
+            fi
+            gh release upload "$RELEASE_TAG" release-assets/* --clobber
+            gh release edit "$RELEASE_TAG" --draft=false --notes-file release-notes.md
+          else
+            gh release create "$RELEASE_TAG" release-assets/* --verify-tag \
+              --title "Type Club $RELEASE_TAG" --notes-file release-notes.md
+          fi
