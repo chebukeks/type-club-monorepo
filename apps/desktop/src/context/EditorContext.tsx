@@ -417,7 +417,7 @@ interface EditorContextValue {
   refreshTab: (tabId: string) => void
   setAutosave: (enabled: boolean) => Promise<void>
   setShowStats: (enabled: boolean) => Promise<void>
-  setWordLimit: (limit: WordLimit) => void
+  setWordLimit: (limit: WordLimit) => Promise<void>
   setTypewriterMode: (enabled: boolean) => Promise<void>
   setFocusMode: (mode: FocusMode) => Promise<void>
   setShowEmptyFolders: (enabled: boolean) => Promise<void>
@@ -537,6 +537,15 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
 
         const savedStats = getSetting('showStats') as boolean | undefined
         dispatch({ type: 'SET_SHOW_STATS', payload: { enabled: savedStats !== false } })
+
+        const savedWordLimit = getSetting('wordLimit') as WordLimit | undefined
+        if (
+          typeof savedWordLimit?.enabled === 'boolean' &&
+          (savedWordLimit.type === 'chars' || savedWordLimit.type === 'words') &&
+          Number.isInteger(savedWordLimit.value) && savedWordLimit.value > 0
+        ) {
+          dispatch({ type: 'SET_WORD_LIMIT', payload: savedWordLimit })
+        }
 
         const savedTypewriter = getSetting('typewriterMode') as boolean | undefined
         dispatch({ type: 'SET_TYPEWRITER_MODE', payload: { enabled: savedTypewriter === true } })
@@ -1152,8 +1161,9 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   // --- Установить лимит ---
-  const setWordLimit = useCallback((limit: WordLimit) => {
+  const setWordLimit = useCallback(async (limit: WordLimit) => {
     dispatch({ type: 'SET_WORD_LIMIT', payload: limit })
+    try { await window.api.storeSet('wordLimit', limit) } catch (e) { /* ignore */ }
   }, [])
 
   // --- Начать создание элемента ---
