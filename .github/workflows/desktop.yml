@@ -1,0 +1,80 @@
+name: Build Type Club Desktop
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            name: windows-x64
+            target: win
+            arch: x64
+          - runner: ubuntu-24.04
+            name: linux-x64
+            target: linux
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            name: linux-arm64
+            target: linux
+            arch: arm64
+          - runner: macos-15
+            name: macos-arm64
+            target: mac
+            arch: arm64
+          - runner: macos-15-intel
+            name: macos-x64
+            target: mac
+            arch: x64
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install Linux packaging tools
+        if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libopenjp2-tools rpm xz-utils
+
+      - run: npm ci --registry=https://registry.npmjs.org/
+      - run: npm exec -w apps/desktop -- tsc
+      - run: npm exec -w apps/desktop -- vite build
+
+      - name: Package Windows or macOS
+        if: matrix.target != 'linux'
+        run: npm exec -w apps/desktop -- electron-builder --${{ matrix.target }} --${{ matrix.arch }} --publish never
+
+      - name: Package Linux
+        if: matrix.target == 'linux'
+        run: >-
+          npm exec -w apps/desktop -- electron-builder --linux AppImage deb rpm
+          --${{ matrix.arch }} --publish never
+          '-c.linux.artifactName=${productName}-Linux-${version}-${arch}.${ext}'
+
+      - name: Upload desktop packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: TypeClub-${{ matrix.name }}
+          if-no-files-found: error
+          path: |
+            apps/desktop/release/*/TypeClub-*.exe
+            apps/desktop/release/*/TypeClub-*.zip
+            apps/desktop/release/*/TypeClub-*.dmg
+            apps/desktop/release/*/TypeClub-*.AppImage
+            apps/desktop/release/*/TypeClub-*.deb
+            apps/desktop/release/*/TypeClub-*.rpm

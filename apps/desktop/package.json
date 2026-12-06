@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.9.19",
   "description": "A modern Markdown editor with LaTeX support.",
+  "homepage": "https://type-club.ru/",
   "author": "chebukek",
   "type": "module",
   "scripts": {

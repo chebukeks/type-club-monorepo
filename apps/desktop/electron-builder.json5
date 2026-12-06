@@ -62,6 +62,7 @@
     "deleteAppDataOnUninstall": false
   },
   "linux": {
+    "maintainer": "Type Club <noreply@type-club.ru>",
     "target": [
       "AppImage"
     ],
