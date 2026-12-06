@@ -46,11 +46,18 @@ def _to_response(notif: Notification) -> NotificationResponse:
             link = f"/editor/{notif.article_id}"
     elif notif.type == "collab_invite":
         role = extra_data.get("role", "advisor")
-        role_label = "соавтором" if role == "coauthor" else "советчиком"
+        role_label = "соавтором" if role == "co_author" else "советчиком"
         title = f"Приглашение стать {role_label}"
         message = f"{display_sender} пригласил(а) вас {role_label} статьи «{display_article}»"
-        if notif.article_id:
+        if invitation_id := extra_data.get("invitation_id"):
+            link = f"/invite/{invitation_id}"
+        elif notif.article_id:
             link = f"/editor/{notif.article_id}"
+    elif notif.type == "collab_finished":
+        nickname = extra_data.get("nickname", display_sender)
+        title = "Сеанс редактирования завершён"
+        message = f"{nickname} завершил(а) сеанс редактирования статьи «{display_article}»"
+        link = f"/editor/{notif.article_id}" if notif.article_id else None
     else:
         title = extra_data.get("title", "Уведомление")
         message = extra_data.get("message", notif.data or "")

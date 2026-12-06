@@ -10,13 +10,16 @@ interface CollaborationState {
   connected: boolean
   synced: boolean
   peers: number
+  denied: boolean
 }
 
 export function useCollaboration(
   articleId: number | null,
   user: { id?: number; nickname: string } | null,
-  userRole?: string | null
+  userRole?: string | null,
+  guestToken?: string,
 ): CollaborationState {
+  const [denied, setDenied] = useState(false)
   const [connected, setConnected] = useState(false)
   const [synced, setSynced] = useState(false)
   const [peers, setPeers] = useState(0)
@@ -47,7 +50,9 @@ export function useCollaboration(
       ydoc,
       {
         awareness,
-        params: { articleId: String(articleId), token },
+        connect: false,
+        disableBc: true,
+        params: guestToken ? { articleId: String(articleId), guestToken } : { articleId: String(articleId), token },
       },
     )
 
@@ -55,7 +60,7 @@ export function useCollaboration(
     const destroyAll = () => {
       if (destroyed) return
       destroyed = true
-      provider.disconnect()
+      provider.destroy()
       ydoc.destroy()
     }
 
@@ -66,13 +71,14 @@ export function useCollaboration(
     }
 
     return { configObj, provider, awareness, articleId }
-  }, [articleId])
+  }, [articleId, guestToken])
 
   useEffect(() => {
+    setDenied(false)
+    setConnected(false)
+    setSynced(false)
+    setPeers(0)
     if (!collabObj) {
-      setConnected(false)
-      setSynced(false)
-      setPeers(0)
       return
     }
 
@@ -93,11 +99,21 @@ export function useCollaboration(
       setPeers(count)
     }
 
+    const onClose = (event: CloseEvent | null) => {
+      if (event?.code === 4003) {
+        provider.disconnect()
+        setDenied(true)
+      }
+    }
+    provider.on("connection-close", onClose)
     provider.on("status", onStatus)
     provider.on("sync", onSync)
     awareness.on("change", updatePeers)
+    updatePeers()
+    provider.connect()
 
     return () => {
+      provider.off("connection-close", onClose)
       provider.off("status", onStatus)
       provider.off("sync", onSync)
       awareness.off("change", updatePeers)
@@ -120,5 +136,6 @@ export function useCollaboration(
     connected,
     synced,
     peers,
+    denied,
   }
 }

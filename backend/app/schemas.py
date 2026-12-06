@@ -392,6 +392,7 @@ class CollaboratorResponse(BaseModel):
     role: str
     source: str
     invited_at: datetime
+    accepted: bool
 
     model_config = {"from_attributes": True}
 
@@ -400,10 +401,35 @@ class ShareLinkResponse(BaseModel):
     token: str
     url: str
     role: str
+    authenticated_only: bool
+
+
+class CollaborationInvitation(BaseModel):
+    article_id: int
+    article_title: str
+    author_nickname: str
+    role: str
+    authenticated_only: bool = True
+    already_joined: bool = False
+
+
+class GuestCollaboration(BaseModel):
+    article_id: int
+    id: int
+    token: str
+    nickname: str
+    role: Literal["editor", "co_author"]
+
+
+class CollaborationSessionFinished(BaseModel):
+    session_id: str = Field(pattern=r"^[0-9a-f-]{36}$")
+    nickname: str = Field(min_length=1, max_length=255)
+    user_id: int | None = None
 
 
 class GenerateShareLinkRequest(BaseModel):
     role: str
+    authenticated_only: bool = True
 
     @field_validator("role")
     @classmethod

@@ -8,7 +8,7 @@ import Register from "./pages/Register";
 import Settings from "./pages/Settings";
 import Articles from "./pages/Articles";
 import MyArticles from "./pages/MyArticles";
-import Editor from "./pages/Editor";
+import Editor, { GuestEditor } from "./pages/Editor";
 import ReadArticle from "./pages/ReadArticle";
 import UserProfile from "./pages/UserProfile";
 import Download from "./pages/Download";
@@ -54,6 +54,7 @@ export default function App() {
         <Route path="/articles" element={<Articles />} />
         <Route path="/my-articles" element={<Protected><MyArticles /></Protected>} />
         <Route path="/editor" element={<Protected><Editor /></Protected>} />
+        <Route path="/editor/guest/:id" element={<GuestEditor />} />
         <Route path="/editor/:id" element={<Protected><Editor /></Protected>} />
         <Route path="/download" element={<Download />} />
         <Route path="/verify-email" element={<VerifyEmail />} />
@@ -61,6 +62,7 @@ export default function App() {
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/qr-login" element={<QrLogin />} />
         <Route path="/join/:token" element={<JoinPage />} />
+        <Route path="/invite/:invitationId" element={<JoinPage />} />
         <Route path="/:username" element={<UserProfile />} />
         <Route path="/:username/:slug" element={<ReadArticle />} />
         <Route path="*" element={<Navigate to="/" />} />

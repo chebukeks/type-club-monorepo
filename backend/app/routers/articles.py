@@ -1,15 +1,20 @@
+import hashlib
 import json
+from datetime import datetime, timedelta, timezone
 import logging
 import secrets
 import httpx
+import jwt
 
-from fastapi import APIRouter, Depends, HTTPException, Header, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Header, Query, Request, Response
 from sqlalchemy import func, select, or_
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
 from app.models import Article, ArticleLike, CollaborationMember, Notification, User
 from app.config import settings
+from app.rate_limit import limiter
 from app.utils import escape_like
 from app.routers.auth import check_scope, get_current_user, get_moderator_user, get_optional_user, get_verified_user
 from app.schemas import (
@@ -19,6 +24,9 @@ from app.schemas import (
     ArticleUpdateRequest,
     CheckAccessResponse,
     CollaboratorResponse,
+    CollaborationInvitation,
+    CollaborationSessionFinished,
+    GuestCollaboration,
     GenerateShareLinkRequest,
     InviteCollaboratorRequest,
     ModerateRequest,
@@ -37,7 +45,7 @@ logger = logging.getLogger(__name__)
 def _can_download(article: Article, user: User | None) -> bool:
     if user and user.id == article.author_id:
         return True
-    role = next((member.role for member in article.collaborators if user and member.user_id == user.id), None)
+    role = next((member.role for member in article.collaborators if user and member.accepted and member.user_id == user.id), None)
     if role:
         return role in article.download_roles
     return article.access_state in ("link", "public") and "reader" in article.download_roles
@@ -156,7 +164,8 @@ async def list_my_articles(
     collab_rows = (
         await session.execute(
             select(CollaborationMember.article_id, CollaborationMember.role).where(
-                CollaborationMember.user_id == current_user.id
+                CollaborationMember.user_id == current_user.id,
+                CollaborationMember.accepted.is_(True),
             )
         )
     ).all()
@@ -451,6 +460,10 @@ async def delete_article(
 # ── Collaboration ──
 
 
+async def _lock_article(session: AsyncSession, article_id: int) -> Article | None:
+    return await session.scalar(select(Article).where(Article.id == article_id).with_for_update())
+
+
 @router.get("/{article_id}/collaborators", response_model=list[CollaboratorResponse])
 async def list_collaborators(
     article_id: int,
@@ -464,12 +477,14 @@ async def list_collaborators(
     if not _user_can_access(article, current_user):
         raise HTTPException(status_code=403, detail="Not your article")
 
-    result_set = await session.execute(
+    query = (
         select(CollaborationMember, User.nickname)
         .join(User, CollaborationMember.user_id == User.id)
         .where(CollaborationMember.article_id == article_id)
     )
-    rows = result_set.all()
+    if article.author_id != current_user.id:
+        query = query.where(CollaborationMember.accepted.is_(True))
+    rows = (await session.execute(query)).all()
     return [
         CollaboratorResponse(
             id=member.id,
@@ -478,6 +493,7 @@ async def list_collaborators(
             role=member.role,
             source=member.source,
             invited_at=member.invited_at,
+            accepted=member.accepted,
         )
         for member, nickname in rows
     ]
@@ -491,7 +507,7 @@ async def invite_collaborator(
     session: AsyncSession = Depends(get_session),
 ):
     check_scope(current_user, "articles:manage")
-    article = await session.get(Article, article_id)
+    article = await _lock_article(session, article_id)
     if not article:
         raise HTTPException(status_code=404, detail="Article not found")
     if article.author_id != current_user.id:
@@ -502,6 +518,9 @@ async def invite_collaborator(
     ).scalar_one_or_none()
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
+
+    if target.id == current_user.id:
+        raise HTTPException(status_code=400, detail="You are the author")
 
     existing = (
         await session.execute(
@@ -519,15 +538,17 @@ async def invite_collaborator(
         user_id=target.id,
         role=data.role,
         source="invite",
+        accepted=False,
     )
     session.add(member)
+    await session.flush()
 
     notif = Notification(
         user_id=target.id,
         sender_id=current_user.id,
         article_id=article_id,
         type="collab_invite",
-        data=json.dumps({"role": data.role, "article_title": article.title}),
+        data=json.dumps({"role": data.role, "article_title": article.title, "invitation_id": member.id}),
     )
     session.add(notif)
 
@@ -541,6 +562,7 @@ async def invite_collaborator(
         role=member.role,
         source=member.source,
         invited_at=member.invited_at,
+        accepted=member.accepted,
     )
 
 
@@ -552,7 +574,7 @@ async def remove_collaborator(
     session: AsyncSession = Depends(get_session),
 ):
     check_scope(current_user, "articles:manage")
-    article = await session.get(Article, article_id)
+    article = await _lock_article(session, article_id)
     if not article:
         raise HTTPException(status_code=404, detail="Article not found")
     if article.author_id != current_user.id:
@@ -574,6 +596,28 @@ async def remove_collaborator(
     return None
 
 
+def _share_link(article: Article) -> ShareLinkResponse:
+    return ShareLinkResponse(
+        token=article.share_token,
+        url=f"{settings.frontend_url.rstrip('/')}/join/{article.share_token}",
+        role=article.share_role or "editor",
+        authenticated_only=article.share_authenticated_only,
+    )
+
+
+@router.get("/{article_id}/share-link", response_model=ShareLinkResponse | None)
+async def get_share_link(
+    article_id: int,
+    current_user: User = Depends(get_verified_user),
+    session: AsyncSession = Depends(get_session),
+):
+    check_scope(current_user, "articles:manage")
+    article = await session.get(Article, article_id)
+    if not article or article.author_id != current_user.id:
+        raise HTTPException(status_code=404, detail="Article not found")
+    return _share_link(article) if article.share_token else None
+
+
 @router.post("/{article_id}/share-link", response_model=ShareLinkResponse)
 async def generate_share_link(
     article_id: int,
@@ -581,84 +625,191 @@ async def generate_share_link(
     current_user: User = Depends(get_verified_user),
     session: AsyncSession = Depends(get_session),
 ):
-    article = await session.get(Article, article_id)
-    if not article:
+    check_scope(current_user, "articles:manage")
+    article = await _lock_article(session, article_id)
+    if not article or article.author_id != current_user.id:
         raise HTTPException(status_code=404, detail="Article not found")
-    if article.author_id != current_user.id:
-        raise HTTPException(status_code=403, detail="Not your article")
 
     article.share_token = secrets.token_urlsafe(32)
     article.share_role = data.role
+    article.share_authenticated_only = data.authenticated_only
+    await session.commit()
+    return _share_link(article)
+
+
+async def _article_for_link(session: AsyncSession, token: str, *, lock: bool = False) -> Article:
+    query = select(Article).where(Article.share_token == token, Article.access_state != "blocked")
+    article = await session.scalar(query.with_for_update() if lock else query)
+    if not article:
+        raise HTTPException(status_code=404, detail="Invalid or expired link")
+    return article
+
+
+async def _manual_invitation(
+    session: AsyncSession, invitation_id: int, user_id: int, *, lock: bool = False
+) -> tuple[Article, CollaborationMember]:
+    article_query = (
+        select(Article)
+        .join(CollaborationMember, CollaborationMember.article_id == Article.id)
+        .where(
+            CollaborationMember.id == invitation_id,
+            CollaborationMember.user_id == user_id,
+            Article.access_state != "blocked",
+        )
+    )
+    article = await session.scalar(article_query.with_for_update(of=Article) if lock else article_query)
+    if article:
+        member = next((member for member in article.collaborators if member.id == invitation_id), None)
+        if member:
+            return article, member
+    raise HTTPException(status_code=404, detail="Invitation not found")
+
+
+@router.get("/invitations/{invitation_id}", response_model=CollaborationInvitation)
+async def preview_manual_invitation(
+    invitation_id: int,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    check_scope(current_user, "articles:read")
+    article, member = await _manual_invitation(session, invitation_id, current_user.id)
+    return CollaborationInvitation(
+        article_id=article.id, article_title=article.title, author_nickname=article.author.nickname,
+        role=member.role, already_joined=member.accepted,
+    )
+
+
+@router.post("/invitations/{invitation_id}/accept", status_code=204)
+async def accept_manual_invitation(
+    invitation_id: int,
+    current_user: User = Depends(get_verified_user),
+    session: AsyncSession = Depends(get_session),
+):
+    check_scope(current_user, "articles:write")
+    _, member = await _manual_invitation(session, invitation_id, current_user.id, lock=True)
+    member.accepted = True
     await session.commit()
 
-    url = f"https://type-club.ru/join/{article.share_token}"
-    return ShareLinkResponse(token=article.share_token, url=url, role=data.role)
 
-
-@router.get("/shared/{token}", response_model=ArticleResponse)
+@router.get("/shared/{token}", response_model=CollaborationInvitation)
 async def get_shared_article(
     token: str,
+    response: Response,
     current_user: User | None = Depends(get_optional_user),
     session: AsyncSession = Depends(get_session),
 ):
-    article = (
-        await session.execute(
-            select(Article).where(Article.share_token == token)
-        )
-    ).scalar_one_or_none()
-    if not article:
-        raise HTTPException(status_code=404, detail="Invalid or expired link")
+    response.headers["Cache-Control"] = "no-store"
+    article = await _article_for_link(session, token)
+    member = next(
+        (
+            member for member in article.collaborators
+            if current_user and current_user.email_verified and member.user_id == current_user.id
+        ),
+        None,
+    )
+    return CollaborationInvitation(
+        article_id=article.id, article_title=article.title, author_nickname=article.author.nickname,
+        role=member.role if member else article.share_role or "editor",
+        authenticated_only=article.share_authenticated_only,
+        already_joined=bool(current_user and (current_user.id == article.author_id or (member and member.accepted))),
+    )
 
-    author = await session.get(User, article.author_id)
-    return _article_to_response(article, author, current_user)
 
-
-@router.post("/shared/{token}/join", response_model=CollaboratorResponse)
+@router.post("/shared/{token}/join", status_code=204)
 async def join_via_share_link(
     token: str,
     current_user: User = Depends(get_verified_user),
     session: AsyncSession = Depends(get_session),
 ):
-    article = (
-        await session.execute(
-            select(Article).where(Article.share_token == token)
-        )
-    ).scalar_one_or_none()
-    if not article:
-        raise HTTPException(status_code=404, detail="Invalid or expired link")
-
+    check_scope(current_user, "articles:write")
+    article = await _article_for_link(session, token, lock=True)
     if article.author_id == current_user.id:
-        raise HTTPException(status_code=400, detail="You are the author")
+        return
 
-    existing = (
-        await session.execute(
-            select(CollaborationMember).where(
-                CollaborationMember.article_id == article.id,
-                CollaborationMember.user_id == current_user.id,
-            )
-        )
-    ).scalar_one_or_none()
-    if existing:
-        raise HTTPException(status_code=409, detail="Already a collaborator")
-
-    member = CollaborationMember(
-        article_id=article.id,
-        user_id=current_user.id,
-        role=article.share_role or "editor",
-        source="link",
-    )
-    session.add(member)
+    member = next((member for member in article.collaborators if member.user_id == current_user.id), None)
+    if member:
+        member.accepted = True
+    else:
+        session.add(CollaborationMember(
+            article_id=article.id, user_id=current_user.id, role=article.share_role or "editor",
+            source="link", accepted=True,
+        ))
     await session.commit()
-    await session.refresh(member)
 
-    return CollaboratorResponse(
-        id=member.id,
-        user_id=member.user_id,
-        nickname=current_user.nickname,
-        role=member.role,
-        source=member.source,
-        invited_at=member.invited_at,
+
+@router.post("/shared/{token}/guest", response_model=GuestCollaboration)
+@limiter.limit("20/minute")
+async def join_as_guest(
+    request: Request,
+    token: str,
+    response: Response,
+    language: str = Query("ru"),
+    session: AsyncSession = Depends(get_session),
+):
+    article = await _article_for_link(session, token)
+    if article.share_authenticated_only:
+        raise HTTPException(status_code=403, detail="This invitation requires an account")
+
+    if language == "en":
+        adjectives = ("Sleepy", "Wobbly", "Curious", "Singing", "Cosmic", "Striped", "Nimble", "Bubbly")
+        nouns = ("Capybara", "Penguin", "Marmot", "Hedgehog", "Axolotl", "Octopus", "Gecko", "Bumblebee")
+    else:
+        adjectives = ("Сонный", "Звёздный", "Любопытный", "Певучий", "Космический", "Полосатый", "Шустрый", "Пузатый")
+        nouns = ("Пингвин", "Сурок", "Ёжик", "Аксолотль", "Осьминог", "Геккон", "Шмель", "Тапир")
+
+    nickname = f"{secrets.choice(adjectives)} {secrets.choice(nouns)}"
+    guest_id = secrets.token_urlsafe(18)
+    now = datetime.now(timezone.utc)
+    credential = jwt.encode({
+        "aud": "collaboration-guest",
+        "jti": guest_id,
+        "article_id": article.id,
+        "link": hashlib.sha256(token.encode()).hexdigest(),
+        "nickname": nickname,
+        "exp": now + timedelta(hours=24),
+    }, settings.jwt_secret_key, algorithm="HS256")
+    response.headers["Cache-Control"] = "no-store"
+    return GuestCollaboration(
+        article_id=article.id, id=-(1 + secrets.randbits(52)), token=credential,
+        nickname=nickname, role=article.share_role or "editor",
     )
+
+
+def _guest_identity(article: Article, credential: str) -> dict:
+    try:
+        claims = jwt.decode(
+            credential,
+            settings.jwt_secret_key,
+            algorithms=["HS256"],
+            audience="collaboration-guest",
+            options={"require": ["exp", "jti", "article_id", "link", "nickname"]},
+        )
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=403, detail="Invalid or expired guest session") from None
+    if (
+        article.share_authenticated_only
+        or not article.share_token
+        or article.access_state == "blocked"
+        or claims["article_id"] != article.id
+        or claims["link"] != hashlib.sha256(article.share_token.encode()).hexdigest()
+    ):
+        raise HTTPException(status_code=403, detail="Guest access denied")
+    return {"guest_id": claims["jti"], "nickname": claims["nickname"], "role": article.share_role or "editor"}
+
+
+@router.get("/{article_id}/guest-article", response_model=ArticleResponse)
+async def get_guest_article(
+    article_id: int,
+    response: Response,
+    authorization: str = Header(""),
+    session: AsyncSession = Depends(get_session),
+):
+    article = await session.get(Article, article_id)
+    if not article:
+        raise HTTPException(status_code=404, detail="Article not found")
+    _guest_identity(article, authorization.removeprefix("Bearer "))
+    response.headers["Cache-Control"] = "no-store"
+    return _article_to_response(article, article.author)
 
 
 # ── Internal: for collab-server ──
@@ -669,6 +820,52 @@ def _verify_service_token(authorization: str | None = Header(None)) -> None:
         raise HTTPException(status_code=500, detail="Server misconfigured")
     if not authorization or authorization.replace("Bearer ", "") != settings.service_token:
         raise HTTPException(status_code=403, detail="Forbidden")
+
+
+@router.post("/{article_id}/collaboration-identity")
+async def collaboration_identity(
+    article_id: int,
+    x_guest_token: str | None = Header(None),
+    x_user_token: str | None = Header(None),
+    _service: None = Depends(_verify_service_token),
+    session: AsyncSession = Depends(get_session),
+):
+    article = await session.get(Article, article_id)
+    if not article or article.access_state == "blocked":
+        raise HTTPException(status_code=404, detail="Article not found")
+    if x_guest_token:
+        return _guest_identity(article, x_guest_token)
+    user = await get_current_user(session=session, authorization=f"Bearer {x_user_token or ''}")
+    await get_verified_user(user)
+    check_scope(user, "articles:write")
+    role = "author" if article.author_id == user.id else await _get_collaborator_role(article, user.id)
+    if not role:
+        raise HTTPException(status_code=403, detail="User has no access to this article")
+    return {"user_id": user.id, "nickname": user.nickname, "role": role}
+
+
+@router.post("/{article_id}/collaboration-finished", status_code=204)
+async def collaboration_finished(
+    article_id: int,
+    data: CollaborationSessionFinished,
+    _service: None = Depends(_verify_service_token),
+    session: AsyncSession = Depends(get_session),
+):
+    article = await session.get(Article, article_id)
+    if not article or data.user_id == article.author_id:
+        return
+    sender_id = None
+    if data.user_id and await session.scalar(select(User.id).where(User.id == data.user_id)):
+        sender_id = data.user_id
+    await session.execute(
+        insert(Notification).values(
+            user_id=article.author_id, sender_id=sender_id, article_id=article.id,
+            type="collab_finished", collab_session_id=data.session_id,
+            email_due_at=datetime.now(timezone.utc) if settings.smtp_host else None,
+            data=json.dumps({"nickname": data.nickname, "article_title": article.title}),
+        ).on_conflict_do_nothing(index_elements=[Notification.collab_session_id])
+    )
+    await session.commit()
 
 
 @router.get("/{article_id}/check-access", response_model=CheckAccessResponse)
@@ -738,7 +935,7 @@ async def get_user_role(
         return {"role": "author", "user_id": user_id}
 
     for m in article.collaborators:
-        if m.user_id == user_id:
+        if m.accepted and m.user_id == user_id:
             return {"role": m.role, "user_id": user_id}
 
     raise HTTPException(status_code=403, detail="User has no access to this article")
@@ -759,7 +956,7 @@ def _slugify(text: str) -> str:
 
 async def _get_collaborator_role(article: Article, user_id: int) -> str | None:
     for m in article.collaborators:
-        if m.user_id == user_id:
+        if m.accepted and m.user_id == user_id:
             return m.role
     return None
 
@@ -767,10 +964,10 @@ async def _get_collaborator_role(article: Article, user_id: int) -> str | None:
 def _user_can_edit(article: Article, user: User) -> bool:
     if article.author_id == user.id:
         return True
-    return any(m.user_id == user.id and m.role == "co_author" for m in article.collaborators)
+    return any(m.accepted and m.user_id == user.id and m.role == "co_author" for m in article.collaborators)
 
 
 def _user_can_access(article: Article, user: User) -> bool:
     if article.author_id == user.id:
         return True
-    return any(m.user_id == user.id for m in article.collaborators)
+    return any(m.accepted and m.user_id == user.id for m in article.collaborators)

@@ -313,7 +313,7 @@ export function MarkdownEditor({
       alert(t('image.contextMenu.onlineArticleOnly') || 'Not an online article')
       return
     }
-    if (!userId) {
+    if (!userId || userId < 0) {
       alert(t('image.contextMenu.notLoggedIn') || 'Not logged in')
       return
     }
@@ -406,7 +406,7 @@ export function MarkdownEditor({
     // Онлайн-статья: сначала загружаем файл на сервер и вставляем только URL.
     // base64 в Yjs-документе превышает лимит сообщения коллаб-сервера (1 МБ),
     // сокет рвётся, а изображение не синхронизируется.
-    if (articleId && userId) {
+    if (articleId && userId && userId > 0) {
       try {
         const { articlesApi } = await import("../api");
         const response = await articlesApi.uploadImage(articleId, file);

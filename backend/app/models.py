@@ -40,6 +40,7 @@ class Article(Base):
     checkbox_mode: Mapped[str] = mapped_column(String(16), nullable=False, server_default="disabled")
     slug: Mapped[str] = mapped_column(String(255), nullable=False)
     share_token: Mapped[Optional[str]] = mapped_column(String(64), unique=True, nullable=True)
+    share_authenticated_only: Mapped[bool] = mapped_column(Boolean, server_default="true")
     share_role: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -89,6 +90,7 @@ class CollaborationMember(Base):
     )
     role: Mapped[str] = mapped_column(String(20), nullable=False, default="editor")
     source: Mapped[str] = mapped_column(String(20), nullable=False, default="invite")
+    accepted: Mapped[bool] = mapped_column(Boolean, server_default="true")
     invited_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     article: Mapped["Article"] = relationship(back_populates="collaborators")
@@ -174,6 +176,8 @@ class Notification(Base):
     )
     type: Mapped[str] = mapped_column(String(50), nullable=False)  # 'comment', 'collab_invite'
     data: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    collab_session_id: Mapped[Optional[str]] = mapped_column(String(36), unique=True, index=True)
+    email_due_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), index=True)
     read: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

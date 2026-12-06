@@ -493,6 +493,10 @@ export const ru: Record<TranslationKey, string> = {
   'publish.taskSaveFailed': 'Не удалось сохранить отметку. Обновите статью и попробуйте ещё раз.',
 
   // Collaboration Modal
+  'collab.pending': 'Ожидает подтверждения',
+  'collab.loadLinkError': 'Не удалось загрузить текущую ссылку-приглашение.',
+  'collab.applyLinkPolicy': 'Создайте новую ссылку, чтобы применить настройку. Она заменит текущую.',
+  'collab.authenticatedOnly': 'Только авторизованные пользователи',
   'collab.title': 'Совместная работа',
   'collab.inviteByLink': 'Приглашение по ссылке',
   'collab.copied': 'Скопировано',
@@ -574,6 +578,17 @@ export const ru: Record<TranslationKey, string> = {
   'userAutocomplete.noUsersFound': 'Пользователи не найдены',
 
   // Join Page
+  'join.verifyEmail': 'Подтвердите почту, чтобы принять приглашение через аккаунт.',
+  'join.openEditor': 'Открыть редактор',
+  'join.register': 'Зарегистрироваться',
+  'join.signIn': 'Войти',
+  'join.asGuest': 'Продолжить без регистрации',
+  'join.accept': 'Принять приглашение',
+  'join.advisor': '{author} приглашает вас предлагать правки в роли советчика.',
+  'join.coAuthor': '{author} приглашает вас стать соавтором.',
+  'join.unavailable': 'Приглашение или гостевой сеанс больше недоступны.',
+  'join.loadingInvitation': 'Загружаем приглашение…',
+  'join.title': 'Приглашение к совместной работе',
   'join.loadArticleError': 'Не удалось загрузить статью',
   'join.joinError': 'Не удалось присоединиться',
   'join.toMyArticles': 'К моим статьям',
@@ -955,6 +970,8 @@ export const ru: Record<TranslationKey, string> = {
   'auth.nicknameInvalid': 'Никнейм должен содержать 2-30 символов (латиница, цифры, _ -)',
 
   // Notifications
+  'notifications.collabFinished': '{user} завершил(а) редактирование статьи «{article}».',
+  'notifications.collabFinishedTitle': 'Сеанс редактирования завершён',
   'notifications.title': 'Уведомления',
   'notifications.empty': 'Нет уведомлений',
   'notifications.markAllRead': 'Прочитать все',

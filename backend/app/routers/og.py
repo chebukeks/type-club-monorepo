@@ -1,18 +1,10 @@
-"""
-OG (Open Graph) meta-tags endpoint.
+"""Render public pages for web crawlers and link previews."""
 
-Nginx detects social-media / search-engine bots by User-Agent and proxies
-their requests here instead of serving the SPA shell.  The response is a
-minimal HTML page packed with <meta property="og:*"> / <meta name="twitter:*">
-tags so that Telegram, Discord, VK, Twitter/X, Facebook, Google etc. can
-build a rich link preview.
-"""
-
-import logging
 import re
 from html import escape
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,7 +14,6 @@ from app.database import get_session
 from app.models import Article, User
 
 router = APIRouter(prefix="/api/og", tags=["og"])
-logger = logging.getLogger(__name__)
 
 SITE_NAME = "Type Club"
 
@@ -34,12 +25,12 @@ def _base_url(request: Request) -> str:
     return str(request.base_url).rstrip("/")
 
 
-def _strip_markdown(text: str, max_len: int = 200) -> str:
-    """Rough markdown→plain-text for og:description."""
-    # Remove images, links keep text, strip markers
-    text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)       # ![alt](url)
+def _strip_markdown(text: str) -> str:
+    """Convert Markdown to plain text for the crawler HTML."""
+    # Strip formatting but retain the text of links, images, and code.
+    text = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", text)       # ![alt](url)
     text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)   # [text](url)
-    text = re.sub(r"```[\s\S]*?```", "", text)              # code blocks
+    text = re.sub(r"^```[^\n]*$", "", text, flags=re.MULTILINE)              # code blocks
     text = re.sub(r"`([^`]*)`", r"\1", text)                # inline code
     text = re.sub(r"#{1,6}\s+", "", text)                   # headings
     text = re.sub(r"\*\*([^*]+)\*\*", r"\1", text)          # bold
@@ -51,11 +42,7 @@ def _strip_markdown(text: str, max_len: int = 200) -> str:
     text = re.sub(r"^\s*>\s?", "", text, flags=re.M)        # blockquote
     text = re.sub(r"\$\$[\s\S]*?\$\$", "[формула]", text)   # display math
     text = re.sub(r"\$[^$]+\$", "[формула]", text)          # inline math
-    text = re.sub(r"\n{2,}", " ", text)
-    text = re.sub(r"\s+", " ", text).strip()
-    if len(text) > max_len:
-        text = text[: max_len - 1] + "…"
-    return text
+    return text.strip()
 
 
 def _render_og_html(
@@ -64,18 +51,24 @@ def _render_og_html(
     description: str,
     url: str,
     image_url: str,
-    base_url: str,
     og_type: str = "article",
     author: str | None = None,
     body_html: str = "",
+    indexable: bool = True,
 ) -> str:
     t = escape(title)
     d = escape(description)
+    url = escape(url)
+    image_url = escape(image_url)
+    robots = "index,follow" if indexable else "noindex,follow"
     return f"""<!DOCTYPE html>
 <html lang="ru">
 <head>
 <meta charset="utf-8">
 <title>{t} | {SITE_NAME}</title>
+<meta name="description" content="{d}">
+<meta name="robots" content="{robots}">
+<link rel="canonical" href="{url}">
 <meta property="og:type" content="{og_type}">
 <meta property="og:title" content="{t}">
 <meta property="og:description" content="{d}">
@@ -89,13 +82,65 @@ def _render_og_html(
 <meta name="twitter:description" content="{d}">
 <meta name="twitter:image" content="{image_url}">
 {f'<meta property="article:author" content="{escape(author)}">' if author else ''}
-<meta http-equiv="refresh" content="0;url={url}">
 </head>
 <body>
-{body_html}
-<p><a href="{url}">Открыть на {SITE_NAME}</a></p>
+<main>{body_html}</main>
 </body>
 </html>"""
+
+
+def _article_items(rows) -> str:
+    return "".join(
+        f'<li><a href="/{quote(nickname, safe="")}/{quote(slug, safe="")}">{escape(title)}</a></li>'
+        for title, slug, nickname in rows
+    )
+
+
+@router.get("/site/page/home", response_class=HTMLResponse)
+@router.get("/site/page/download", response_class=HTMLResponse)
+async def og_site(request: Request):
+    base = _base_url(request)
+    is_download = request.url.path.endswith("/download")
+    title = "Скачать Type Club" if is_download else "Type Club — редактор Markdown"
+    description = (
+        "Настольный редактор Markdown для Windows и macOS."
+        if is_download else
+        "Редактор Markdown для совместной работы и публикации статей."
+    )
+    return HTMLResponse(_render_og_html(
+        title=title, description=description, url=f"{base}/download" if is_download else f"{base}/",
+        image_url=f"{base}/icons/icon_256x256.png", og_type="website",
+        body_html=f'<h1>{title}</h1><p>{description}</p><nav><a href="/articles">Статьи</a> · '
+                  '<a href="/download">Скачать редактор</a></nav>',
+    ))
+
+
+@router.get("/site/page/articles", response_class=HTMLResponse)
+async def og_articles(
+    request: Request,
+    page: int = Query(1, ge=1, le=100_000),
+    session: AsyncSession = Depends(get_session),
+):
+    base = _base_url(request)
+    page_size = 20
+    rows = (await session.execute(
+        select(Article.title, Article.slug, User.nickname)
+        .join(User, Article.author_id == User.id)
+        .where(Article.access_state == "public")
+        .order_by(Article.updated_at.desc(), Article.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size + 1)
+    )).all()
+    if page > 1 and not rows:
+        return _fallback_html(request)
+    links = _article_items(rows[:page_size])
+    next_page = f'<a href="/articles?page={page + 1}">Следующая страница</a>' if len(rows) > page_size else ""
+    suffix = f"?page={page}" if page > 1 else ""
+    return HTMLResponse(_render_og_html(
+        title="Публичные статьи", description="Публичные статьи авторов Type Club.",
+        url=f"{base}/articles{suffix}", image_url=f"{base}/icons/icon_256x256.png",
+        og_type="website", body_html=f'<h1>Публичные статьи</h1><ul>{links}</ul>{next_page}',
+    ))
 
 
 # ── Article OG ──────────────────────────────────────────────
@@ -126,14 +171,24 @@ async def og_article(
         return _fallback_html(request)
 
     base = _base_url(request)
-    description = _strip_markdown(article.content)
-    url = f"{base}/{username}/{slug}"
-    image_url = f"{base}/api/og-image/{username}/{slug}"
+    article_text = _strip_markdown(article.content)
+    description = " ".join(article_text.split())
+    if len(description) > 200:
+        description = description[:199] + "…"
+    author_path = quote(username, safe="")
+    article_path = f"{author_path}/{quote(slug, safe='')}"
+    url = f"{base}/{article_path}"
+    image_url = f"{base}/api/og-image/{article_path}"
 
-    body = f"<h1>{escape(article.title)}</h1>"
-    body += f"<p>Автор: {escape(author.nickname)}</p>"
-    if description:
-        body += f"<p>{escape(description)}</p>"
+    paragraphs = "".join(
+        f"<p>{escape(paragraph.strip())}</p>"
+        for paragraph in re.split(r"\n\s*\n", article_text)
+        if paragraph.strip()
+    )
+    body = (
+        f'<article><h1>{escape(article.title)}</h1>'
+        f'<p>Автор <a href="/{author_path}">{escape(author.nickname)}</a></p>{paragraphs}</article>'
+    )
 
     return HTMLResponse(
         _render_og_html(
@@ -141,10 +196,10 @@ async def og_article(
             description=description or f"Статья от {author.nickname} на {SITE_NAME}",
             url=url,
             image_url=image_url,
-            base_url=base,
             og_type="article",
             author=author.nickname,
             body_html=body,
+            indexable=article.access_state == "public",
         )
     )
 
@@ -165,28 +220,27 @@ async def og_profile(
         return _fallback_html(request)
 
     base = _base_url(request)
-    url = f"{base}/{username}"
+    user_path = quote(username, safe="")
+    url = f"{base}/{user_path}"
 
-    # Count public articles
-    article_count = (
-        await session.execute(
-            select(Article)
-            .where(Article.author_id == user.id, Article.access_state == "public")
-        )
-    ).scalars().all()
-    count = len(article_count)
+    articles = (await session.execute(
+        select(Article.title, Article.slug)
+        .where(Article.author_id == user.id, Article.access_state == "public")
+        .order_by(Article.updated_at.desc())
+    )).all()
+    count = len(articles)
 
     title = f"@{user.nickname}"
     description = user.bio or f"Профиль {user.nickname} на {SITE_NAME}"
     if count > 0:
         description = f"{count} публикаций. {description}"
 
-    image_url = f"{base}/api/og-image/{username}"
+    image_url = f"{base}/api/og-image/{user_path}"
 
     body = f"<h1>@{escape(user.nickname)}</h1>"
     if user.bio:
         body += f"<p>{escape(user.bio)}</p>"
-    body += f"<p>Статей: {count}</p>"
+    body += "<ul>" + _article_items((title, slug, username) for title, slug in articles) + "</ul>"
 
     return HTMLResponse(
         _render_og_html(
@@ -194,9 +248,9 @@ async def og_profile(
             description=description,
             url=url,
             image_url=image_url,
-            base_url=base,
             og_type="profile",
             body_html=body,
+            indexable=bool(articles),
         )
     )
 
@@ -212,8 +266,8 @@ def _fallback_html(request: Request) -> HTMLResponse:
             description="Пиши. Публикуй. Делись.",
             url=base,
             image_url=f"{base}/icons/icon_256x256.png",
-            base_url=base,
             og_type="website",
+            indexable=False,
         ),
         status_code=404,
     )

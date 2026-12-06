@@ -5,8 +5,8 @@ Produces a standard XML sitemap listing all public articles and user profiles
 so that search engines can discover and index content.
 """
 
-import logging
-from datetime import datetime
+from urllib.parse import quote
+from xml.sax.saxutils import escape
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
@@ -18,7 +18,6 @@ from app.database import get_session
 from app.models import Article, User
 
 router = APIRouter(tags=["sitemap"])
-logger = logging.getLogger(__name__)
 
 
 def _base_url(request: Request) -> str:
@@ -36,7 +35,7 @@ async def sitemap(
 
     # Static pages
     urls = [
-        {"loc": base, "priority": "1.0", "changefreq": "daily"},
+        {"loc": f"{base}/", "priority": "1.0", "changefreq": "daily"},
         {"loc": f"{base}/articles", "priority": "0.8", "changefreq": "daily"},
         {"loc": f"{base}/download", "priority": "0.5", "changefreq": "monthly"},
     ]
@@ -44,17 +43,17 @@ async def sitemap(
     # Public articles
     articles = (
         await session.execute(
-            select(Article, User.nickname)
+            select(Article.slug, Article.updated_at, User.nickname)
             .join(User, Article.author_id == User.id)
             .where(Article.access_state == "public")
             .order_by(Article.updated_at.desc())
         )
     ).all()
 
-    for article, nickname in articles:
+    for slug, updated_at, nickname in articles:
         urls.append({
-            "loc": f"{base}/{nickname}/{article.slug}",
-            "lastmod": article.updated_at.strftime("%Y-%m-%d"),
+            "loc": f"{base}/{quote(nickname, safe='')}/{quote(slug, safe='')}",
+            "lastmod": updated_at.strftime("%Y-%m-%d"),
             "priority": "0.7",
             "changefreq": "weekly",
         })
@@ -71,7 +70,7 @@ async def sitemap(
 
     for nickname, last_updated in authors:
         urls.append({
-            "loc": f"{base}/{nickname}",
+            "loc": f"{base}/{quote(nickname, safe='')}",
             "lastmod": last_updated.strftime("%Y-%m-%d") if last_updated else None,
             "priority": "0.6",
             "changefreq": "weekly",
@@ -85,7 +84,7 @@ async def sitemap(
 
     for url in urls:
         xml_parts.append("  <url>")
-        xml_parts.append(f"    <loc>{url['loc']}</loc>")
+        xml_parts.append(f"    <loc>{escape(url['loc'])}</loc>")
         if url.get("lastmod"):
             xml_parts.append(f"    <lastmod>{url['lastmod']}</lastmod>")
         if url.get("changefreq"):

@@ -45,7 +45,7 @@ async function rawRequest(path: string, options: RequestInit = {}): Promise<Resp
   const headers: Record<string, string> = {
     ...(options.headers as Record<string, string>),
   };
-  if (token) headers["Authorization"] = `Bearer ${token}`;
+  if (token && !headers["Authorization"]) headers["Authorization"] = `Bearer ${token}`;
   if (!(options.body instanceof FormData)) {
     headers["Content-Type"] = "application/json";
   }
@@ -305,12 +305,31 @@ export interface Collaborator {
   role: "editor" | "co_author";
   source: "invite" | "link";
   invited_at: string;
+  accepted: boolean;
 }
 
 export interface ShareLink {
   token: string;
   url: string;
   role: string;
+  authenticated_only: boolean;
+}
+
+export interface CollaborationInvitation {
+  article_id: number;
+  article_title: string;
+  author_nickname: string;
+  role: "editor" | "co_author";
+  authenticated_only: boolean;
+  already_joined: boolean;
+}
+
+export interface GuestCollaboration {
+  article_id: number;
+  id: number;
+  token: string;
+  nickname: string;
+  role: "editor" | "co_author";
 }
 
 export const collaborationApi = {
@@ -319,11 +338,19 @@ export const collaborationApi = {
     api.post<Collaborator>(`/articles/${articleId}/collaborators`, { nickname, role }),
   remove: (articleId: number, userId: number) =>
     api.delete<void>(`/articles/${articleId}/collaborators/${userId}`),
-  generateLink: (articleId: number, role: "editor" | "co_author") =>
-    api.post<ShareLink>(`/articles/${articleId}/share-link`, { role }),
-  getByToken: (token: string) => api.get<Article>(`/articles/shared/${token}`),
-  joinByToken: (token: string) =>
-    api.post<Collaborator>(`/articles/shared/${token}/join`),
+  getLink: (articleId: number) => api.get<ShareLink | null>(`/articles/${articleId}/share-link`),
+  generateLink: (articleId: number, role: "editor" | "co_author", authenticatedOnly: boolean) =>
+    api.post<ShareLink>(`/articles/${articleId}/share-link`, { role, authenticated_only: authenticatedOnly }),
+  getByToken: (token: string) => api.get<CollaborationInvitation>(`/articles/shared/${encodeURIComponent(token)}`),
+  joinByToken: (token: string) => api.post<void>(`/articles/shared/${encodeURIComponent(token)}/join`),
+  getInvitation: (id: string) => api.get<CollaborationInvitation>(`/articles/invitations/${encodeURIComponent(id)}`),
+  acceptInvitation: (id: string) => api.post<void>(`/articles/invitations/${encodeURIComponent(id)}/accept`),
+  joinAsGuest: (token: string, language: string) =>
+    api.post<GuestCollaboration>(`/articles/shared/${encodeURIComponent(token)}/guest?language=${encodeURIComponent(language)}`),
+  guestArticle: (guest: GuestCollaboration) => request<Article>(`/articles/${guest.article_id}/guest-article`, {
+    headers: { Authorization: `Bearer ${guest.token}` },
+    cache: "no-store",
+  }),
 };
 
 // ── Notifications ──
@@ -377,12 +404,14 @@ export function formatNotificationItem(
 ): { title: string; message: string; link: string | null } {
   let role = "advisor";
   let snippet = "";
+  let nickname = "";
   let articleTitle = n.article_title || "";
 
   if (n.data) {
     try {
       const parsed = typeof n.data === "string" ? JSON.parse(n.data) : n.data;
       if (parsed.role) role = parsed.role;
+      if (parsed.nickname) nickname = parsed.nickname;
       if (parsed.snippet) snippet = parsed.snippet;
       if (parsed.article_title && !articleTitle) articleTitle = parsed.article_title;
     } catch {}
@@ -416,6 +445,11 @@ export function formatNotificationItem(
     if (!link && n.article_id) {
       link = `/editor/${n.article_id}`;
     }
+  }
+
+  if (n.type === "collab_finished") {
+    title = t("notifications.collabFinishedTitle");
+    message = t("notifications.collabFinished", { user: nickname || user, article });
   }
 
   return { title: title || n.title, message: message || n.message, link };

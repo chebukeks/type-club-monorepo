@@ -198,12 +198,14 @@ export interface Collaborator {
   role: "editor" | "co_author";
   source: "invite" | "link";
   invited_at: string;
+  accepted: boolean;
 }
 
 export interface ShareLink {
   token: string;
   url: string;
   role: string;
+  authenticated_only: boolean;
 }
 
 export const collaborationApi = {
@@ -212,8 +214,9 @@ export const collaborationApi = {
     api.post<Collaborator>(`/articles/${articleId}/collaborators`, { nickname, role }),
   remove: (articleId: number, userId: number) =>
     api.delete<void>(`/articles/${articleId}/collaborators/${userId}`),
-  generateLink: (articleId: number, role: "editor" | "co_author") =>
-    api.post<ShareLink>(`/articles/${articleId}/share-link`, { role }),
+  getLink: (articleId: number) => api.get<ShareLink | null>(`/articles/${articleId}/share-link`),
+  generateLink: (articleId: number, role: "editor" | "co_author", authenticatedOnly: boolean) =>
+    api.post<ShareLink>(`/articles/${articleId}/share-link`, { role, authenticated_only: authenticatedOnly }),
 };
 
 // ── Users ──

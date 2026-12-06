@@ -77,6 +77,7 @@ app.mount("/downloads", StaticFiles(directory=downloads_dir), name="downloads")
 
 
 from app.tasks.cleanup_images import cleanup_orphaned_images
+from app.tasks.collaboration_mail import run_collaboration_mail
 from app.database import async_session
 import asyncio
 
@@ -107,12 +108,19 @@ async def startup():
         await conn.execute(text("ALTER TABLE typeclub_users ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();"))
         await conn.execute(text("ALTER TABLE typeclub_articles ADD COLUMN IF NOT EXISTS share_token VARCHAR(64);"))
         await conn.execute(text("ALTER TABLE typeclub_articles ADD COLUMN IF NOT EXISTS share_role VARCHAR(20);"))
+        await conn.execute(text("ALTER TABLE typeclub_articles ADD COLUMN IF NOT EXISTS share_authenticated_only BOOLEAN NOT NULL DEFAULT TRUE;"))
+        await conn.execute(text("ALTER TABLE collaboration_members ADD COLUMN IF NOT EXISTS accepted BOOLEAN NOT NULL DEFAULT TRUE;"))
+        await conn.execute(text("ALTER TABLE typeclub_notifications ADD COLUMN IF NOT EXISTS collab_session_id VARCHAR(36);"))
+        await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_typeclub_notifications_collab_session_id ON typeclub_notifications (collab_session_id);"))
+        await conn.execute(text("ALTER TABLE typeclub_notifications ADD COLUMN IF NOT EXISTS email_due_at TIMESTAMPTZ;"))
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_typeclub_notifications_email_due_at ON typeclub_notifications (email_due_at);"))
         await conn.execute(text("""ALTER TABLE typeclub_articles ADD COLUMN IF NOT EXISTS download_roles JSON NOT NULL DEFAULT '["co_author", "editor"]';"""))
         await conn.execute(text("ALTER TABLE typeclub_articles ADD COLUMN IF NOT EXISTS checkbox_mode VARCHAR(16) NOT NULL DEFAULT 'disabled';"))
         await conn.execute(text("ALTER TABLE article_views ADD COLUMN IF NOT EXISTS viewer_hash VARCHAR(64);"))
         await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_article_views_viewer_hash ON article_views (viewer_hash);"))
     logger.info("Database tables and schema migrations completed")
     asyncio.create_task(run_periodic_cleanup())
+    asyncio.create_task(run_collaboration_mail())
 
 @app.get("/api/health")
 async def health():

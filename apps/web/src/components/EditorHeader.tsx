@@ -8,6 +8,7 @@ import { useLanguage } from "../context/LanguageContext";
 interface EditorHeaderProps {
   title: string;
   setTitle: (v: string) => void;
+  guestNickname?: string;
   editorMode: EditorMode;
   setEditorMode: (m: EditorMode) => void;
   onPublish: () => void;
@@ -25,6 +26,7 @@ interface EditorHeaderProps {
 export default function EditorHeader({
   title,
   setTitle,
+  guestNickname,
   editorMode,
   setEditorMode,
   onPublish,
@@ -187,7 +189,9 @@ export default function EditorHeader({
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               onClick={() => {
-                if (articleId && authorNickname && slug) {
+                if (guestNickname) {
+                  navigate("/");
+                } else if (articleId && authorNickname && slug) {
                   navigate(`/${authorNickname}/${slug}`);
                 } else {
                   navigate(-1);
@@ -206,10 +210,17 @@ export default function EditorHeader({
           <input
             type="text"
             value={title}
+            readOnly={Boolean(guestNickname)}
             onChange={(e) => setTitle(e.target.value)}
             placeholder={t('common.untitled')}
             className="flex-1 bg-transparent text-sm sm:text-lg font-semibold outline-none placeholder-gray-300 dark:placeholder-gray-600 min-w-0"
           />
+
+          {guestNickname && (
+            <span className="truncate max-w-36 text-xs text-gray-600 dark:text-gray-300" title={guestNickname}>
+              {guestNickname}
+            </span>
+          )}
 
           {/* Desktop: buttons inline */}
           <div className="hidden sm:flex items-center gap-2 sm:gap-3">

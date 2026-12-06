@@ -1,9 +1,8 @@
-import { useEffect, useState, useCallback, useRef } from "react";
-import { useParams, useNavigate, useSearchParams } from "react-router-dom";
-import { articlesApi, collaborationApi, Article } from "../api";
+import { useEffect, useState, useCallback, useMemo, useRef } from "react";
+import { Link, useParams, useNavigate, useSearchParams } from "react-router-dom";
+import { articlesApi, collaborationApi, type GuestCollaboration } from "../api";
 import { MarkdownEditor, EditorMode } from "../components/MarkdownEditor";
 import EditorHeader from "../components/EditorHeader";
-import SiteHeader from "../components/SiteHeader";
 import PublishModal, { generateRandomSlug } from "../components/PublishModal";
 import TableOfContents from "../components/TableOfContents";
 import { useAuth } from "../context/AuthContext";
@@ -11,7 +10,28 @@ import { useLanguage } from "../context/LanguageContext";
 import { useCollaboration } from "../hooks/useCollaboration";
 import { defaultPublication, type PublicationOptions, type TocItem, type SuggestionItem } from "@type-club/editor";
 
-export default function Editor() {
+export function GuestEditor() {
+  const { id } = useParams();
+  const stored = sessionStorage.getItem(`collaboration-guest:${id}`);
+  const guest = useMemo(() => {
+    try {
+      return stored ? JSON.parse(stored) as GuestCollaboration : null;
+    } catch {
+      return null;
+    }
+  }, [stored]);
+  return guest ? <Editor key={id} guest={guest} /> : <GuestEditorUnavailable />;
+}
+
+function GuestEditorUnavailable() {
+  const { t } = useLanguage();
+  return <div className="p-6">
+    <p role="alert">{t("join.unavailable")}</p>
+    <Link to="/" className="text-blue-600 dark:text-blue-400">{t("auth.goHome")}</Link>
+  </div>;
+}
+
+export default function Editor({ guest }: { guest?: GuestCollaboration }) {
   const { id } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -24,14 +44,14 @@ export default function Editor() {
   const [content, setContent] = useState("");
   const [editorMode, setEditorMode] = useState<EditorMode>("seamless");
   const [autosave, setAutosave] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [showPublish, setShowPublish] = useState(false);
   const [accessState, setAccessState] = useState("private");
   const [publication, setPublication] = useState(defaultPublication);
   const [slug, setSlug] = useState("");
   const [authorNickname, setAuthorNickname] = useState("");
+  const [loadError, setLoadError] = useState(false);
   const [loaded, setLoaded] = useState(id ? false : true);
-  const [userRole, setUserRole] = useState<"author" | "co_author" | "editor" | null>(null);
+  const [userRole, setUserRole] = useState<"author" | "co_author" | "editor" | null>(guest?.role ?? null);
   const [suggestionModeActive, setSuggestionModeActive] = useState(initialSuggest);
   const [toc, setToc] = useState<TocItem[]>([]);
   const [suggestions, setSuggestions] = useState<SuggestionItem[]>([]);
@@ -59,7 +79,8 @@ export default function Editor() {
   const showRightSidebar = availableWidth >= 180 && containerWidth >= 900;
 
   const { user } = useAuth();
-  const collab = useCollaboration(articleId, user ?? null, userRole);
+  const editorUser = guest ?? user;
+  const collab = useCollaboration(loaded && userRole ? articleId : null, editorUser, userRole, guest?.token);
   // Collaboration is active for any saved article; the collab-server then owns
   // content persistence, so the client only manages metadata (title/slug/state).
   const collabActive = collab.config !== null;
@@ -73,8 +94,19 @@ export default function Editor() {
 
   // Load existing article & determine user role
   useEffect(() => {
-    if (!articleId || !user) return;
-    articlesApi.get(articleId).then((a) => {
+    if (!articleId || (!guest && !user)) return;
+    let cancelled = false;
+    const loadArticle = guest ? collaborationApi.guestArticle(guest) : articlesApi.get(articleId);
+    loadArticle.then(async (a) => {
+      if (cancelled) return;
+      const role = guest?.role ?? (a.author_id === user?.id ? "author" :
+        (await collaborationApi.list(articleId)).find((member) => member.user_id === user?.id && member.accepted)?.role);
+      if (cancelled) return;
+      if (!role) {
+        navigate("/my-articles", { replace: true });
+        return;
+      }
+      setUserRole(role);
       setTitle(a.title);
       setContent(a.content);
       setAccessState(a.access_state);
@@ -83,21 +115,19 @@ export default function Editor() {
       setAuthorNickname(a.author_nickname || "");
       setLoaded(true);
 
-      if (a.author_id === user.id) {
-        setUserRole("author");
-      } else {
-        collaborationApi.list(articleId).then((list) => {
-          const me = list.find((c) => c.user_id === user.id);
-          setUserRole((me?.role as any) ?? null);
-        }).catch(() => {});
-      }
-    }).catch(() => navigate("/my-articles"));
-  }, [articleId, user, navigate]);
+    }).catch(() => {
+      if (cancelled) return;
+      if (guest) setLoadError(true);
+      else navigate("/my-articles", { replace: true });
+    });
+    return () => { cancelled = true; };
+  }, [articleId, guest, user, navigate]);
 
   // Autosave
   const loadedRef = useRef(loaded);
   loadedRef.current = loaded;
   useEffect(() => {
+    if (guest || userRole === "editor") return;
     const interval = setInterval(async () => {
       if (!autosaveRef.current) return;
       if (articleId && !loadedRef.current) return;
@@ -119,30 +149,7 @@ export default function Editor() {
       }
     }, 5000);
     return () => clearInterval(interval);
-  }, [articleId, navigate, t]);
-
-  const handleSave = useCallback(async () => {
-    if (articleId) {
-      // Collaborative content is saved continuously by the server. Best-effort
-      // flush of the title (metadata); ignore permission errors for editors.
-      try {
-        await articlesApi.update(articleId, { title });
-      } catch {
-        /* ignore — content is persisted server-side */
-      }
-      return;
-    }
-    setSaving(true);
-    try {
-      const res = await articlesApi.create({ title: title || t('common.untitled'), content });
-      setArticleId(res.id);
-      navigate(`/editor/${res.id}`, { replace: true });
-    } catch (err: any) {
-      alert(err.message || t('common.saveFailed'));
-    } finally {
-      setSaving(false);
-    }
-  }, [articleId, title, content, navigate, t]);
+  }, [articleId, guest, navigate, t, userRole]);
 
   const handlePublish = useCallback(
     async (newState: string, newSlug: string, options: PublicationOptions) => {
@@ -161,6 +168,10 @@ export default function Editor() {
     [articleId, title, content, navigate, t]
   );
 
+  if (loadError || (guest && collab.denied)) {
+    return <GuestEditorUnavailable />;
+  }
+
   if (articleId && !loaded) {
     return (
       <div className="h-screen flex items-center justify-center bg-[var(--bg-base)]">
@@ -174,13 +185,14 @@ export default function Editor() {
       <EditorHeader
         title={title}
         setTitle={setTitle}
+        guestNickname={guest?.nickname}
         editorMode={editorMode}
         setEditorMode={(m) => {
           setEditorMode(m);
           if (m !== "seamless") setSuggestionModeActive(false);
         }}
         onPublish={() => {
-          if (userRole === "author" || isNew || !userRole) {
+          if (userRole === "author" || isNew) {
             setShowPublish(true);
           }
         }}
@@ -207,8 +219,9 @@ export default function Editor() {
           documentZoom={100}
           collaboration={collab.config ?? undefined}
           userRole={userRole}
-          userId={user?.id}
-          userNickname={user?.nickname}
+          userId={editorUser?.id}
+          userNickname={editorUser?.nickname}
+          readOnly={Boolean(guest && !collab.synced)}
           suggestionModeActive={suggestionModeActive}
           articleId={articleId}
           onTocUpdate={(t, s) => {

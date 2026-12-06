@@ -491,6 +491,10 @@ export const en = {
   'publish.taskSaveFailed': 'Could not save the checkbox. Refresh the article and try again.',
 
   // Collaboration Modal
+  'collab.pending': 'Awaiting acceptance',
+  'collab.loadLinkError': 'Could not load the current invitation link.',
+  'collab.applyLinkPolicy': 'Create a new link to apply this setting. It will replace the current link.',
+  'collab.authenticatedOnly': 'Signed-in users only',
   'collab.title': 'Collaboration',
   'collab.inviteByLink': 'Invite via link',
   'collab.copied': 'Copied',
@@ -572,6 +576,17 @@ export const en = {
   'userAutocomplete.noUsersFound': 'No users found',
 
   // Join Page
+  'join.verifyEmail': 'Verify your email to accept with your account.',
+  'join.openEditor': 'Open editor',
+  'join.register': 'Create an account',
+  'join.signIn': 'Sign in',
+  'join.asGuest': 'Continue as a guest',
+  'join.accept': 'Accept invitation',
+  'join.advisor': '{author} invites you to suggest edits as an advisor.',
+  'join.coAuthor': '{author} invites you to collaborate as a co-author.',
+  'join.unavailable': 'This invitation or guest session is no longer available.',
+  'join.loadingInvitation': 'Loading invitation…',
+  'join.title': 'Collaboration invitation',
   'join.loadArticleError': 'Failed to load article',
   'join.joinError': 'Failed to join collaboration session',
   'join.toMyArticles': 'Go to My Articles',
@@ -953,6 +968,8 @@ export const en = {
   'auth.nicknameInvalid': 'Nickname must be 2-30 characters (Latin letters, digits, _ -)',
 
   // Notifications
+  'notifications.collabFinished': '{user} finished editing “{article}”.',
+  'notifications.collabFinishedTitle': 'Editing session ended',
   'notifications.title': 'Notifications',
   'notifications.empty': 'No notifications',
   'notifications.markAllRead': 'Mark all as read',

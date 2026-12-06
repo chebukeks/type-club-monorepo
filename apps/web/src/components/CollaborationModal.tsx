@@ -20,8 +20,9 @@ export default function CollaborationModal({
   const [coAuthors, setCoAuthors] = useState<Collaborator[]>([])
   const [editorInput, setEditorInput] = useState("")
   const [coAuthorInput, setCoAuthorInput] = useState("")
-  const [editorLink, setEditorLink] = useState<ShareLink | null>(null)
-  const [coAuthorLink, setCoAuthorLink] = useState<ShareLink | null>(null)
+  const [shareLink, setShareLink] = useState<ShareLink | null>(null)
+  const [authenticatedOnly, setAuthenticatedOnly] = useState(true)
+  const [linkBusy, setLinkBusy] = useState(true)
   const [copied, setCopied] = useState("")
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(false)
@@ -38,6 +39,24 @@ export default function CollaborationModal({
   useEffect(() => {
     loadCollaborators()
   }, [loadCollaborators, refresh])
+
+  useEffect(() => {
+    if (!articleId) return
+    let cancelled = false
+    setLinkBusy(true)
+    collaborationApi.getLink(articleId).then((link) => {
+      if (cancelled) return
+      setShareLink(link)
+      setAuthenticatedOnly(link?.authenticated_only ?? true)
+    }).catch(() => {
+      if (!cancelled) setError(t('collab.loadLinkError'))
+    }).finally(() => {
+      if (!cancelled) setLinkBusy(false)
+    })
+    return () => { cancelled = true }
+  }, [articleId, t])
+
+  const linkPolicyChanged = shareLink !== null && shareLink.authenticated_only !== authenticatedOnly
 
   if (!articleId) return null
 
@@ -69,12 +88,13 @@ export default function CollaborationModal({
 
   const generateLink = async (role: "editor" | "co_author") => {
     setError("")
+    setLinkBusy(true)
     try {
-      const link = await collaborationApi.generateLink(articleId, role)
-      if (role === "editor") setEditorLink(link)
-      else setCoAuthorLink(link)
+      setShareLink(await collaborationApi.generateLink(articleId, role, authenticatedOnly))
     } catch (err: any) {
       setError(err.message || t('collab.createLinkError'))
+    } finally {
+      setLinkBusy(false)
     }
   }
 
@@ -92,7 +112,7 @@ export default function CollaborationModal({
 
   const memberList = (members: Collaborator[]) => members.map((c) => (
     <div key={c.user_id} className="flex items-center justify-between py-1.5 px-2 rounded hover:bg-gray-50 dark:hover:bg-gray-800 text-sm">
-      <span className="text-gray-700 dark:text-gray-300">{c.nickname}</span>
+      <span className="text-gray-700 dark:text-gray-300">{c.nickname}{!c.accepted && <span className="ml-2 text-xs text-gray-500">{t('collab.pending')}</span>}</span>
       <button
         className="p-0.5 rounded hover:bg-red-50 dark:hover:bg-red-950 text-gray-400 hover:text-red-500"
         title={t('collab.deleteUser')}
@@ -101,7 +121,7 @@ export default function CollaborationModal({
     </div>
   ))
 
-  const linkSection = (label: string, role: "editor" | "co_author", link: ShareLink | null) => (
+  const linkSection = (role: "editor" | "co_author", link: ShareLink | null) => (
     <div className="mt-2">
       <div className={subLabelClass}>{t('collab.inviteByLink')}</div>
       {link ? (
@@ -114,6 +134,7 @@ export default function CollaborationModal({
           />
           <button
             className={`${btnClass} flex items-center gap-1`}
+            disabled={linkBusy}
             onClick={() => copyLink(link.url)}
           >
             {copied === link.url ? <Check size={14} /> : <Copy size={14} />}
@@ -123,12 +144,14 @@ export default function CollaborationModal({
       ) : (
         <button
           className="mt-1 w-full py-1.5 rounded bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-400 text-sm hover:bg-gray-200 dark:hover:bg-gray-700"
+          disabled={linkBusy}
           onClick={() => generateLink(role)}
         >{t('collab.generateLink')}</button>
       )}
       {link && (
         <button
           className="mt-1 w-full py-1.5 rounded text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+          disabled={linkBusy}
           onClick={() => generateLink(role)}
         >{t('collab.regenerateLink')}</button>
       )}
@@ -154,6 +177,13 @@ export default function CollaborationModal({
           </div>
         )}
 
+        <label className="mb-1 flex items-center gap-2 text-sm font-medium">
+          <input type="checkbox" checked={authenticatedOnly} disabled={linkBusy}
+            onChange={(event) => setAuthenticatedOnly(event.target.checked)} />
+          {t('collab.authenticatedOnly')}
+        </label>
+        {linkPolicyChanged && <p className="mb-3 text-xs text-gray-500">{t('collab.applyLinkPolicy')}</p>}
+
         {/* --- Block 1: Editors --- */}
         <div>
           <h3 className={sectionTitleClass}>{t('collab.editors')}</h3>
@@ -173,7 +203,7 @@ export default function CollaborationModal({
           {editors.length > 0 ? memberList(editors) : (
             <div className="text-xs text-gray-400 dark:text-gray-500 px-2 py-1">{t('collab.noInvited')}</div>
           )}
-          {linkSection("editors", "editor", editorLink)}
+          {linkSection("editor", shareLink?.role === "editor" && !linkPolicyChanged ? shareLink : null)}
         </div>
 
         {/* Separator line between Editors and Co-authors */}
@@ -198,7 +228,7 @@ export default function CollaborationModal({
           {coAuthors.length > 0 ? memberList(coAuthors) : (
             <div className="text-xs text-gray-400 dark:text-gray-500 px-2 py-1">{t('collab.noInvited')}</div>
           )}
-          {linkSection("coAuthors", "co_author", coAuthorLink)}
+          {linkSection("co_author", shareLink?.role === "co_author" && !linkPolicyChanged ? shareLink : null)}
         </div>
       </div>
     </div>

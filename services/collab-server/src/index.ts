@@ -1,4 +1,5 @@
 import * as http from "http"
+import { randomUUID } from "node:crypto"
 import { WebSocketServer, WebSocket } from "ws"
 import * as Y from "yjs"
 import * as encoding from "lib0/encoding"
@@ -26,6 +27,7 @@ if (!SERVICE_TOKEN) {
 const SAVE_DEBOUNCE_MS = parseInt(process.env.SAVE_DEBOUNCE_MS || "8000", 10)
 // Max consecutive auto-retries of a failed save (avoids hot-looping).
 const MAX_SAVE_RETRIES = 5
+const SESSION_END_DEBOUNCE_MS = 15_000
 // Keep the in-memory doc alive this long after the last client leaves (15 mins).
 const DOC_TTL_MS = parseInt(process.env.DOC_TTL_MS || "900000", 10)
 // Yjs XmlFragment key — MUST match the client (useCollaboration.ts).
@@ -79,9 +81,81 @@ const messageSync = 0
 const messageAwareness = 1
 
 interface ClientInfo {
-  userId: number
+  user_id?: number
+  guest_id?: string
   nickname: string
-  role: string
+  role: "author" | "editor" | "co_author"
+}
+
+interface EditingSession {
+  id: string
+  articleId: number
+  identity: ClientInfo
+  connections: number
+  edited: boolean
+  timer: NodeJS.Timeout | null
+}
+
+const editingSessions = new Map<string, EditingSession>()
+const sessionReports = new Map<string, { session: EditingSession; attempts: number }>()
+
+function startEditingSession(articleId: number, identity: ClientInfo): EditingSession {
+  const key = sessionKey(articleId, identity)
+  let session = editingSessions.get(key)
+  if (!session) {
+    session = { id: randomUUID(), articleId, identity, connections: 0, edited: false, timer: null }
+    editingSessions.set(key, session)
+  }
+  session.connections++
+  if (session.timer) clearTimeout(session.timer)
+  session.timer = null
+  return session
+}
+
+function sessionKey(articleId: number, identity: ClientInfo): string {
+  return `${articleId}:${identity.user_id ?? identity.guest_id}`
+}
+
+function endEditingSession(state: DocState, session: EditingSession): void {
+  if (--session.connections > 0) return
+  const finish = async () => {
+    session.timer = null
+    if (session.edited && !(await flush(state))) {
+      if (session.connections === 0 && !session.timer) session.timer = setTimeout(finish, SESSION_END_DEBOUNCE_MS)
+      return
+    }
+    if (session.connections > 0 || session.timer) return
+    editingSessions.delete(sessionKey(session.articleId, session.identity))
+    if (session.edited) {
+      sessionReports.set(session.id, { session, attempts: 0 })
+      await reportSession(session.id)
+    }
+  }
+  session.timer = setTimeout(finish, SESSION_END_DEBOUNCE_MS)
+}
+
+async function reportSession(id: string): Promise<void> {
+  const report = sessionReports.get(id)
+  if (!report) return
+  const { session } = report
+  try {
+    const response = await fetch(`${BACKEND_URL}/api/articles/${session.articleId}/collaboration-finished`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${SERVICE_TOKEN}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        session_id: session.id,
+        user_id: session.identity.user_id,
+        nickname: session.identity.nickname,
+      }),
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    sessionReports.delete(id)
+  } catch (error) {
+    console.error(`[session] article=${session.articleId} could not report completion:`, error)
+    report.attempts++
+    setTimeout(() => void reportSession(id), Math.min(300_000, 5000 * 2 ** report.attempts))
+  }
 }
 
 interface DocState {
@@ -134,6 +208,11 @@ function getOrCreateDoc(articleId: number): DocState {
   })
 
   doc.on("update", (update: Uint8Array, origin: any) => {
+    const client = newState.clients.get(origin)
+    if (client && client.role !== "author") {
+      const session = editingSessions.get(sessionKey(articleId, client))
+      if (session) session.edited = true
+    }
     newState.revision++
     const payload = encodeSyncMessage(update)
     newState.clients.forEach((_, ws) => {
@@ -274,6 +353,10 @@ function scheduleIdleDestroy(state: DocState): void {
   if (state.destroyTimer) clearTimeout(state.destroyTimer)
   state.destroyTimer = setTimeout(() => {
     if (state.clients.size === 0) {
+      if (state.dirty || state.saving) {
+        scheduleIdleDestroy(state)
+        return
+      }
       states.delete(state.articleId)
       state.doc.destroy()
     }
@@ -340,24 +423,32 @@ function handleMessage(state: DocState, ws: WebSocket, uint8: Uint8Array): void 
 
 // ── Utilities ──
 
-function getQueryParams(url: string | undefined): Record<string, string> {
-  const params: Record<string, string> = {}
-  if (!url) return params
-  const q = url.split("?")[1]
-  if (!q) return params
-  for (const pair of q.split("&")) {
-    const [k, v] = pair.split("=")
-    if (k) params[decodeURIComponent(k)] = decodeURIComponent(v || "")
-  }
-  return params
+function getQueryParams(url: string | undefined): URLSearchParams {
+  return new URLSearchParams(url?.split("?")[1])
 }
 
-function heartbeat(ws: WebSocket) {
+function heartbeat(ws: WebSocket, validate?: () => Promise<Response>) {
+  let alive = true
+  let validating = false
+  ws.on("pong", () => { alive = true })
   const pingTimer = setInterval(() => {
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.ping()
+    if (ws.readyState !== WebSocket.OPEN) return
+    if (!alive) {
+      ws.terminate()
+      return
     }
-  }, 30_000)
+    alive = false
+    ws.ping()
+    if (validate && !validating) {
+      validating = true
+      void validate().then(async (response) => {
+        await response.body?.cancel()
+        if (response.status === 403 || response.status === 404) ws.close(4003, "Guest access expired")
+      }).catch(() => {
+        console.warn("[ws] could not revalidate guest access")
+      }).finally(() => { validating = false })
+    }
+  }, 15_000)
   ws.on("close", () => clearInterval(pingTimer))
   ws.on("error", () => clearInterval(pingTimer))
 }
@@ -468,7 +559,7 @@ const server = http.createServer((req, res) => {
     }
 
     const params = getQueryParams(req.url)
-    const articleId = parseInt(params.articleId, 10)
+    const articleId = Number(params.get("articleId"))
     if (!articleId || isNaN(articleId)) {
       res.writeHead(400, { "Content-Type": "application/json" })
       res.end(JSON.stringify({ error: "Missing or invalid articleId" }))
@@ -544,10 +635,11 @@ wss.on("connection", async (ws, req) => {
   })
 
   const params = getQueryParams(req.url)
-  const articleId = parseInt(params.articleId, 10)
-  const token = params.token || ""
+  const articleId = Number(params.get("articleId"))
+  const token = params.get("token")
+  const guestToken = params.get("guestToken")
 
-  if (!articleId || isNaN(articleId) || !token) {
+  if (!Number.isSafeInteger(articleId) || articleId < 1 || (!token && !guestToken)) {
     ws.close(4001, "Missing articleId or token")
     return
   }
@@ -556,9 +648,19 @@ wss.on("connection", async (ws, req) => {
   // are captured even while authentication and document initialization are in flight.
   let initialized = false
   const pending: Uint8Array[] = []
+  let pendingBytes = 0
+  let editingSession: EditingSession | null = null
   let docState: DocState | null = null
 
-  heartbeat(ws)
+  const verifyIdentity = () => fetch(`${BACKEND_URL}/api/articles/${articleId}/collaboration-identity`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${SERVICE_TOKEN}`,
+      ...(guestToken ? { "X-Guest-Token": guestToken } : { "X-User-Token": token ?? "" }),
+    },
+    signal: AbortSignal.timeout(5000),
+  })
+  heartbeat(ws, guestToken ? verifyIdentity : undefined)
 
   ws.on("message", (data) => {
     try {
@@ -566,6 +668,11 @@ wss.on("connection", async (ws, req) => {
         data instanceof Buffer ? data : Buffer.from(data as ArrayBuffer),
       )
       if (!initialized || !docState) {
+        pendingBytes += uint8.byteLength
+        if (pendingBytes > MAX_PAYLOAD_BYTES || pending.length >= 128) {
+          ws.close(1009, "Too many messages before initialization")
+          return
+        }
         pending.push(uint8)
         return
       }
@@ -578,6 +685,7 @@ wss.on("connection", async (ws, req) => {
   ws.on("close", (code, reason) => {
     if (docState) {
       docState.clients.delete(ws)
+      if (editingSession) endEditingSession(docState, editingSession)
       console.log(`[ws] disconnect article=${articleId} clients=${docState.clients.size} code=${code} reason=${reason}`)
       if (docState.clients.size === 0) {
         void flush(docState)
@@ -592,40 +700,22 @@ wss.on("connection", async (ws, req) => {
     console.error(`[ws] error article=${articleId}:`, err.message)
   })
 
-  // Verify JWT token & user role against backend
-  let verifiedUserId = 0
-  let verifiedNickname = ""
-  let verifiedRole = "editor"
-
+  let identity: ClientInfo
   try {
-    const meRes = await fetch(`${BACKEND_URL}/api/auth/me`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-    if (!meRes.ok) {
-      ws.close(4003, "Invalid authentication token")
+    const response = await verifyIdentity()
+    if (!response.ok) {
+      await response.body?.cancel()
+      const unavailable = response.status >= 500
+      ws.close(unavailable ? 1011 : 4003, unavailable ? "Authentication unavailable" : "Access denied for this article")
       return
     }
-    const meData = (await meRes.json()) as { id: number; nickname: string }
-    verifiedUserId = meData.id
-    verifiedNickname = meData.nickname
-
-    const roleRes = await fetch(
-      `${BACKEND_URL}/api/articles/${articleId}/user-role?user_id=${verifiedUserId}`,
-      {
-        headers: { Authorization: `Bearer ${SERVICE_TOKEN}` },
-      }
-    )
-    if (!roleRes.ok) {
-      ws.close(4003, "Access denied for this article")
-      return
-    }
-    const roleData = (await roleRes.json()) as { role: string }
-    verifiedRole = roleData.role
+    identity = await response.json() as ClientInfo
   } catch (err) {
     console.error(`[ws] auth error for article=${articleId}:`, err)
-    ws.close(4003, "Authentication verification failed")
+    ws.close(1011, "Authentication verification unavailable")
     return
   }
+  if (ws.readyState !== WebSocket.OPEN) return
 
   const state = getOrCreateDoc(articleId)
   docState = state
@@ -633,16 +723,8 @@ wss.on("connection", async (ws, req) => {
     clearTimeout(state.destroyTimer)
     state.destroyTimer = null
   }
-
-  console.log(
-    `[ws] connect article=${articleId} user=${verifiedNickname}(id=${verifiedUserId}, role=${verifiedRole}) clients=${state.clients.size + 1}`
-  )
-
-  state.clients.set(ws, {
-    userId: verifiedUserId,
-    nickname: verifiedNickname,
-    role: verifiedRole,
-  })
+  state.clients.set(ws, identity)
+  if (identity.role !== "author") editingSession = startEditingSession(articleId, identity)
 
   // Smart Seeding:
   // If the document has not yet been seeded (neither in-memory nor from disk):
@@ -722,7 +804,16 @@ server.listen(PORT, () => {
 
 async function shutdown() {
   console.log("[collab-server] shutting down, flushing docs...")
-  await Promise.allSettled([...states.values()].map((s) => flush(s)))
+  const saved = await Promise.all([...states.values()].map(async (state) => {
+    return await flush(state) ? state.articleId : null
+  }))
+  for (const session of editingSessions.values()) {
+    if (session.timer) clearTimeout(session.timer)
+    if (session.edited && saved.includes(session.articleId)) {
+      sessionReports.set(session.id, { session, attempts: 0 })
+    }
+  }
+  await Promise.allSettled([...sessionReports.keys()].map(reportSession))
   process.exit(0)
 }
 

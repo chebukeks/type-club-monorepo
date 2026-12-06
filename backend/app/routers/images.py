@@ -123,7 +123,7 @@ async def check_article_edit_permission(article_id: int, user_id: int, db: Async
     if not is_author:
         collab_res = await db.execute(
             select(CollaborationMember)
-            .where(CollaborationMember.article_id == article_id, CollaborationMember.user_id == user_id)
+            .where(CollaborationMember.article_id == article_id, CollaborationMember.user_id == user_id, CollaborationMember.accepted.is_(True))
         )
         collab = collab_res.scalar_one_or_none()
         if not collab or collab.role not in ("editor", "co_author"):
@@ -287,7 +287,7 @@ async def list_images(
     if not is_author:
         collab_res = await db.execute(
             select(CollaborationMember)
-            .where(CollaborationMember.article_id == article_id, CollaborationMember.user_id == current_user.id)
+            .where(CollaborationMember.article_id == article_id, CollaborationMember.user_id == current_user.id, CollaborationMember.accepted.is_(True))
         )
         if not collab_res.scalar_one_or_none():
             raise HTTPException(status_code=403, detail="Not authorized to view this article")
