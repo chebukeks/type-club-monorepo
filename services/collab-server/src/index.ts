@@ -443,9 +443,9 @@ function heartbeat(ws: WebSocket, validate?: () => Promise<Response>) {
       validating = true
       void validate().then(async (response) => {
         await response.body?.cancel()
-        if (response.status === 403 || response.status === 404) ws.close(4003, "Guest access expired")
+        if ([401, 403, 404].includes(response.status)) ws.close(4003, "Access expired")
       }).catch(() => {
-        console.warn("[ws] could not revalidate guest access")
+        console.warn("[ws] could not revalidate access")
       }).finally(() => { validating = false })
     }
   }, 15_000)
@@ -636,7 +636,7 @@ wss.on("connection", async (ws, req) => {
 
   const params = getQueryParams(req.url)
   const articleId = Number(params.get("articleId"))
-  const token = params.get("token")
+  const token = req.headers.authorization?.match(/^Bearer (\S+)$/i)?.[1] ?? params.get("token")
   const guestToken = params.get("guestToken")
 
   if (!Number.isSafeInteger(articleId) || articleId < 1 || (!token && !guestToken)) {
@@ -660,7 +660,7 @@ wss.on("connection", async (ws, req) => {
     },
     signal: AbortSignal.timeout(5000),
   })
-  heartbeat(ws, guestToken ? verifyIdentity : undefined)
+  heartbeat(ws, verifyIdentity)
 
   ws.on("message", (data) => {
     try {

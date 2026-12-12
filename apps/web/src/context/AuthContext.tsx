@@ -1,5 +1,5 @@
-import React, { createContext, useContext, useEffect, useState } from "react";
-import { authApi, User, setToken, getToken, ApiError } from "../api";
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { authApi, User, setToken, getToken } from "../api";
 
 interface AuthState {
   user: User | null;
@@ -9,7 +9,7 @@ interface AuthState {
   register: (nickname: string, email: string, password: string, confirm: string) => Promise<void>;
   verifyEmail: (code: string, email?: string) => Promise<void>;
   resendVerification: (email?: string) => Promise<void>;
-  logout: () => void;
+  logout: (revoke?: boolean) => void;
   refresh: () => Promise<void>;
 }
 
@@ -20,13 +20,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (getToken()) {
+    const session = getToken();
+    if (session) {
       authApi.me()
-        .then(setUser)
+        .then((user) => { if (getToken() === session) setUser(user); })
         .catch((err) => {
           // Only clear token if server explicitly says 401 Unauthorized
           // If server returns 502/503 during deploy or user is temporarily offline, retain token!
-          if (err?.status === 401) {
+          if (getToken() === session && err?.status === 401) {
             setToken(null);
             setUser(null);
           }
@@ -38,12 +39,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refresh = async () => {
-    if (!getToken()) return;
+    const session = getToken();
+    if (!session) return;
     try {
       const u = await authApi.me();
-      setUser(u);
+      if (getToken() === session) setUser(u);
     } catch (err: any) {
-      if (err?.status === 401) {
+      if (getToken() === session && err?.status === 401) {
         setUser(null);
         setToken(null);
       }
@@ -84,10 +86,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await authApi.resendVerification({ email: email ? email.trim().toLowerCase() : undefined });
   };
 
-  const logout = () => {
+  useEffect(() => {
+    const checkSession = () => { if (!document.hidden) void refresh(); };
+    document.addEventListener("visibilitychange", checkSession);
+    const timer = window.setInterval(checkSession, 60_000);
+    return () => {
+      document.removeEventListener("visibilitychange", checkSession);
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const logout = useCallback((revoke = true) => {
+    if (revoke && getToken()) void authApi.logout().catch(() => {});
     setToken(null);
     setUser(null);
-  };
+  }, []);
 
   return (
     <AuthContext.Provider value={{ user, loading, login, loginWithToken, register, verifyEmail, resendVerification, logout, refresh }}>

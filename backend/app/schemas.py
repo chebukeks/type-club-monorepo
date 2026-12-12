@@ -71,6 +71,15 @@ class LoginRequest(BaseModel):
         return v.strip().lower() if v else v
 
 
+class AuthSessionResponse(BaseModel):
+    id: str
+    ip_address: str | None
+    operating_system: str
+    client_type: str
+    created_at: datetime
+    current: bool
+
+
 class TokenResponse(BaseModel):
     access_token: str
     refresh_token: Optional[str] = None

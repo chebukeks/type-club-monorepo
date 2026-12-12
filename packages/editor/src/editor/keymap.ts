@@ -559,12 +559,12 @@ function setHeadingLevel(level: number): Command {
   }
 }
 
-/** Выделение только текста внутри блока кода по Ctrl+A */
-const selectAllInCodeBlock: Command = (state, dispatch) => {
+/** Выделение текста внутри блока кода или формулы по Ctrl+A */
+const selectAllInTextBlock: Command = (state, dispatch) => {
   const { $from, $to } = state.selection
   for (let d = $from.depth; d > 0; d--) {
     const node = $from.node(d)
-    if (node.type === schema.nodes.code_block) {
+    if (node.type === schema.nodes.code_block || node.type === schema.nodes.math_block) {
       const start = $from.start(d)
       const end = $from.end(d)
       if ($from.pos === start && $to.pos === end) {
@@ -580,8 +580,7 @@ const selectAllInCodeBlock: Command = (state, dispatch) => {
 }
 
 const editKeys = {
-  // Выделение всего текста внутри блока кода
-  'Mod-a': selectAllInCodeBlock,
+  'Mod-a': selectAllInTextBlock,
 
   // Умный Enter: цепочка команд (первая вернувшая true перехватывает событие)
   'Enter': chainCommands(

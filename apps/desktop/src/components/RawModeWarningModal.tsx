@@ -1,4 +1,5 @@
-import { useState, useRef } from 'react'
+import { useState, useRef, useLayoutEffect } from 'react'
+import { createPortal } from 'react-dom'
 import { AlertTriangle, X } from 'lucide-react'
 import { useEditor } from '../context/EditorContext'
 
@@ -12,18 +13,13 @@ export const STORAGE_KEY_HIDE_RAW_WARNING = 'typeclub_hide_raw_collab_warning'
 export function RawModeWarningModal({ onConfirm, onCancel }: RawModeWarningModalProps) {
   const { t } = useEditor()
   const [dontShowAgain, setDontShowAgain] = useState(false)
-  const overlayMouseDownRef = useRef(false)
+  const dialogRef = useRef<HTMLDialogElement>(null)
 
-  const handleOverlayMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    overlayMouseDownRef.current = (e.target === e.currentTarget)
-  }
-
-  const handleOverlayClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (e.target === e.currentTarget && overlayMouseDownRef.current) {
-      onCancel()
-    }
-    overlayMouseDownRef.current = false
-  }
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
 
   const handleConfirm = async () => {
     if (dontShowAgain) {
@@ -36,15 +32,21 @@ export function RawModeWarningModal({ onConfirm, onCancel }: RawModeWarningModal
     onConfirm()
   }
 
-  return (
-    <div className="modal-overlay" style={{ zIndex: 99999 }} onMouseDown={handleOverlayMouseDown} onClick={handleOverlayClick}>
-      <div className="modal-panel" style={{ maxWidth: '440px' }} onClick={(e) => e.stopPropagation()}>
+  return createPortal(
+    <dialog
+      ref={dialogRef}
+      className="raw-warning-dialog"
+      aria-labelledby="raw-warning-title"
+      onCancel={(event) => { event.preventDefault(); onCancel() }}
+      onClick={(event) => { if (event.target === event.currentTarget) onCancel() }}
+    >
+      <div className="modal-panel">
         <div className="modal-header" style={{ marginBottom: '16px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#f59e0b' }}>
             <AlertTriangle size={20} />
-            <h3 className="modal-title" style={{ fontSize: '15px', fontWeight: 600 }}>{t('rawWarning.title')}</h3>
+            <h3 id="raw-warning-title" className="modal-title" style={{ fontSize: '15px', fontWeight: 600 }}>{t('rawWarning.title')}</h3>
           </div>
-          <button onClick={onCancel} className="modal-close">
+          <button onClick={onCancel} aria-label={t('common.close')} className="modal-close">
             <X size={18} />
           </button>
         </div>
@@ -84,6 +86,7 @@ export function RawModeWarningModal({ onConfirm, onCancel }: RawModeWarningModal
           </button>
         </div>
       </div>
-    </div>
+    </dialog>,
+    document.body,
   )
 }

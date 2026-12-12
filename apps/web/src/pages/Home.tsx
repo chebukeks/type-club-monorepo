@@ -261,7 +261,7 @@ export default function Home() {
                 >
                   <div>
                     <Link
-                      to={`/editor/${art.id}`}
+                      to={`/${encodeURIComponent(art.author_nickname)}/${encodeURIComponent(art.slug)}`}
                       className="font-semibold text-base text-gray-900 dark:text-gray-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors line-clamp-2 mb-1.5 block"
                     >
                       {art.title || t('common.untitled')}

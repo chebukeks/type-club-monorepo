@@ -21,79 +21,11 @@ Allows AI assistants (Claude Desktop, Cursor, Antigravity, etc.) to securely rea
 
 ## Quick Start
 
-### 1. Generate an API Key (PAT)
-1. Open Type Club in your browser: `https://type-club.ru` (or local instance).
-2. Go to **Settings** (`/settings?tab=mcp`).
-3. Click **Generate API Key**, select the desired scopes and expiration, then copy your secret token.
+1. Open **Settings → API Keys & MCP** in Type Club and choose your client.
+2. Create an API key with the permissions you need.
+3. Copy the setup prompt into your agent or follow the manual connection instructions. Enter your API key in your client's settings.
 
-### 2. Configure Claude Desktop
-
-**Local Monorepo Build:**
-```json
-{
-  "mcpServers": {
-    "type-club": {
-      "command": "node",
-      "args": ["packages/mcp-server/dist/index.cjs"],
-      "env": {
-        "TYPECLUB_API_KEY": "tc_pat_your_token_here",
-        "TYPECLUB_API_URL": "http://localhost:5173",
-        "TYPECLUB_WS_URL": "ws://localhost:8001"
-      }
-    }
-  }
-}
-```
-
-**Global / NPM:**
-```json
-{
-  "mcpServers": {
-    "type-club": {
-      "command": "npx",
-      "args": ["-y", "@type-club/mcp-server"],
-      "env": {
-        "TYPECLUB_API_KEY": "tc_pat_your_token_here",
-        "TYPECLUB_API_URL": "https://type-club.ru"
-      }
-    }
-  }
-}
-```
-
-### 3. Configure Cursor / Antigravity
-
-**Local Monorepo Build:**
-```json
-{
-  "mcpServers": {
-    "typeClub": {
-      "command": "node packages/mcp-server/dist/index.cjs",
-      "env": {
-        "TYPECLUB_API_KEY": "tc_pat_your_token_here",
-        "TYPECLUB_API_URL": "http://localhost:5173",
-        "TYPECLUB_WS_URL": "ws://localhost:8001"
-      }
-    }
-  }
-}
-```
-
-**Global / NPM:**
-```json
-{
-  "mcpServers": {
-    "typeClub": {
-      "command": "npx",
-      "args": ["-y", "@type-club/mcp-server"],
-      "env": {
-        "TYPECLUB_API_KEY": "tc_pat_your_token_here",
-        "TYPECLUB_API_URL": "https://type-club.ru"
-      }
-    }
-  }
-}
-```
+The hosted server uses Streamable HTTP at `https://type-club.ru/api/mcp`. Clients that accept headers send the Type Club API key as an `Authorization: Bearer` token. The ChatGPT connector uses a private connection URL from the API key window.
 
 ---
 
@@ -131,11 +63,17 @@ Allows AI assistants (Claude Desktop, Cursor, Antigravity, etc.) to securely rea
 
 ---
 
-## Transports
+## Hosting and development
 
-- **Stdio (default)**: Used when running as a local subprocess via `npx` or `node`.
-- **HTTP / SSE**: Run with `--transport sse --port 3005` for remote network deployments.
+Docker Compose runs the Streamable HTTP service on the private Type Club network. Nginx serves it over HTTPS at `/api/mcp`. Deploy the service and the Nginx configuration together.
+
+To run the HTTP service alongside the local API and collaboration server:
 
 ```bash
-node dist/index.js --transport sse --port 3005
+npm run build:mcp
+node packages/mcp-server/dist/index.cjs --transport http
 ```
+
+The Vite dev server forwards `/api/mcp` to port 3005. The standalone service defaults to `127.0.0.1:3005`, with the backend at `http://localhost:8000` and collaboration at `ws://localhost:8001`.
+
+The local subprocess transport remains available through `node packages/mcp-server/dist/index.cjs` with `TYPECLUB_API_KEY` set in its environment. Legacy SSE is available for local use through `--transport sse`.

@@ -5,16 +5,12 @@ import {
   Trash2,
   Copy,
   Check,
-  Terminal,
   ShieldCheck,
   AlertTriangle,
-  FileCode,
-  Sparkles,
-  Info,
-  ExternalLink,
 } from "lucide-react";
 import { apiKeysApi, ApiKeyItem, ApiKeyCreatedItem } from "../api";
 import { useLanguage } from "../context/LanguageContext";
+import { getMcpSetup, mcpClients, type McpClient } from "./mcpSetup";
 
 export function ApiKeySettings() {
   const { t } = useLanguage();
@@ -30,15 +26,14 @@ export function ApiKeySettings() {
   const [keyName, setKeyName] = useState("");
   const [selectedScopes, setSelectedScopes] = useState<string[]>([
     "articles:read",
-    "articles:write",
-    "articles:manage",
   ]);
   const [expiresInDays, setExpiresInDays] = useState<number | undefined>(undefined);
   const [creating, setCreating] = useState(false);
-  const [copiedToken, setCopiedToken] = useState(false);
-  const [copiedConfig, setCopiedConfig] = useState(false);
-  const [configFormat, setConfigFormat] = useState<"claude" | "cursor" | "antigravity">("claude");
-  const [runMode, setRunMode] = useState<"local" | "npx">("local");
+  const [copied, setCopied] = useState("");
+  const [copyError, setCopyError] = useState(false);
+  const [client, setClient] = useState<McpClient>("cursor");
+  const [openCodeVersion, setOpenCodeVersion] = useState<"v1" | "v2">("v2");
+  const [vscodeMode, setVscodeMode] = useState<"copilot" | "editor">("copilot");
 
   const loadKeys = async () => {
     setLoading(true);
@@ -100,79 +95,46 @@ export function ApiKeySettings() {
     }
   };
 
-  const handleCopyText = (text: string, type: "token" | "config") => {
-    navigator.clipboard.writeText(text);
-    if (type === "token") {
-      setCopiedToken(true);
-      setTimeout(() => setCopiedToken(false), 2000);
-    } else {
-      setCopiedConfig(true);
-      setTimeout(() => setCopiedConfig(false), 2000);
+  const setupUrl = `${window.location.origin}/api/mcp`;
+  const setupOptions = { openCodeVersion, vscodeMode };
+  const setup = getMcpSetup(client, setupUrl, setupOptions);
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+  const keyHint = setup.kind === "file" && t(
+    setup.keyMethod === "prompt" ? "settings.mcp.keyPrompt"
+      : setup.keyMethod === "env" ? "settings.mcp.keyEnv" : "settings.mcp.keyReplace",
+  );
+  const prompt = setup.kind === "file" ? [
+    t("settings.mcp.agentPrompt", { client: mcpClients[client] }),
+    setup.paths && `Windows — ${setup.paths.windows}\nmacOS / Linux — ${setup.paths.unix}`,
+    setup.instructions && t(setup.instructions),
+    keyHint,
+    setup.config,
+  ].filter(Boolean).join("\n\n") : "";
+
+  async function copyText(value: string, field: string) {
+    setCopyError(false);
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(field);
+      setTimeout(() => setCopied((current) => current === field ? "" : current), 2000);
+    } catch {
+      setCopyError(true);
     }
-  };
+  }
 
-  const currentOrigin =
-    typeof window !== "undefined" ? window.location.origin : "https://type-club.ru";
-  const wsOrigin = currentOrigin.includes("localhost") || currentOrigin.includes("127.0.0.1")
-    ? "ws://localhost:8001"
-    : currentOrigin.replace(/^http/, "ws") + "/collab";
-
-  const getClaudeConfig = (token: string) => {
-    const isLocal = runMode === "local";
-    return JSON.stringify(
-      {
-        mcpServers: {
-          "type-club": {
-            command: isLocal ? "node" : "npx",
-            args: isLocal
-              ? ["packages/mcp-server/dist/index.cjs"]
-              : ["-y", "@type-club/mcp-server"],
-            env: {
-              TYPECLUB_API_KEY: token,
-              TYPECLUB_API_URL: currentOrigin,
-              TYPECLUB_WS_URL: wsOrigin,
-            },
-          },
-        },
-      },
-      null,
-      2
+  function copyButton(value: string, field: string, label: string) {
+    const isCopied = copied === field;
+    return (
+      <button
+        type="button"
+        onClick={() => void copyText(value, field)}
+        className="inline-flex items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-800"
+      >
+        {isCopied ? <Check size={15} /> : <Copy size={15} />}
+        {isCopied ? t("settings.mcp.copied") : label}
+      </button>
     );
-  };
-
-  const getCursorConfig = (token: string) => {
-    const isLocal = runMode === "local";
-    return JSON.stringify(
-      {
-        typeClub: {
-          command: isLocal
-            ? "node packages/mcp-server/dist/index.cjs"
-            : "npx -y @type-club/mcp-server",
-          env: {
-            TYPECLUB_API_KEY: token,
-            TYPECLUB_API_URL: currentOrigin,
-            TYPECLUB_WS_URL: wsOrigin,
-          },
-        },
-      },
-      null,
-      2
-    );
-  };
-
-  const getActiveConfigJson = (token: string) => {
-    return configFormat === "cursor" ? getCursorConfig(token) : getClaudeConfig(token);
-  };
-
-  const getConfigPathHint = () => {
-    if (configFormat === "claude") {
-      return t("settings.mcp.pathHintClaude");
-    }
-    if (configFormat === "cursor") {
-      return t("settings.mcp.pathHintCursor");
-    }
-    return t("settings.mcp.pathHintAntigravity");
-  };
+  }
 
   const getScopeMeta = (id: string) => {
     switch (id) {
@@ -207,34 +169,111 @@ export function ApiKeySettings() {
 
   return (
     <div className="space-y-8">
-      {/* Introduction Banner */}
-      <div className="p-6 rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900/60 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <span className="p-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400">
-              <Key size={18} />
-            </span>
-            <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100">
-              {t("settings.mcp.title")}
-            </h2>
-          </div>
-          <p className="text-sm text-gray-500 dark:text-gray-400 max-w-2xl leading-relaxed">
-            {t("settings.mcp.desc")}
-          </p>
+      <section className="space-y-5 rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-800 dark:bg-gray-900 sm:p-6">
+        <h2 className="text-lg font-semibold">{t("settings.mcp.connect")}</h2>
+        <div className="flex flex-wrap gap-2" aria-label={t("settings.mcp.selectClient")}>
+          {(Object.keys(mcpClients) as McpClient[]).map((id) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={client === id}
+              onClick={() => { setClient(id); setCopied(""); }}
+              className={`rounded-lg border px-3 py-2 text-sm transition-colors ${
+                client === id
+                  ? "border-blue-600 bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300"
+                  : "border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-gray-800 dark:text-gray-400 dark:hover:bg-gray-800"
+              }`}
+            >
+              {mcpClients[id] || t("settings.mcp.otherClients")}
+            </button>
+          ))}
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setShowCreateModal(true);
-            setError("");
-          }}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 transition-colors shrink-0 shadow-xs cursor-pointer"
-        >
-          <Plus size={16} />
-          <span>{t("settings.mcp.createBtn")}</span>
-        </button>
-      </div>
+        <div className="space-y-2">
+          <p className="text-sm text-gray-600 dark:text-gray-300">{t("settings.mcp.step1")}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setKeyName(mcpClients[client] || "Type Club MCP");
+              setError("");
+              setShowCreateModal(true);
+            }}
+            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
+          >
+            <Key size={16} /> {t("settings.mcp.createBtn")}
+          </button>
+        </div>
+
+        {setup.kind === "connector" ? (
+          <div className="space-y-3">
+            <p className="text-sm text-gray-600 dark:text-gray-300">{t(setup.instructions)}</p>
+            {client !== "chatgpt" && <>
+              <pre className="overflow-x-auto rounded-lg bg-gray-100 p-3 text-xs dark:bg-gray-950">{setup.config}</pre>
+              {copyButton(setup.config, "config", t("settings.mcp.copyServerUrl"))}
+            </>}
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {client === "opencode" && (
+              <label className="flex flex-wrap items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+                {t("settings.mcp.openCodeVersion")} <code className="text-xs">opencode --version</code>
+                <select
+                  className="rounded-lg border border-gray-200 bg-white px-2 py-1 dark:border-gray-700 dark:bg-gray-950"
+                  value={openCodeVersion}
+                  onChange={(event) => {
+                    setOpenCodeVersion(event.target.value === "v1" ? "v1" : "v2");
+                    setCopied("");
+                  }}
+                >
+                  <option value="v2">2.x</option>
+                  <option value="v1">1.x</option>
+                </select>
+              </label>
+            )}
+            {client === "vscode" && (
+              <label className="flex flex-wrap items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+                {t("settings.mcp.vscodeMode")}
+                <select
+                  className="rounded-lg border border-gray-200 bg-white px-2 py-1 dark:border-gray-700 dark:bg-gray-950"
+                  value={vscodeMode}
+                  onChange={(event) => {
+                    setVscodeMode(event.target.value === "editor" ? "editor" : "copilot");
+                    setCopied("");
+                  }}
+                >
+                  <option value="copilot">Copilot</option>
+                  <option value="editor">{t("settings.mcp.vscodeEditorMode")}</option>
+                </select>
+              </label>
+            )}
+            <p className="text-sm text-gray-600 dark:text-gray-300">{t("settings.mcp.agentStep")}</p>
+            {copyButton(prompt, "prompt", t("settings.mcp.copyPrompt"))}
+            <details className="space-y-3">
+              <summary className="cursor-pointer text-sm font-medium">{t("settings.mcp.manualSetup")}</summary>
+              {setup.instructions && (
+                <p className="text-sm text-gray-600 dark:text-gray-300">{t(setup.instructions)}</p>
+              )}
+              {setup.paths && (
+                <dl className="grid gap-x-4 gap-y-1 text-sm text-gray-600 min-[460px]:grid-cols-[auto_1fr] dark:text-gray-300">
+                  <dt>Windows</dt>
+                  <dd><code className="select-all break-all text-xs">{setup.paths.windows}</code></dd>
+                  <dt>macOS / Linux</dt>
+                  <dd><code className="select-all break-all text-xs">{setup.paths.unix}</code></dd>
+                </dl>
+              )}
+              <p className="text-sm text-gray-600 dark:text-gray-300">{t("settings.mcp.manualHint")} {keyHint}</p>
+              <pre className="overflow-x-auto rounded-lg bg-gray-100 p-3 text-xs dark:bg-gray-950">{setup.config}</pre>
+              {copyButton(setup.config, "config", t("settings.mcp.copyConfig"))}
+            </details>
+          </div>
+        )}
+        {loopback && (
+          <p className="text-sm text-gray-500 dark:text-gray-400">
+            {t(client === "chatgpt" || client === "claude" ? "settings.mcp.loopbackCloud" : "settings.mcp.loopback")}
+          </p>
+        )}
+        {copyError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{t("settings.mcp.copyFailed")}</p>}
+      </section>
 
       {error && (
         <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/50 text-red-800 dark:text-red-200 text-sm flex items-center gap-2">
@@ -243,10 +282,7 @@ export function ApiKeySettings() {
         </div>
       )}
 
-      {/* Main Grid: Left = Keys list, Right = Quick Setup Guide */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* Left Column: API Keys List */}
-        <div className="lg:col-span-7 space-y-4">
+      <section className="space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-400">
               {t("settings.mcp.activeKeys")} ({keys.length})
@@ -343,136 +379,7 @@ export function ApiKeySettings() {
               ))}
             </div>
           )}
-        </div>
-
-        {/* Right Column: Quick Connect Guide */}
-        <div className="lg:col-span-5 space-y-4">
-          <div className="p-6 rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900/60 shadow-xs space-y-5">
-            <div className="flex items-center gap-2">
-              <Sparkles size={16} className="text-blue-600 dark:text-blue-400" />
-              <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">
-                {t("settings.mcp.quickGuide")}
-              </h3>
-            </div>
-
-            <ol className="space-y-3 text-xs text-gray-600 dark:text-gray-400">
-              <li className="flex gap-2.5">
-                <span className="flex-shrink-0 w-5 h-5 rounded-full bg-blue-100 dark:bg-blue-950 text-blue-600 dark:text-blue-400 font-semibold flex items-center justify-center text-[11px]">
-                  1
-                </span>
-                <span>{t("settings.mcp.step1")}</span>
-              </li>
-              <li className="flex gap-2.5">
-                <span className="flex-shrink-0 w-5 h-5 rounded-full bg-blue-100 dark:bg-blue-950 text-blue-600 dark:text-blue-400 font-semibold flex items-center justify-center text-[11px]">
-                  2
-                </span>
-                <span>{t("settings.mcp.step2")}</span>
-              </li>
-              <li className="flex gap-2.5">
-                <span className="flex-shrink-0 w-5 h-5 rounded-full bg-blue-100 dark:bg-blue-950 text-blue-600 dark:text-blue-400 font-semibold flex items-center justify-center text-[11px]">
-                  3
-                </span>
-                <span>{t("settings.mcp.step3")}</span>
-              </li>
-            </ol>
-
-            {/* Client selector tabs */}
-            <div className="space-y-2 pt-2 border-t border-gray-100 dark:border-gray-800">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-gray-700 dark:text-gray-300">
-                  {t("settings.mcp.configExample")}
-                </span>
-                {/* Format switcher */}
-                <div className="flex gap-1 text-[11px] p-0.5 rounded-lg bg-gray-100 dark:bg-gray-800">
-                  <button
-                    type="button"
-                    onClick={() => setRunMode("local")}
-                    className={`px-2 py-0.5 rounded-md font-medium transition-colors ${
-                      runMode === "local"
-                        ? "bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 shadow-xs"
-                        : "text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
-                    }`}
-                  >
-                    {t("settings.mcp.runLocal")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRunMode("npx")}
-                    className={`px-2 py-0.5 rounded-md font-medium transition-colors ${
-                      runMode === "npx"
-                        ? "bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 shadow-xs"
-                        : "text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
-                    }`}
-                  >
-                    {t("settings.mcp.runNpx")}
-                  </button>
-                </div>
-              </div>
-
-              {/* Client Choice */}
-              <div className="flex gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setConfigFormat("claude")}
-                  className={`flex-1 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
-                    configFormat === "claude"
-                      ? "border-blue-600 bg-blue-50/60 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 font-semibold"
-                      : "border-gray-200 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800/60 text-gray-600 dark:text-gray-400"
-                  }`}
-                >
-                  Claude Desktop
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfigFormat("cursor")}
-                  className={`flex-1 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
-                    configFormat === "cursor"
-                      ? "border-blue-600 bg-blue-50/60 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 font-semibold"
-                      : "border-gray-200 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800/60 text-gray-600 dark:text-gray-400"
-                  }`}
-                >
-                  Cursor
-                </button>
-              </div>
-
-              {/* Snippet box */}
-              <div className="relative group">
-                <pre className="p-3.5 rounded-xl bg-gray-950 text-gray-200 font-mono text-[11px] leading-relaxed overflow-x-auto max-h-56 border border-gray-800 selection:bg-blue-600/40">
-                  {getActiveConfigJson("YOUR_API_TOKEN_HERE")}
-                </pre>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleCopyText(getActiveConfigJson("YOUR_API_TOKEN_HERE"), "config")
-                  }
-                  className="absolute top-2 right-2 inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-lg bg-gray-800/90 hover:bg-gray-700 text-gray-200 border border-gray-700 transition-colors shadow-xs cursor-pointer"
-                >
-                  {copiedConfig ? (
-                    <>
-                      <Check size={12} className="text-emerald-400" />
-                      <span className="text-emerald-400">{t("settings.mcp.copied")}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy size={12} />
-                      <span>{t("settings.mcp.copyJson")}</span>
-                    </>
-                  )}
-                </button>
-              </div>
-
-              <div className="pt-1 text-[11px] text-gray-400 space-y-1">
-                <p className="font-semibold text-gray-500 dark:text-gray-400">
-                  {t("settings.mcp.whereConfig")}
-                </p>
-                <p className="font-mono break-all text-[10px] text-gray-500">
-                  {getConfigPathHint()}
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
+      </section>
 
       {/* Modal 1: Create Key Modal */}
       {showCreateModal && (
@@ -526,9 +433,8 @@ export function ApiKeySettings() {
                     const meta = getScopeMeta(scopeId);
                     const isChecked = selectedScopes.includes(scopeId);
                     return (
-                      <div
+                      <label
                         key={scopeId}
-                        onClick={() => handleScopeToggle(scopeId)}
                         className={`p-3 rounded-xl border transition-all cursor-pointer select-none flex items-start gap-3 ${
                           isChecked
                             ? "border-blue-500 bg-blue-50/40 dark:bg-blue-950/30"
@@ -538,7 +444,7 @@ export function ApiKeySettings() {
                         <input
                           type="checkbox"
                           checked={isChecked}
-                          onChange={() => {}} // handled by parent onClick
+                          onChange={() => handleScopeToggle(scopeId)}
                           className="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 pointer-events-none"
                         />
                         <div className="space-y-0.5">
@@ -554,7 +460,7 @@ export function ApiKeySettings() {
                             {meta.desc}
                           </p>
                         </div>
-                      </div>
+                      </label>
                     );
                   })}
                 </div>
@@ -625,116 +531,16 @@ export function ApiKeySettings() {
                   value={createdKey.token}
                   className="w-full px-3.5 py-2.5 font-mono text-xs rounded-xl border border-gray-300 dark:border-gray-700 bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 select-all focus:outline-none"
                 />
-                <button
-                  type="button"
-                  onClick={() => handleCopyText(createdKey.token, "token")}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 shrink-0 cursor-pointer shadow-xs transition-colors"
-                >
-                  {copiedToken ? (
-                    <>
-                      <Check size={14} />
-                      <span>{t("settings.mcp.copied")}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy size={14} />
-                      <span>{t("settings.mcp.copyToken")}</span>
-                    </>
-                  )}
-                </button>
+                {copyButton(createdKey.token, "token", t("settings.mcp.copyToken"))}
               </div>
             </div>
 
-            {/* Ready config with this key */}
-            <div className="space-y-2 pt-2 border-t border-gray-100 dark:border-gray-800">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <label className="text-xs font-semibold text-gray-700 dark:text-gray-300">
-                  {t("settings.mcp.configSnippet")}
-                </label>
-                <div className="flex items-center gap-2">
-                  {/* Local vs npx */}
-                  <div className="flex gap-1 text-[11px] p-0.5 rounded-lg bg-gray-100 dark:bg-gray-800">
-                    <button
-                      type="button"
-                      onClick={() => setRunMode("local")}
-                      className={`px-2 py-0.5 rounded font-medium transition-colors ${
-                        runMode === "local"
-                          ? "bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 shadow-xs"
-                          : "text-gray-500"
-                      }`}
-                    >
-                      {t("settings.mcp.runLocal")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setRunMode("npx")}
-                      className={`px-2 py-0.5 rounded font-medium transition-colors ${
-                        runMode === "npx"
-                          ? "bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 shadow-xs"
-                          : "text-gray-500"
-                      }`}
-                    >
-                      {t("settings.mcp.runNpx")}
-                    </button>
-                  </div>
-
-                  {/* Format */}
-                  <div className="flex gap-1 text-[11px] p-0.5 rounded-lg bg-gray-100 dark:bg-gray-800">
-                    <button
-                      type="button"
-                      onClick={() => setConfigFormat("claude")}
-                      className={`px-2 py-0.5 rounded font-medium transition-colors ${
-                        configFormat === "claude"
-                          ? "bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 shadow-xs"
-                          : "text-gray-500"
-                      }`}
-                    >
-                      Claude
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfigFormat("cursor")}
-                      className={`px-2 py-0.5 rounded font-medium transition-colors ${
-                        configFormat === "cursor"
-                          ? "bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 shadow-xs"
-                          : "text-gray-500"
-                      }`}
-                    >
-                      Cursor
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div className="relative group">
-                <pre className="p-3.5 rounded-xl bg-gray-950 text-gray-100 text-[11px] font-mono leading-relaxed overflow-x-auto max-h-52 border border-gray-800 selection:bg-blue-600/40">
-                  {getActiveConfigJson(createdKey.token)}
-                </pre>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleCopyText(getActiveConfigJson(createdKey.token), "config")
-                  }
-                  className="absolute top-2 right-2 inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-lg bg-gray-800/90 hover:bg-gray-700 text-gray-200 border border-gray-700 transition-colors shadow-xs cursor-pointer"
-                >
-                  {copiedConfig ? (
-                    <>
-                      <Check size={12} className="text-emerald-400" />
-                      <span className="text-emerald-400">{t("settings.mcp.copied")}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy size={12} />
-                      <span>{t("settings.mcp.copyJson")}</span>
-                    </>
-                  )}
-                </button>
-              </div>
-
-              <p className="text-[11px] text-gray-400 font-mono pt-1">
-                {getConfigPathHint()}
-              </p>
-            </div>
+            {client === "chatgpt" ? copyButton(
+              getMcpSetup(client, setupUrl, { token: createdKey.token }).config, "secure-url", t("settings.mcp.copyPrivateUrl"),
+            ) : setup.kind === "file" && setup.keyMethod === "replace" ? copyButton(
+              getMcpSetup(client, setupUrl, { ...setupOptions, token: createdKey.token }).config, "ready-config", t("settings.mcp.copyConfig"),
+            ) : null}
+            {copyError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{t("settings.mcp.copyFailed")}</p>}
 
             <div className="pt-3 border-t border-gray-100 dark:border-gray-800 flex justify-end">
               <button

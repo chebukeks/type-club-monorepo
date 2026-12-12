@@ -55,6 +55,9 @@ function texmathFixPlugin(md: MarkdownIt) {
   md.core.ruler.after('inline', 'texmath_fix', (state: any) => {
     const tokens = state.tokens
     for (let i = 0; i < tokens.length; i++) {
+      if ((tokens[i].type === 'math_block' || tokens[i].type === 'math_display') && !tokens[i].content.trim()) {
+        tokens[i].content = ''
+      }
       if (tokens[i].type === 'inline' && tokens[i].children) {
         const children = tokens[i].children
         for (let j = children.length - 1; j >= 0; j--) {

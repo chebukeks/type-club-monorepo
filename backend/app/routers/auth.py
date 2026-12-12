@@ -1,27 +1,28 @@
 import datetime
+import hashlib
 import logging
+import secrets
 from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, status
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.rate_limit import limiter
 
 from app.auth import (
-    create_jwt,
-    decode_jwt,
     generate_token,
     generate_verification_code,
     hash_password,
     verify_password,
 )
+from app.auth_sessions import client_details, issue_session, resolve_session, revoke_sessions, utcnow
 from app.config import settings
 from app.database import get_session
 from app.mail import send_reset_password_email, send_verification_email
-import hashlib
-from app.models import ApiKey, User, VerificationToken, QRSession
+from app.models import ApiKey, AuthSession, User, VerificationToken, QRSession
 from app.schemas import (
+    AuthSessionResponse,
     ForgotPasswordRequest,
     ForgotPasswordResponse,
     LoginRequest,
@@ -43,8 +44,8 @@ logger = logging.getLogger(__name__)
 
 
 async def _resolve_token_user(
-    token: str, session: AsyncSession
-) -> tuple[User | None, ApiKey | None]:
+    token: str, session: AsyncSession, request: Request | None
+) -> User | None:
     if token.startswith("tc_pat_"):
         key_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
         result = await session.execute(
@@ -52,40 +53,46 @@ async def _resolve_token_user(
         )
         api_key = result.scalar_one_or_none()
         if not api_key:
-            return None, None
+            return None
         now = datetime.datetime.now(datetime.timezone.utc)
         if api_key.expires_at and api_key.expires_at < now:
-            return None, None
+            return None
         api_key.last_used_at = now
         await session.commit()
         user = await session.get(User, api_key.user_id)
-        return user, api_key
-    else:
-        user_id = decode_jwt(token)
-        if user_id is None:
-            return None, None
-        user = await session.get(User, user_id)
-        return user, None
+        if user is not None:
+            setattr(user, "_api_key", api_key)
+        return user
+    user, session_id = await resolve_session(token, session, request)
+    if user is not None:
+        setattr(user, "_auth_session_id", session_id)
+    return user
 
 
-async def get_current_user(
-    session: AsyncSession = Depends(get_session),
-    authorization: str | None = Header(None),
+async def authenticate_user(
+    authorization: str | None, session: AsyncSession, request: Request | None = None
 ) -> User:
     if not authorization:
         raise HTTPException(status_code=401, detail="Not authenticated")
     token = authorization.removeprefix("Bearer ").strip()
     if not token:
         raise HTTPException(status_code=401, detail="Not authenticated")
-    user, api_key = await _resolve_token_user(token, session)
+    user = await _resolve_token_user(token, session, request)
     if user is None:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
-    if api_key is not None:
-        setattr(user, "_api_key", api_key)
     return user
 
 
+async def get_current_user(
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    authorization: str | None = Header(None),
+) -> User:
+    return await authenticate_user(authorization, session, request)
+
+
 async def get_optional_user(
+    request: Request,
     session: AsyncSession = Depends(get_session),
     authorization: str | None = Header(None),
 ) -> User | None:
@@ -94,10 +101,13 @@ async def get_optional_user(
     token = authorization.removeprefix("Bearer ").strip()
     if not token:
         return None
-    user, api_key = await _resolve_token_user(token, session)
-    if user is not None and api_key is not None:
-        setattr(user, "_api_key", api_key)
-    return user
+    return await _resolve_token_user(token, session, request)
+
+
+async def get_account_user(current_user: User = Depends(get_current_user)) -> User:
+    if getattr(current_user, "_api_key", None) is not None:
+        raise HTTPException(status_code=403, detail="A device session is required")
+    return current_user
 
 
 def check_scope(user: User | None, scope: str) -> None:
@@ -182,11 +192,10 @@ async def register(
         password_hash=hash_password(data.password),
     )
     session.add(user)
+    await session.flush()
+    jwt_token = await issue_session(session, user.id, client_details(request))
     await session.commit()
-    await session.refresh(user)
-
     background_tasks.add_task(_create_and_send_verification, user, session)
-    jwt_token = create_jwt(user.id)
     return TokenResponse(access_token=jwt_token)
 
 
@@ -202,7 +211,8 @@ async def login(
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
     expire = settings.jwt_expire_minutes if data.remember_me else 120
-    token = create_jwt(user.id, expire_minutes=expire)
+    token = await issue_session(session, user.id, client_details(request), expire)
+    await session.commit()
     return TokenResponse(access_token=token)
 
 
@@ -212,13 +222,15 @@ async def init_qr_login(
     request: Request,
     session: AsyncSession = Depends(get_session),
 ):
-    import secrets
     session_id = secrets.token_urlsafe(32)
-    expires_at = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=5)
+    now = utcnow()
+    expires_at = now + datetime.timedelta(minutes=5)
+    await session.execute(delete(QRSession).where(QRSession.expires_at <= now))
     qr_session = QRSession(
         id=session_id,
         status="pending",
         expires_at=expires_at,
+        **client_details(request),
     )
     session.add(qr_session)
     await session.commit()
@@ -236,9 +248,8 @@ async def get_qr_status(
         raise HTTPException(status_code=404, detail="QR session not found")
 
     now = datetime.datetime.now(datetime.timezone.utc)
-    if qr_session.expires_at < now and qr_session.status == "pending":
-        qr_session.status = "expired"
-        await session.commit()
+    if qr_session.expires_at < now:
+        return QRStatusResponse(status="expired")
 
     return QRStatusResponse(status=qr_session.status, access_token=qr_session.token)
 
@@ -246,10 +257,10 @@ async def get_qr_status(
 @router.post("/qr/approve")
 async def approve_qr_login(
     data: QRActionRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_account_user),
     session: AsyncSession = Depends(get_session),
 ):
-    qr_session = (await session.execute(select(QRSession).where(QRSession.id == data.session_id))).scalar_one_or_none()
+    qr_session = await session.get(QRSession, data.session_id, with_for_update=True)
     if not qr_session:
         raise HTTPException(status_code=404, detail="QR session not found")
 
@@ -258,10 +269,17 @@ async def approve_qr_login(
         raise HTTPException(status_code=400, detail="QR session is no longer active")
 
     expire = settings.jwt_expire_minutes if data.remember_me else 120
-    token = create_jwt(current_user.id, expire_minutes=expire)
+    token = await issue_session(session, current_user.id, {
+        "ip_address": qr_session.ip_address,
+        "operating_system": qr_session.operating_system or "unknown",
+        "client_type": qr_session.client_type or "unknown",
+    }, expire)
     qr_session.status = "approved"
     qr_session.user_id = current_user.id
     qr_session.token = token
+    qr_session.ip_address = None
+    qr_session.operating_system = None
+    qr_session.client_type = None
     await session.commit()
     return {"status": "approved"}
 
@@ -271,10 +289,12 @@ async def reject_qr_login(
     data: QRActionRequest,
     session: AsyncSession = Depends(get_session),
 ):
-    qr_session = (await session.execute(select(QRSession).where(QRSession.id == data.session_id))).scalar_one_or_none()
+    qr_session = await session.get(QRSession, data.session_id, with_for_update=True)
     if not qr_session:
         raise HTTPException(status_code=404, detail="QR session not found")
 
+    if qr_session.status != "pending" or qr_session.expires_at <= utcnow():
+        raise HTTPException(status_code=400, detail="QR session is no longer active")
     qr_session.status = "rejected"
     await session.commit()
     return {"status": "rejected"}
@@ -288,12 +308,66 @@ async def get_me(
     return current_user
 
 
+@router.get("/sessions", response_model=list[AuthSessionResponse])
+async def list_sessions(
+    current_user: User = Depends(get_account_user),
+    session: AsyncSession = Depends(get_session),
+):
+    rows = await session.scalars(
+        select(AuthSession).where(
+            AuthSession.user_id == current_user.id,
+            AuthSession.revoked_at.is_(None),
+            AuthSession.expires_at > utcnow(),
+        ).order_by(AuthSession.created_at.desc())
+    )
+    return [
+        AuthSessionResponse(
+            id=row.id,
+            ip_address=row.ip_address,
+            operating_system=row.operating_system,
+            client_type=row.client_type,
+            created_at=row.created_at,
+            current=row.id == current_user._auth_session_id,
+        )
+        for row in rows
+    ]
+
+
+@router.delete("/sessions", status_code=204)
+async def logout_all(
+    current_user: User = Depends(get_account_user),
+    session: AsyncSession = Depends(get_session),
+):
+    await revoke_sessions(session, current_user.id)
+    await session.commit()
+
+
+@router.delete("/sessions/{session_id}", status_code=204)
+async def logout_device(
+    session_id: str,
+    current_user: User = Depends(get_account_user),
+    session: AsyncSession = Depends(get_session),
+):
+    await revoke_sessions(session, current_user.id, session_id)
+    await session.commit()
+
+
+@router.post("/logout", status_code=204)
+async def logout_current(
+    current_user: User = Depends(get_account_user),
+    session: AsyncSession = Depends(get_session),
+):
+    await revoke_sessions(session, current_user.id, current_user._auth_session_id)
+    await session.commit()
+
+
 @router.patch("/me", response_model=UserResponse)
 async def update_me(
     data: UpdateProfileRequest,
-    current_user: User = Depends(get_verified_user),
+    current_user: User = Depends(get_account_user),
     session: AsyncSession = Depends(get_session),
 ):
+    await get_verified_user(current_user)
     if data.nickname is not None:
         existing = (
             await session.execute(
@@ -492,5 +566,6 @@ async def reset_password(
 
     user.password_hash = hash_password(data.password)
     token.used = True
+    await revoke_sessions(session, user.id)
     await session.commit()
     return ResendVerificationResponse(message="Password reset successfully")

@@ -16,7 +16,7 @@ from app.models import Article, ArticleLike, CollaborationMember, Notification, 
 from app.config import settings
 from app.rate_limit import limiter
 from app.utils import escape_like
-from app.routers.auth import check_scope, get_current_user, get_moderator_user, get_optional_user, get_verified_user
+from app.routers.auth import authenticate_user, check_scope, get_current_user, get_moderator_user, get_optional_user, get_verified_user
 from app.schemas import (
     ArticleCreateRequest,
     ArticleListItem,
@@ -835,7 +835,7 @@ async def collaboration_identity(
         raise HTTPException(status_code=404, detail="Article not found")
     if x_guest_token:
         return _guest_identity(article, x_guest_token)
-    user = await get_current_user(session=session, authorization=f"Bearer {x_user_token or ''}")
+    user = await authenticate_user(f"Bearer {x_user_token or ''}", session)
     await get_verified_user(user)
     check_scope(user, "articles:write")
     role = "author" if article.author_id == user.id else await _get_collaborator_role(article, user.id)

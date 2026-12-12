@@ -1,10 +1,11 @@
 import React, { useState, useRef } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { ChevronLeft, User, Bot, Camera, Shield, CheckCircle2, AlertCircle, ExternalLink, KeyRound } from "lucide-react";
+import { ChevronLeft, User, Bot, Camera, Shield, CheckCircle2, AlertCircle, ExternalLink, KeyRound, Monitor } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { authApi, usersApi } from "../api";
 import { ApiKeySettings } from "../components/ApiKeySettings";
+import { DeviceSettings } from "../components/DeviceSettings";
 
 function nickError(n: string, t: (k: any) => string): string | null {
   const tr = n.trim();
@@ -158,6 +159,18 @@ export default function Settings() {
         </button>
         <button
           type="button"
+          onClick={() => setSearchParams({ tab: "devices" })}
+          className={`flex items-center gap-2 pb-3 px-4 text-sm font-medium border-b-2 transition-all whitespace-nowrap ${
+            currentTab === "devices"
+              ? "border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400 font-semibold"
+              : "border-transparent text-gray-500 hover:text-gray-800 dark:hover:text-gray-200"
+          }`}
+        >
+          <Monitor size={16} />
+          {t('settings.tabDevices')}
+        </button>
+        <button
+          type="button"
           onClick={() => setSearchParams({ tab: "mcp" })}
           className={`flex items-center gap-2 pb-3 px-4 text-sm font-medium border-b-2 transition-all whitespace-nowrap ${
             currentTab === "mcp"
@@ -173,6 +186,8 @@ export default function Settings() {
       {/* Tab Contents */}
       {currentTab === "mcp" ? (
         <ApiKeySettings />
+      ) : currentTab === "devices" ? (
+        <DeviceSettings />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           {/* Left Column: Account Overview Card */}

@@ -20,6 +20,7 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(20), nullable=False, default="user", server_default="user")
     avatar_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     bio: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    legacy_sessions_revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     articles: Mapped[list["Article"]] = relationship(back_populates="author", lazy="selectin")
@@ -204,6 +205,21 @@ class ApiKey(Base):
     user: Mapped["User"] = relationship(back_populates="api_keys")
 
 
+class AuthSession(Base):
+    __tablename__ = "typeclub_auth_sessions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("typeclub_users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    ip_address: Mapped[Optional[str]] = mapped_column(String(45))
+    operating_system: Mapped[str] = mapped_column(String(20), nullable=False)
+    client_type: Mapped[str] = mapped_column(String(10), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+
 class QRSession(Base):
     __tablename__ = "typeclub_qr_sessions"
 
@@ -211,6 +227,9 @@ class QRSession(Base):
     status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
     user_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("typeclub_users.id", ondelete="CASCADE"), nullable=True)
     token: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    ip_address: Mapped[Optional[str]] = mapped_column(String(45))
+    operating_system: Mapped[Optional[str]] = mapped_column(String(20))
+    client_type: Mapped[Optional[str]] = mapped_column(String(10))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

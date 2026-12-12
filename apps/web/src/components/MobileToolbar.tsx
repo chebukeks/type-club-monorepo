@@ -615,6 +615,7 @@ export default function MobileToolbar({
                     </button>
                     <button
                       type="button"
+                      onPointerDown={(event) => event.preventDefault()}
                       onClick={() => {
                         setActivePopup(null);
                         onInsertMathBlock();

@@ -1,22 +1,25 @@
+type Transport = 'stdio' | 'sse' | 'http'
+
 export interface ServerConfig {
   apiUrl: string
   apiKey: string
   wsUrl: string
-  transport: 'stdio' | 'sse'
+  transport: Transport
   port: number
   host: string
+  allowedOrigins: string[]
 }
 
 export function loadConfig(): ServerConfig {
   const args = process.argv.slice(2)
-  let transport: 'stdio' | 'sse' = 'stdio'
+  let transport: Transport = 'stdio'
   let port = 3005
   let host = '127.0.0.1'
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--transport' && args[i + 1]) {
       const val = args[i + 1].toLowerCase()
-      if (val === 'sse' || val === 'stdio') {
+      if (val === 'sse' || val === 'stdio' || val === 'http') {
         transport = val
       }
       i++
@@ -40,5 +43,6 @@ export function loadConfig(): ServerConfig {
     transport,
     port,
     host,
+    allowedOrigins: (process.env.TYPECLUB_MCP_ALLOWED_ORIGINS || '').split(',').map(origin => origin.trim()).filter(Boolean),
   }
 }

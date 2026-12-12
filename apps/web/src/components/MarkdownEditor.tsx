@@ -572,7 +572,7 @@ export function MarkdownEditor({
     }
   };
 
-  const insertBlockNode = (node: any) => {
+  const insertBlockNode = (node: import("prosemirror-model").Node) => {
     const view = viewRef.current;
     closeCtxMenu();
     if (!view) return;
@@ -588,13 +588,15 @@ export function MarkdownEditor({
     const isEmptyParagraph =
       targetNode.type.name === "paragraph" && targetNode.content.size === 0;
 
-    let tr = state.tr;
-    if (isEmptyParagraph && targetDepth > 0) {
-      const pos = $from.before(targetDepth);
-      tr = tr.replaceWith(pos, pos + targetNode.nodeSize, node);
-    } else {
-      const insertPos = $from.after(Math.min(targetDepth, $from.depth));
-      tr = tr.insert(insertPos, node);
+    const replaceParagraph = isEmptyParagraph && targetDepth > 0;
+    const pos = replaceParagraph
+      ? $from.before(targetDepth)
+      : targetDepth > 0 ? $from.after(targetDepth) : $from.pos;
+    const tr = replaceParagraph
+      ? state.tr.replaceWith(pos, pos + targetNode.nodeSize, node)
+      : state.tr.insert(pos, node);
+    if (node.type === schema.nodes.math_block && tr.doc.nodeAt(pos)?.type === node.type) {
+      tr.setSelection(TextSelection.create(tr.doc, pos + 1));
     }
     dispatch(tr.scrollIntoView());
   };
@@ -621,7 +623,7 @@ export function MarkdownEditor({
   };
 
   const insertMathBlock = () => {
-    const mathBlock = schema.nodes.math_block.create({}, schema.text("E = mc^2"));
+    const mathBlock = schema.nodes.math_block.create();
     insertBlockNode(mathBlock);
   };
 
@@ -898,7 +900,7 @@ export function MarkdownEditor({
                 <span>{t('editor.menu.createCodeBlock')}</span>
                 <span className="text-[10px] text-gray-400">▸</span>
               </button>
-              <button className={btnClass} style={{ padding: '6px 12px' }} onClick={insertMathBlock}>
+              <button className={btnClass} style={{ padding: '6px 12px' }} onPointerDown={(event) => event.preventDefault()} onClick={insertMathBlock}>
                 <span>{t('editor.menu.createMathBlock')}</span>
               </button>
             </>

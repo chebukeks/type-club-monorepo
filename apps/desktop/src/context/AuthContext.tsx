@@ -89,7 +89,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await authApi.resendVerification({ email: email ? email.trim().toLowerCase() : undefined });
   };
 
+  useEffect(() => {
+    const checkSession = () => { if (!document.hidden) void refresh(); };
+    document.addEventListener("visibilitychange", checkSession);
+    const timer = window.setInterval(checkSession, 60_000);
+    return () => {
+      document.removeEventListener("visibilitychange", checkSession);
+      window.clearInterval(timer);
+    };
+  }, []);
+
   const logout = () => {
+    if (getToken()) void authApi.logout().catch(() => {});
     setToken(null);
     setUser(null);
   };

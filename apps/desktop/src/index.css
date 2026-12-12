@@ -451,6 +451,23 @@ body {
   animation: modalOverlayFade 0.15s ease-out forwards;
 }
 
+.raw-warning-dialog {
+  inset: 0;
+  margin: auto;
+  padding: 0;
+  border: 0;
+  width: min(440px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+  background: transparent;
+  color: inherit;
+  -webkit-app-region: no-drag;
+  overflow: auto;
+}
+
+.raw-warning-dialog::backdrop {
+  background: rgb(0 0 0 / 50%);
+}
+
 .modal-overlay.no-blur {
   backdrop-filter: blur(0px);
   -webkit-backdrop-filter: blur(0px);

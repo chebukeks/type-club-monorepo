@@ -86,6 +86,29 @@ describe('Code block input', () => {
   })
 })
 
+describe('Math block input', () => {
+  it('creates an empty block with the caret inside and keeps it empty after saving', () => {
+    const view = editor('$$')
+    const keymap = getKeymapPlugins()[0]
+    assert.equal(keymap.props.handleKeyDown!.call(keymap, view, { key: 'Enter' } as KeyboardEvent), true)
+    assert.equal(view.state.selection.$head.parent.type.name, 'math_block')
+    assert.equal(view.state.selection.$head.parent.textContent, '')
+    assert.ok(parseMarkdown(serializeMarkdown(view.state.doc)).eq(view.state.doc))
+  })
+
+  it('selects only the formula on Control+A or Command+A', () => {
+    const formula = 'x^2 + y^2'
+    const view = editor(`Before\n\n$$${formula}$$\n\nAfter`, formula)
+    const keymap = getKeymapPlugins()[0]
+    const { $head } = view.state.selection
+    const event = { key: 'a', ctrlKey: true } as KeyboardEvent
+    assert.equal(keymap.props.handleKeyDown!.call(keymap, view, event), true)
+    assert.equal(view.state.selection.from, $head.start())
+    assert.equal(view.state.selection.to, $head.end())
+    assert.equal(view.state.doc.textBetween(view.state.selection.from, view.state.selection.to), formula)
+  })
+})
+
 describe('Image insertion', () => {
   it('leaves the caption empty unless alt text is supplied', () => {
     const src = 'https://example.com/image.jpg'

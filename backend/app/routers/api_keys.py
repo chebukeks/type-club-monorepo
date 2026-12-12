@@ -9,10 +9,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
 from app.models import ApiKey, User
-from app.routers.auth import get_verified_user
+from app.routers.auth import get_account_user, get_verified_user
 from app.schemas import ApiKeyCreatedResponse, ApiKeyCreateRequest, ApiKeyResponse
 
 router = APIRouter(prefix="/api/api-keys", tags=["api_keys"])
+
+
+async def get_key_owner(user: User = Depends(get_account_user)) -> User:
+    return await get_verified_user(user)
 
 
 def _api_key_to_response(key: ApiKey) -> ApiKeyResponse:
@@ -31,7 +35,7 @@ def _api_key_to_response(key: ApiKey) -> ApiKeyResponse:
 @router.post("", response_model=ApiKeyCreatedResponse, status_code=status.HTTP_201_CREATED)
 async def create_api_key(
     data: ApiKeyCreateRequest,
-    current_user: User = Depends(get_verified_user),
+    current_user: User = Depends(get_key_owner),
     session: AsyncSession = Depends(get_session),
 ):
     # Maximum 20 API keys per user to prevent bloat
@@ -86,7 +90,7 @@ async def create_api_key(
 
 @router.get("", response_model=list[ApiKeyResponse])
 async def list_api_keys(
-    current_user: User = Depends(get_verified_user),
+    current_user: User = Depends(get_key_owner),
     session: AsyncSession = Depends(get_session),
 ):
     result = await session.execute(
@@ -101,7 +105,7 @@ async def list_api_keys(
 @router.delete("/{key_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_api_key(
     key_id: int,
-    current_user: User = Depends(get_verified_user),
+    current_user: User = Depends(get_key_owner),
     session: AsyncSession = Depends(get_session),
 ):
     api_key = await session.get(ApiKey, key_id)

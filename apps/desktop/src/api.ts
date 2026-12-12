@@ -53,6 +53,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
     ...(options.headers as Record<string, string>),
   };
+  if (path.startsWith("/auth/")) headers["X-TypeClub-Client"] = "desktop";
   if (token) headers["Authorization"] = `Bearer ${token}`;
   if (!(options.body instanceof FormData)) {
     headers["Content-Type"] = "application/json";
@@ -98,6 +99,7 @@ export interface TokenResponse {
 }
 
 export const authApi = {
+  logout: () => request<void>("/auth/logout", { method: "POST", keepalive: true }),
   register: (data: { nickname: string; email: string; password: string; confirm_password: string }) =>
     api.post<TokenResponse>("/auth/register", { ...data, email: data.email.trim().toLowerCase() }),
   login: (data: { email: string; password: string; remember_me?: boolean }) =>

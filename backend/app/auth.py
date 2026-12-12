@@ -15,22 +15,27 @@ def verify_password(password: str, hashed: str) -> bool:
     return bcrypt.checkpw(password.encode(), hashed.encode())
 
 
-def create_jwt(user_id: int, expire_minutes: int | None = None) -> str:
-    now = datetime.datetime.now(datetime.timezone.utc)
-    mins = expire_minutes if expire_minutes is not None else settings.jwt_expire_minutes
+def create_jwt(
+    user_id: int, session_id: str, issued_at: datetime.datetime, expires_at: datetime.datetime
+) -> str:
     payload = {
         "sub": str(user_id),
-        "iat": now,
-        "exp": now + datetime.timedelta(minutes=mins),
+        "iat": issued_at,
+        "exp": expires_at,
+        "sid": session_id,
     }
     return jwt.encode(payload, settings.jwt_secret_key, algorithm="HS256")
 
 
-def decode_jwt(token: str) -> int | None:
+def decode_jwt(token: str) -> dict | None:
     try:
-        payload = jwt.decode(token, settings.jwt_secret_key, algorithms=["HS256"])
-        return int(payload["sub"])
-    except (jwt.InvalidTokenError, KeyError, ValueError):
+        return jwt.decode(
+            token,
+            settings.jwt_secret_key,
+            algorithms=["HS256"],
+            options={"require": ["sub", "iat", "exp"]},
+        )
+    except jwt.InvalidTokenError:
         return None
 
 

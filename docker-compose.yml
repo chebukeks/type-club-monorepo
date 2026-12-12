@@ -4,6 +4,9 @@ services:
     container_name: type-club-backend
     restart: unless-stopped
     env_file: .env
+    environment:
+      # Port 8000 is internal. Nginx replaces the incoming forwarded IP header.
+      FORWARDED_ALLOW_IPS: "*"
     volumes:
       - ./backend:/app
     networks:
@@ -19,6 +22,19 @@ services:
       - PORT=8001
       - BACKEND_URL=http://type-club-backend:8000
       - SERVICE_TOKEN=${SERVICE_TOKEN:-}
+    networks:
+      - type-club-net
+
+  mcp-server:
+    build:
+      context: .
+      dockerfile: packages/mcp-server/Dockerfile
+    container_name: type-club-mcp
+    restart: unless-stopped
+    environment:
+      TYPECLUB_API_URL: http://type-club-backend:8000
+      TYPECLUB_WS_URL: ws://type-club-collab:8001
+      TYPECLUB_MCP_ALLOWED_ORIGINS: https://type-club.ru,https://www.type-club.ru
     networks:
       - type-club-net
 

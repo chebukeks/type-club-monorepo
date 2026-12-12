@@ -102,7 +102,20 @@ export interface TokenResponse {
   token_type: string;
 }
 
+export interface AuthSession {
+  id: string;
+  ip_address: string | null;
+  operating_system: string;
+  client_type: string;
+  created_at: string;
+  current: boolean;
+}
+
 export const authApi = {
+  listSessions: () => api.get<AuthSession[]>("/auth/sessions"),
+  revokeSession: (id: string) => api.delete<void>(`/auth/sessions/${encodeURIComponent(id)}`),
+  revokeAllSessions: () => api.delete<void>("/auth/sessions"),
+  logout: () => request<void>("/auth/logout", { method: "POST", keepalive: true }),
   register: (data: { nickname: string; email: string; password: string; confirm_password: string }) =>
     api.post<TokenResponse>("/auth/register", { ...data, email: data.email.trim().toLowerCase() }),
   login: (data: { email: string; password: string; remember_me?: boolean }) =>

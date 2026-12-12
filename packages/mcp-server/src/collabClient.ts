@@ -33,9 +33,9 @@ export class CollabClient {
 
       const wsProtocol = this.wsUrl.startsWith('https') || this.wsUrl.startsWith('wss') ? 'wss' : 'ws'
       const cleanHost = this.wsUrl.replace(/^https?:\/\/|^wss?:\/\//, '')
-      const url = `${wsProtocol}://${cleanHost}/?articleId=${articleId}&token=${encodeURIComponent(this.token)}`
+      const url = `${wsProtocol}://${cleanHost}/?articleId=${articleId}`
 
-      const ws = new WebSocket(url)
+      const ws = new WebSocket(url, { headers: { Authorization: `Bearer ${this.token}` } })
 
       const cleanup = () => {
         if (timer) clearTimeout(timer)

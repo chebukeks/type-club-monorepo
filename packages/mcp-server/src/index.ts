@@ -9,14 +9,14 @@ import { CollabClient } from './collabClient.js'
 import { registerTools } from './tools.js'
 import { registerResources } from './resources.js'
 import { registerPrompts } from './prompts.js'
+import { startRemoteHttp } from './remoteHttp.js'
 
 async function main() {
   const config = loadConfig()
 
-  const api = new TypeClubApiClient(config.apiUrl, config.apiKey)
-  const collab = new CollabClient(config.wsUrl, config.apiKey)
-
-  function createServerInstance(): McpServer {
+  function createServerInstance(apiKey = config.apiKey): McpServer {
+    const api = new TypeClubApiClient(config.apiUrl, apiKey)
+    const collab = new CollabClient(config.wsUrl, apiKey)
     const server = new McpServer(
       {
         name: 'type-club',
@@ -38,7 +38,9 @@ async function main() {
     return server
   }
 
-  if (config.transport === 'sse') {
+  if (config.transport === 'http') {
+    startRemoteHttp(config, createServerInstance)
+  } else if (config.transport === 'sse') {
     // Multi-client SSE server
     const transports = new Map<string, SSEServerTransport>()
 

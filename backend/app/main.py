@@ -105,6 +105,8 @@ async def startup():
         await conn.run_sync(Base.metadata.create_all)
         await conn.execute(text("ALTER TABLE typeclub_users ADD COLUMN IF NOT EXISTS avatar_url VARCHAR(500);"))
         await conn.execute(text("ALTER TABLE typeclub_users ADD COLUMN IF NOT EXISTS bio TEXT;"))
+        await conn.execute(text("ALTER TABLE typeclub_users ADD COLUMN IF NOT EXISTS legacy_sessions_revoked_at TIMESTAMPTZ;"))
+        await conn.execute(text("ALTER TABLE typeclub_qr_sessions ADD COLUMN IF NOT EXISTS ip_address VARCHAR(45), ADD COLUMN IF NOT EXISTS operating_system VARCHAR(20), ADD COLUMN IF NOT EXISTS client_type VARCHAR(10);"))
         await conn.execute(text("ALTER TABLE typeclub_users ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();"))
         await conn.execute(text("ALTER TABLE typeclub_articles ADD COLUMN IF NOT EXISTS share_token VARCHAR(64);"))
         await conn.execute(text("ALTER TABLE typeclub_articles ADD COLUMN IF NOT EXISTS share_role VARCHAR(20);"))
