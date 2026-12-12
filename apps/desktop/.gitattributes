@@ -1,0 +1,3 @@
+# Rust Anything fingerprints the source and recorded cases byte for byte.
+electron/pdfText.ts text eol=lf
+rust/pdf-text/cases.jsonl text eol=lf

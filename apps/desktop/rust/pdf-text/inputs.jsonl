@@ -1,0 +1,8 @@
+{"fn":"cleanPdfText","args":["Страница 1 из 12\r\nИсследо-  \r\n вание\nпродолжается.\nЁж.\n\n— 2 —"]}
+{"fn":"cleanPdfText","args":["Page 2 of 8\nA\n12\nB\n12345\n- 22 -\nend"]}
+{"fn":"cleanPdfText","args":["# Heading\nBody\n• item\nwrapped\n2) next\n+ end\n– last"]}
+{"fn":"cleanPdfText","args":["123456789012345678901234567890123456789012345678.\nNew\n1234567890123456789012345678901234567890123456789.\nSame"]}
+{"fn":"cleanPdfText","args":["\ufeff\u00a0\n\t \r\n"]}
+{"fn":"cleanPdfText","args":["a-\nb-\nc\nё-\nж\nТест:\nАга!\nnext"]}
+{"fn":"cleanPdfText","args":["A\u2028Page 12\u2029B\n😀.\nNext"]}
+{"fn":"cleanPdfText","args":["1. Very long list item that takes up more than fifty characters.\nNext"]}
