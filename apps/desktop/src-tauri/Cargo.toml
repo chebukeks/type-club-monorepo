@@ -12,6 +12,8 @@ tauri = { version = "2", features = ["custom-protocol"] }
 rfd = "0.15"
 serde = { version = "1", features = ["derive"] }
 tempfile = "3"
+notify = "8"
+regex = "1"
 
 [profile.dev]
 debug = 0

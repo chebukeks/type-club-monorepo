@@ -1,11 +1,13 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+mod exchange;
 mod files;
+mod watch;
 use files::{Entry, Workspace};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use tauri::{Manager, State, WebviewWindow};
+use tauri::{Emitter, Manager, State, WebviewWindow};
 
 type Session<'a> = State<'a, Mutex<Workspace>>;
 type Response<T> = Result<T, String>;
@@ -130,6 +132,25 @@ async fn rename_item(state: Session<'_>, old_path: PathBuf, new_path: PathBuf) -
 }
 
 #[tauri::command]
+fn watch_workspace(
+    window: WebviewWindow,
+    state: Session<'_>,
+    active: State<'_, Mutex<Option<notify::RecommendedWatcher>>>,
+    folder: Option<PathBuf>,
+    files: Vec<PathBuf>,
+) -> Response<()> {
+    let mut current = active.lock().map_err(|e| e.to_string())?;
+    let next = access(&state, |ws| {
+        watch::subscribe(ws, folder, files, move |change| {
+            let _ = window.emit_to("main", "workspace-change", change);
+        })
+    });
+    *current = None;
+    *current = next?;
+    Ok(())
+}
+
+#[tauri::command]
 fn startup_files(state: Session<'_>) -> Response<Vec<PathBuf>> {
     access(&state, |ws| Ok(ws.startup.clone()))
 }
@@ -164,6 +185,7 @@ fn main() {
     }
     tauri::Builder::default()
         .manage(Mutex::new(ws))
+        .manage(Mutex::new(None::<notify::RecommendedWatcher>))
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event
                 && let Some(view) = window.get_webview_window("main")
@@ -174,6 +196,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             open_file,
+            watch_workspace,
+            exchange::import_file,
+            exchange::export_file,
             open_folder,
             save_as,
             read_file,

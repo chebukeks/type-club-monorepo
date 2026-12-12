@@ -2,9 +2,13 @@ import { buildTree, type ScanEntry } from './utils/workspaceTree'
 import type { IElectronAPI, AppTheme } from './types'
 import { desktopPaths } from './utils/desktopPaths'
 
+type WorkspaceChange = { tree: boolean; files: string[] }
 declare global {
   interface Window {
-    __TAURI__: { core: { invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> } }
+    __TAURI__: {
+      core: { invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> }
+      event: { listen<T>(name: string, handler: (event: { payload: T }) => void): Promise<() => void> }
+    }
   }
 }
 
@@ -47,6 +51,29 @@ function subscribe(event: string, callback: () => void) {
   return () => window.removeEventListener(event, callback)
 }
 const inactive = () => () => {}
+function onWorkspaceChanged(callback: (change: WorkspaceChange) => void) {
+  const files = new Set<string>()
+  let tree = false
+  let disposed = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const listener = window.__TAURI__.event.listen<WorkspaceChange>('workspace-change', ({ payload }) => {
+    if (disposed) return
+    tree ||= payload.tree
+    payload.files.forEach(path => files.add(path))
+    timer ??= setTimeout(() => {
+      timer = undefined
+      const change = { tree, files: [...files] }
+      files.clear()
+      tree = false
+      callback(change)
+    }, 125)
+  })
+  return () => {
+    disposed = true
+    clearTimeout(timer)
+    void listener.then(unlisten => unlisten())
+  }
+}
 let scale = 1
 function zoom(next: number) {
   scale = Math.min(2, Math.max(0.5, next))
@@ -67,9 +94,8 @@ const api: IElectronAPI = {
   createDir: dirPath => file('create_dir', { dirPath }),
   renameItem: (oldPath, newPath) => file('rename_item', { oldPath, newPath }),
   getFilesToOpen: () => invoke('startup_files'),
-  // EditorContext refreshes open documents and the tree on window focus.
-  watchWorkspace: async () => {},
-  onWorkspaceChanged: inactive,
+  watchWorkspace: (folder, files) => invoke('watch_workspace', { folder, files }),
+  onWorkspaceChanged,
   onOpenFiles: inactive,
   storeGet: async key => settings[key],
   storeSet: async (key, value) => store(key, value),
@@ -119,10 +145,10 @@ const api: IElectronAPI = {
   startFileDrag: async () => false,
   getPathForFile: () => '',
   openExternal: unsupported,
-  importFile: async () => { unsupported(); return null },
-  exportTxt: async () => unsupported(),
+  importFile: () => file('import_file'),
+  exportTxt: (content, defaultName) => file('export_file', { content, defaultName, format: 'txt' }),
   exportDocx: async () => unsupported(),
-  exportHtml: async () => unsupported(),
+  exportHtml: (content, defaultName) => file('export_file', { content, defaultName, format: 'html' }),
   exportPdf: async () => unsupported(),
   exportTheme: async () => unsupported(),
   importThemes: async () => { unsupported(); return null },

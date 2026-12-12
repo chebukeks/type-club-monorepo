@@ -5,6 +5,13 @@
   "build": { "frontendDist": "../dist-tauri" },
   "app": {
     "withGlobalTauri": true,
+    "security": {
+      "capabilities": [{
+        "identifier": "workspace-events",
+        "windows": ["main"],
+        "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+      }]
+    },
     "windows": [{
       "title": "Type Club Preview",
       "width": 1200, "height": 800, "minWidth": 800, "minHeight": 500,

@@ -7,7 +7,7 @@ use tempfile::NamedTempFile;
 
 #[allow(dead_code)]
 #[path = "../../rust/workspace-fs/src/port.rs"]
-mod rules;
+pub(crate) mod rules;
 use rules::visible;
 #[path = "../../rust/workspace-scan/src/tree.rs"]
 mod tree;
@@ -87,7 +87,7 @@ impl Workspace {
         }
     }
 
-    fn document(&self, path: &Path) -> io::Result<PathBuf> {
+    pub fn document(&self, path: &Path) -> io::Result<PathBuf> {
         let target = self.scoped(path)?;
         if !markdown(&target) {
             return Err(denied());
@@ -126,12 +126,16 @@ impl Workspace {
         Ok(true)
     }
 
-    pub fn list(&self, path: &Path) -> io::Result<Vec<Entry>> {
+    pub fn root(&self, path: &Path) -> io::Result<PathBuf> {
         let root = self.scoped(path)?;
         if !self.folders.contains(&root) {
             return Err(denied());
         }
-        tree::scan(&root)
+        Ok(root)
+    }
+
+    pub fn list(&self, path: &Path) -> io::Result<Vec<Entry>> {
+        tree::scan(&self.root(path)?)
     }
 
     pub fn create_dir(&self, path: &Path) -> io::Result<()> {
