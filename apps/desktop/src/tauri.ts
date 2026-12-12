@@ -80,6 +80,14 @@ function subscribe(event: string, callback: () => void) {
   return () => window.removeEventListener(event, callback)
 }
 const inactive = () => () => {}
+let dragging = false
+let highlighted: HTMLElement | null = null
+function highlight(row: HTMLElement | null = null) {
+  if (row === highlighted) return
+  highlighted?.classList.remove('outline', 'outline-1', 'outline-[var(--accent)]')
+  highlighted = row
+  row?.classList.add('outline', 'outline-1', 'outline-[var(--accent)]')
+}
 function onWorkspaceChanged(callback: (change: WorkspaceChange) => void) {
   const files = new Set<string>()
   let tree = false
@@ -134,8 +142,24 @@ const api: IElectronAPI = {
   watchWorkspace: (folder, files) => invoke('watch_workspace', { folder, files }),
   onWorkspaceChanged,
   onOpenFiles: callback => {
+    const over = window.__TAURI__.event.listen<{position: {x: number, y: number}}>('tauri://drag-over', ({payload}) => {
+      if (!dragging) return
+      const {x, y} = payload.position
+      highlight(document.elementFromPoint(x / devicePixelRatio, y / devicePixelRatio)
+        ?.closest<HTMLElement>('[data-sidebar-pin], [data-sidebar-folder], [data-sidebar-file]'))
+    })
+    const leave = window.__TAURI__.event.listen('tauri://drag-leave', () => highlight())
     const listener = window.__TAURI__.event.listen<string[]>('open-markdown', event => callback(event.payload))
-    return () => { void listener.then(unlisten => unlisten()) }
+    const drop = window.__TAURI__.event.listen<{files: string[], x: number, y: number}>('markdown-drop', ({ payload }) => {
+      const event = new CustomEvent('sidebar-file-drop', { detail: payload, cancelable: true })
+      if (window.dispatchEvent(event)) callback(payload.files)
+    })
+    return () => {
+      void over.then(unlisten => unlisten())
+      void leave.then(unlisten => unlisten())
+      void listener.then(unlisten => unlisten())
+      void drop.then(unlisten => unlisten())
+    }
   },
   storeGet: async key => historyKeys.has(key) ? (await history())[key] : settings[key],
   storeSet: async (key, value) => {
@@ -210,7 +234,11 @@ const api: IElectronAPI = {
   deleteItem: filePath => file('trash_item', { filePath }),
   showItemInFolder: filePath => { void file('reveal_item', { filePath }).catch(() => {}) },
   copyFileToClipboard: filePath => invoke<boolean>('copy_file', { filePath }),
-  startFileDrag: filePath => invoke('drag_file', { filePath }),
+  startFileDrag: async filePath => {
+    dragging = true
+    try { return await invoke<boolean>('drag_file', { filePath }) }
+    finally { dragging = false; highlight() }
+  },
   getPathForFile: () => '',
   openExternal: url => { void file('open_external', { url }).catch(() => {}) },
   importFile: () => file('import_file'),

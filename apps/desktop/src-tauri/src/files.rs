@@ -196,20 +196,24 @@ impl Workspace {
         fs::create_dir(target)
     }
 
-    pub fn rename(&self, old: &Path, new: &Path) -> io::Result<()> {
+    pub fn rename(&mut self, old: &Path, new: &Path) -> io::Result<bool> {
         let from = self.scoped(old)?;
         let to = self.scoped(new)?;
         if !self
             .folders
             .iter()
             .any(|root| from != *root && from.starts_with(root) && to.starts_with(root))
-            || self.folders.contains(&from)
+            || self.folders.iter().any(|root| root.starts_with(&from))
+            || to.starts_with(&from)
             || to.try_exists()?
             || (!from.is_dir() && (!markdown(&from) || !markdown(&to)))
         {
             return Err(denied());
         }
-        fs::rename(from, to)
+        fs::rename(&from, &to)?;
+        // The destination is already covered by the same workspace grant.
+        self.files.retain(|file| !file.starts_with(&from));
+        Ok(self.history.moved(&from, &to, new))
     }
 }
 

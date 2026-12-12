@@ -1,6 +1,6 @@
 {
   "productName": "Type Club Preview",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "identifier": "ru.type-club.desktop.preview",
   "build": { "frontendDist": "../dist-tauri" },
   "plugins": {

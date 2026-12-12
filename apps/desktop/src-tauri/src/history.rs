@@ -40,6 +40,23 @@ pub struct History {
 }
 
 impl History {
+    pub fn moved(&mut self, from: &Path, to: &Path, new_path: &Path) -> bool {
+        let mut changed = false;
+        for item in &mut self.files {
+            if let Ok(relative) = item.target.strip_prefix(from) {
+                if relative.as_os_str().is_empty() {
+                    item.path = new_path.to_owned();
+                    item.target = to.to_owned();
+                } else {
+                    item.path = new_path.join(relative);
+                    item.target = to.join(relative);
+                }
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub fn load(path: &Path) -> Self {
         let mut history: Self = fs::read(path)
             .ok()
@@ -133,6 +150,39 @@ pub async fn set_history(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moves_follow_recent_files_without_overwriting_or_crossing_roots() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = Workspace::default();
+        let root = dir.path().join("notes");
+        let folder = root.join("Глава");
+        fs::create_dir_all(&folder).unwrap();
+        let source = root.join("draft.markdown");
+        let dest = folder.join("draft.markdown");
+        fs::write(&source, "first").unwrap();
+        fs::write(&dest, "other").unwrap();
+        ws.select_folder(&root).unwrap();
+        ws.history = ws
+            .history
+            .update(&ws, "recentFiles", json!([source]))
+            .unwrap();
+        assert!(ws.rename(&source, &dest).is_err());
+        assert_eq!(ws.read(&dest).unwrap(), "other");
+        assert_eq!(ws.read(&source).unwrap(), "first");
+        assert!(ws.rename(&source, &dir.path().join("outside.md")).is_err());
+        assert!(ws.rename(&folder, &folder.join("sub")).is_err());
+        let moved = folder.join("saved.markdown");
+        assert!(ws.rename(&source, &moved).unwrap());
+        assert!(!source.exists());
+        assert_eq!(ws.history.view()["recentFiles"], json!([moved]));
+        let renamed = root.join("renamed");
+        assert!(ws.rename(&folder, &renamed).unwrap());
+        let note = renamed.join("saved.markdown");
+        assert_eq!(ws.history.view()["recentFiles"], json!([note]));
+        assert!(ws.write(&note, "edited", Some("first")).unwrap());
+        assert_eq!(ws.read(&note).unwrap(), "edited");
+    }
 
     #[test]
     fn restart_remembers_exact_selections_without_granting_neighbors() {

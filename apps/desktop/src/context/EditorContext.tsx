@@ -8,6 +8,7 @@ import { useAuth } from './AuthContext'
 import { Locale, TranslationKey, getTranslation } from '@type-club/editor'
 import { DARK_THEME, LIGHT_THEME, BUILTIN_THEMES, applyThemeToDOM as applyCustomThemeToDOM } from '../utils/themePresets'
 import { suggestFileName } from '../utils/fileUtils'
+import { movedPath } from '../utils/movedPath'
 import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal'
 import { ConfirmExitModal } from '../components/ConfirmExitModal'
 
@@ -218,12 +219,22 @@ function appReducer(state: AppState, action: AppAction): AppState {
           return { ...tab, filePath: newPath, fileName: newName }
         }
         if (tab.filePath.startsWith(oldPath + sep)) {
-          const updatedPath = tab.filePath.replace(oldPath, newPath)
+          const updatedPath = movedPath(tab.filePath, oldPath, newPath)
           return { ...tab, filePath: updatedPath }
         }
         return tab
       })
-      return { ...state, tabs: newTabs }
+      const remap = (path: string) => movedPath(path, oldPath, newPath)
+      const active = newTabs.find(tab => tab.id === state.activeTabId)
+      const activeExplorerPath = active?.filePath === newPath
+        ? window.api.dirname(newPath)
+        : state.activeExplorerPath && remap(state.activeExplorerPath)
+      const pinnedLocalPaths = state.pinnedLocalPaths.map(remap)
+      const next = { ...state, tabs: newTabs, activeExplorerPath }
+      if (!state.folderPath || pinnedLocalPaths.every((p, i) => p === state.pinnedLocalPaths[i])) return next
+      const pinnedLocalPathsByFolder = { ...state.pinnedLocalPathsByFolder, [state.folderPath]: pinnedLocalPaths }
+      window.api.storeSet('pinnedLocalPathsByFolder', pinnedLocalPathsByFolder).catch(() => {})
+      return { ...next, pinnedLocalPaths, pinnedLocalPathsByFolder }
     }
     case 'SET_ACTIVE_EXPLORER_PATH':
       return { ...state, activeExplorerPath: action.payload.path }
@@ -1215,7 +1226,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
     try {
       const sep = oldPath.includes('/') ? '/' : '\\'
       const dirPath = oldPath.substring(0, oldPath.lastIndexOf(sep))
-      const finalName = (type === 'file' && !newName.endsWith('.md')) ? newName + '.md' : newName
+      const finalName = (type === 'file' && !/\.(md|markdown)$/i.test(newName)) ? newName + '.md' : newName
       const newPath = dirPath + sep + finalName
       
       if (oldPath === newPath) {
@@ -1237,7 +1248,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
     try {
       const sep = sourcePath.includes('/') ? '/' : '\\'
       const fileName = sourcePath.substring(sourcePath.lastIndexOf(sep) + 1)
-      const newPath = targetDirPath + sep + fileName
+      const newPath = window.api.joinPath(targetDirPath, fileName)
 
       if (sourcePath === newPath) return // Уже там
       // Проверяем, не пытаются ли переместить папку внутрь самой себя

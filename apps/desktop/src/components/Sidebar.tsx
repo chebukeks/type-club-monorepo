@@ -41,11 +41,15 @@ function getSidebarDropEffect(data: DataTransfer): 'move' | 'copy' | null {
 
 function getSidebarFileDropPath(data: DataTransfer): string | null {
   if (!sidebarFileDrag || data.files.length !== 1) return null
+  return matchSidebarDrag(window.api.getPathForFile(data.files[0]))
+}
+
+function matchSidebarDrag(droppedPath: string): string | null {
+  if (!sidebarFileDrag) return null
   const normalize = (path: string) => {
     const portable = path.replace(/\\/g, '/')
     return window.api.platform === 'win32' ? portable.toLowerCase() : portable
   }
-  const droppedPath = window.api.getPathForFile(data.files[0])
   return normalize(droppedPath) === normalize(sidebarFileDrag.path) ? sidebarFileDrag.path : null
 }
 
@@ -123,6 +127,38 @@ export function Sidebar({ width }: { width: number }) {
   }, [])
 
   const isOnline = Boolean(user) && state.sidebarMode === 'online'
+
+  useEffect(() => {
+    if (isOnline || !state.folderPath) return
+    const root = state.folderPath
+    const handleNativeDrop = (event: Event) => {
+      const { files, x, y } = (event as CustomEvent<{ files: string[], x: number, y: number }>).detail
+      const source = files.length === 1 && matchSidebarDrag(files[0])
+      if (!source) return
+      const row = document.elementFromPoint(x / devicePixelRatio, y / devicePixelRatio)
+        ?.closest<HTMLElement>('[data-sidebar-pin], [data-sidebar-folder], [data-sidebar-file], [data-sidebar-root]')
+      if (!row?.closest('[data-sidebar-root]')) return
+      event.preventDefault()
+      sidebarFileDrag = null
+      const pin = row.closest<HTMLElement>('[data-sidebar-pin]')
+      if (pin) {
+        const from = state.pinnedLocalPaths.indexOf(source)
+        const to = Number(pin.dataset.sidebarPin)
+        if (from >= 0 && from !== to) {
+          const next = [...state.pinnedLocalPaths]
+          next.splice(from, 1)
+          next.splice(to, 0, source)
+          reorderPinnedLocalPaths(next)
+        }
+        return
+      }
+      const file = row.dataset.sidebarFile
+      const target = row.dataset.sidebarFolder ?? (file ? window.api.dirname(file) : root)
+      void moveItem(source, target)
+    }
+    window.addEventListener('sidebar-file-drop', handleNativeDrop)
+    return () => window.removeEventListener('sidebar-file-drop', handleNativeDrop)
+  }, [isOnline, state.folderPath, state.pinnedLocalPaths, moveItem, reorderPinnedLocalPaths])
 
   const filterTree = (nodes: FileEntry[]): FileEntry[] => {
     return nodes.reduce<FileEntry[]>((acc, node) => {
@@ -457,6 +493,7 @@ export function Sidebar({ width }: { width: number }) {
 
       {/* Content */}
       <div className="min-h-0 flex-1 overflow-y-auto py-2"
+        data-sidebar-root={isOnline ? undefined : state.folderPath}
         onClick={(e) => { if (e.target === e.currentTarget) setActiveExplorerPath(null) }}
         onContextMenu={(e) => {
           if (e.target === e.currentTarget) {
@@ -734,6 +771,7 @@ export function Sidebar({ width }: { width: number }) {
                           return (
                             <div
                               key={`pinned-local-${pinnedPath}`}
+                              data-sidebar-pin={idx}
                               draggable
                               onDragStart={(e) => {
                                 if (!entry.isDirectory) {
@@ -1455,6 +1493,7 @@ function FileTreeItem({ entry, depth, onFileClick, onContextMenu, activeFilePath
           />
         ) : (
           <button
+            data-sidebar-folder={entry.path}
             draggable={!isPinned}
             onDragStart={!isPinned ? handleDragStart : undefined}
             onDragOver={!isPinned ? handleDragOver : undefined}

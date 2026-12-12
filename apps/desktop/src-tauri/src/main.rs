@@ -140,8 +140,21 @@ async fn create_dir(state: Session<'_>, dir_path: PathBuf) -> Response<()> {
 }
 
 #[tauri::command]
-async fn rename_item(state: Session<'_>, old_path: PathBuf, new_path: PathBuf) -> Response<()> {
-    access(&state, |ws| ws.rename(&old_path, &new_path))
+async fn rename_item(
+    app: tauri::AppHandle,
+    state: Session<'_>,
+    old_path: PathBuf,
+    new_path: PathBuf,
+) -> Response<()> {
+    access(&state, |ws| {
+        if ws.rename(&old_path, &new_path)?
+            && let Ok(dir) = app.path().app_local_data_dir()
+        {
+            // A history write failure cannot roll back a completed filesystem move.
+            let _ = history::persist(&dir.join("history.json"), &ws.history);
+        }
+        Ok(())
+    })
 }
 
 #[tauri::command]
@@ -270,11 +283,18 @@ fn main() {
             if window.label() != "main" {
                 return;
             }
-            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position }) =
+                event
                 && let Ok(files) = access(&window.state(), |ws| Ok(ws.dropped(paths)))
                 && !files.is_empty()
             {
-                let _ = window.emit_to("main", "open-markdown", files);
+                let _ = window.emit_to(
+                    "main",
+                    "markdown-drop",
+                    serde_json::json!({
+                        "files":files, "x":position.x, "y":position.y
+                    }),
+                );
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event
                 && let Some(view) = window.get_webview_window("main")
