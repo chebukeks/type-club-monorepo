@@ -1,0 +1,48 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "electron/documentText.ts",
+  "language": "ts",
+  "kind": "napi",
+  "crate_name": "document-text",
+  "exports": [
+    {
+      "name": "ommlToLatex",
+      "file": "electron/documentText.ts",
+      "line": 4,
+      "params": [
+        {
+          "name": "xmlNode",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "mammothHtmlToMarkdown",
+      "file": "electron/documentText.ts",
+      "line": 65,
+      "params": [
+        {
+          "name": "html",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": []
+}

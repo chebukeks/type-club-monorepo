@@ -1,0 +1,34 @@
+{"fn":"ommlToLatex","args":["<m:f><m:num><m:sSup><m:e>x</m:e><m:sup>2</m:sup></m:sSup></m:num><m:den><m:rad><m:e>y</m:e></m:rad></m:den></m:f>"]}
+{"fn":"ommlToLatex","args":["<m:sSub><m:e>z</m:e><m:sub>1</m:sub></m:sSub>"]}
+{"fn":"ommlToLatex","args":["<m:sSubSup><m:e>a</m:e><m:sub>i</m:sub><m:sup>n</m:sup></m:sSubSup>"]}
+{"fn":"ommlToLatex","args":["<m:d><m:e><m:t>α + β</m:t></m:e></m:d>"]}
+{"fn":"ommlToLatex","args":["<m:rad><m:deg> 3 </m:deg><m:e>x</m:e></m:rad>"]}
+{"fn":"ommlToLatex","args":["<m:rad><m:radPr/><m:deg>3</m:deg><m:e>2</m:e></m:rad>"]}
+{"fn":"ommlToLatex","args":["<m:rad><m:deg/><m:e> 2 </m:e></m:rad>"]}
+{"fn":"ommlToLatex","args":["<m:f><m:num>1</m:num>"]}
+{"fn":"ommlToLatex","args":["<m:r><m:t xml:space=\"preserve\">  π 😀 </m:t></m:r>"]}
+{"fn":"ommlToLatex","args":["<m:f><m:num></m:num><m:den>y</m:den></m:f>"]}
+{"fn":"ommlToLatex","args":["<m:t> a </m:t>\n<m:t>b</m:t>"]}
+{"fn":"ommlToLatex","args":["<m:d><m:e><m:d><m:e>1</m:e></m:d></m:e></m:d>"]}
+{"fn":"mammothHtmlToMarkdown","args":["<table><tr><th>A|B</th><th>Текст</th></tr><tr><td><p><strong>x</strong></p><em>y</em><br/><s>z</s><code>&lt;1&gt;</code></td></tr></table>"]}
+{"fn":"mammothHtmlToMarkdown","args":["<table><tr></tr></table>"]}
+{"fn":"mammothHtmlToMarkdown","args":["<ul><li>A</li><li>B<ol><li>C</li></ol></li></ul>"]}
+{"fn":"mammothHtmlToMarkdown","args":["<ol><li><b>a</b></li><li>b</li></ol>"]}
+{"fn":"mammothHtmlToMarkdown","args":["<UL><LI><ol>nested</ol></LI></UL>"]}
+{"fn":"mammothHtmlToMarkdown","args":["<blockquote>1<br><br /> <em>2</em></blockquote>"]}
+{"fn":"mammothHtmlToMarkdown","args":["<pre><code>&lt;x&gt;&amp;&quot;&#39;\r\n y </code></pre>"]}
+{"fn":"mammothHtmlToMarkdown","args":["<p> \n </p><p><b>B</b> <i>I</i><strike>S</strike><del>D</del><code>K</code>&nbsp;💡</p>"]}
+{"fn":"mammothHtmlToMarkdown","args":["<a href=\"x\"><strong> title </strong></a><hr/>"]}
+{"fn":"mammothHtmlToMarkdown","args":["<img src=\"a\" alt=\"b\"><img alt=\"c\" src=\"d\"><img src=\"e\">"]}
+{"fn":"mammothHtmlToMarkdown","args":["<p>Текст $x^2$</p><p>$$\n\\frac{1}{2}\n$$</p>"]}
+{"fn":"mammothHtmlToMarkdown","args":["<p>x\r\ny\rz</p>"]}
+{"fn":"mammothHtmlToMarkdown","args":["<table><tr><td>1\n2</td><td>3</td></tr></table>"]}
+{"fn":"mammothHtmlToMarkdown","args":["<p><ul><li>one<li>two</ul></p>"]}
+{"fn":"mammothHtmlToMarkdown","args":["﻿&nbsp;"]}
+{"fn":"mammothHtmlToMarkdown","args":["<h1>**</h1>"]}
+{"fn":"mammothHtmlToMarkdown","args":["<h1><strong>Заголовок</strong></h1>"]}
+{"fn":"mammothHtmlToMarkdown","args":["<h2><strong>Заголовок</strong></h2>"]}
+{"fn":"mammothHtmlToMarkdown","args":["<h3><strong>Заголовок</strong></h3>"]}
+{"fn":"mammothHtmlToMarkdown","args":["<h4><strong>Заголовок</strong></h4>"]}
+{"fn":"mammothHtmlToMarkdown","args":["<h5><strong>Заголовок</strong></h5>"]}
+{"fn":"mammothHtmlToMarkdown","args":["<h6><strong>Заголовок</strong></h6>"]}

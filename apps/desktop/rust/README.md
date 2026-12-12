@@ -8,8 +8,11 @@
 
 1. Очистка текста PDF в `electron/pdfText.ts`. Проверяем заголовки страниц, переносы, списки,
    кириллицу и границы абзацев. Извлечение текста из PDF пока выполняет pdf-parse.
-2. Импорт DOCX и HTML. Сначала OMML → LaTeX, затем HTML → Markdown.
-   Добавить примеры вложенных формул, таблиц и списков до переноса.
+2. Импорт DOCX и HTML в `electron/documentText.ts`. Rust преобразует OMML в LaTeX
+   и HTML в Markdown. JSZip и Mammoth продолжают читать архив и создавать HTML.
+   Набор `document-text/inputs.jsonl` включает вложенные формулы, таблицы и списки.
+   Сохраняются особенности исходного конвертера. Например, если в корне перед
+   `<m:deg>` стоит `<m:radPr/>`, степень при импорте теряется.
 3. Экспорт DOCX. Отделить преобразование структуры документа от записи архива.
    Сравнивать содержимое XML и медиа, учитывая изменяемые метаданные ZIP.
 4. Словари и проверка орфографии. Сравнить результаты и порядок подсказок для русского
@@ -39,17 +42,24 @@ rust-anything build rust/pdf-text
 rust-anything diff rust/pdf-text
 rust-anything gate rust/pdf-text
 node --test rust/pdf-text/importer.test.mjs
+rust-anything build rust/document-text
+rust-anything diff rust/document-text
+rust-anything gate rust/document-text
+node --test rust/document-text/importer.test.mjs
 $env:TYPE_CLUB_RUST_PDF = '1'
+$env:TYPE_CLUB_RUST_DOCS = '1'
 npm run dev
 ```
 
-Чтобы отключить эксперимент, удалите переменную `TYPE_CLUB_RUST_PDF` и перезапустите клиент.
-При ошибке загрузки модуля или вызова Rust используется TypeScript. Бинарный файл
-собирается локально и в установщики не включён.
+Флаги работают независимо. Чтобы отключить эксперимент, удалите соответствующую
+переменную окружения и перезапустите клиент. При ошибке загрузки или вызова Rust
+используется TypeScript. Это касается и превышения лимита рекурсии OMML в 32 уровня.
+Бинарные файлы собираются локально и в установщики не включены.
 
 После намеренного изменения эталона обновите запись и проверьте разницу в Git
 перед повторным запуском проверок.
 
 ```powershell
 rust-anything record rust/pdf-text --inputs rust/pdf-text/inputs.jsonl
+rust-anything record rust/document-text --inputs rust/document-text/inputs.jsonl
 ```
