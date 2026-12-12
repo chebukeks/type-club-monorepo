@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
-  build: { outDir: 'dist-tauri' },
+  build: { outDir: 'dist-tauri', rollupOptions: { input: ['index.html', 'print.html'] } },
   plugins: [
     react(), tailwindcss(),
     {

@@ -2,6 +2,8 @@
 
 mod exchange;
 mod files;
+mod media;
+mod printing;
 mod spelling;
 mod watch;
 use files::{Entry, Workspace};
@@ -157,6 +159,51 @@ fn startup_files(state: Session<'_>) -> Response<Vec<PathBuf>> {
 }
 
 #[tauri::command]
+async fn trash_item(state: Session<'_>, file_path: PathBuf) -> Response<()> {
+    let target = access(&state, |ws| ws.trash_target(&file_path))?;
+    tauri::async_runtime::spawn_blocking(move || trash::delete(dunce::simplified(&target)))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn drag_file(window: WebviewWindow, state: Session<'_>, file_path: PathBuf) -> Response<bool> {
+    let path = access(&state, |ws| ws.document(&file_path))?;
+    #[cfg(windows)]
+    {
+        use windows::{
+            Win32::{
+                System::{Com::IDataObject, Ole::DROPEFFECT_COPY},
+                UI::Shell::{
+                    BHID_DataObject, IShellItem, SHCreateItemFromParsingName, SHDoDragDrop,
+                },
+            },
+            core::HSTRING,
+        };
+        let hwnd = window.hwnd().map_err(|e| e.to_string())?;
+        let name = HSTRING::from(dunce::simplified(&path).as_os_str());
+        // SAFETY: synchronous Tauri commands run on the window thread. The shell
+        // item and the UTF-16 path stay alive throughout the native drag loop.
+        unsafe {
+            let item: IShellItem =
+                SHCreateItemFromParsingName(&name, None).map_err(|e| e.to_string())?;
+            let data: IDataObject = item
+                .BindToHandler(None, &BHID_DataObject)
+                .map_err(|e| e.to_string())?;
+            SHDoDragDrop(Some(hwnd), &data, None, DROPEFFECT_COPY)
+                .map(|effect| effect == DROPEFFECT_COPY)
+                .map_err(|e| e.to_string())
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (path, window);
+        Ok(false)
+    }
+}
+
+#[tauri::command]
 fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
@@ -185,9 +232,20 @@ fn main() {
         }
     }
     tauri::Builder::default()
+        .register_uri_scheme_protocol("typeclub-image", media::protocol)
         .manage(Mutex::new(ws))
+        .manage(printing::Jobs::default())
         .manage(Mutex::new(None::<notify::RecommendedWatcher>))
         .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event
+                && let Ok(files) = access(&window.state(), |ws| Ok(ws.dropped(paths)))
+                && !files.is_empty()
+            {
+                let _ = window.emit_to("main", "open-markdown", files);
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event
                 && let Some(view) = window.get_webview_window("main")
             {
@@ -197,6 +255,13 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             open_file,
+            printing::export_pdf,
+            printing::print_ready,
+            printing::print_source,
+            media::read_image,
+            media::save_image,
+            trash_item,
+            drag_file,
             watch_workspace,
             spelling::check_words,
             exchange::import_file,

@@ -285,11 +285,21 @@ export function MarkdownEditor() {
   const localDocumentPath = window.api && !isOnlineArticle && activeTab?.filePath !== '__draft__' ? activeTab?.filePath : undefined
   const isLocalFile = Boolean(localDocumentPath)
   const resolveImageSrc = useMemo(() => localDocumentPath
-    ? (src: string) => resolveDesktopImageSrc(src, localDocumentPath, window.location.protocol)
+    ? (src: string) => {
+        if (window.api.localImageUrl) {
+          const url = resolveDocumentImageSrc(src, localDocumentPath)
+          return url.startsWith('file:') ? window.api.localImageUrl(url) : url
+        }
+        return resolveDesktopImageSrc(src, localDocumentPath, window.location.protocol)
+      }
     : undefined, [localDocumentPath])
 
   const handleCopyImage = async (src: string) => {
     try {
+      if (localDocumentPath && window.api.localImageUrl) {
+        const url = resolveDocumentImageSrc(src, localDocumentPath)
+        if (url.startsWith('file:')) src = await window.api.readLocalImageAsDataUrl(url)
+      }
       let blob: Blob
       if (src.startsWith('data:')) {
         const comma = src.indexOf(',')

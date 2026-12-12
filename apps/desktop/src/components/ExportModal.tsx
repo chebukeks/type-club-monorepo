@@ -110,6 +110,7 @@ export function ExportModal({ onClose }: ExportModalProps) {
           : generateExportHtml(content, { theme: pdfPreset, title: defaultBaseName })
 
         success = await window.api.exportPdf(html, defaultBaseName, {
+          documentPath: activeTab?.filePath,
           pageSize: pdfPageSize,
           landscape: pdfLandscape,
           pageNumbers: pdfPageNumbers,

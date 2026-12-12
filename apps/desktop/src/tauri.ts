@@ -8,7 +8,10 @@ type WorkspaceChange = { tree: boolean; files: string[] }
 declare global {
   interface Window {
     __TAURI__: {
-      core: { invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> }
+      core: {
+        invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>
+        convertFileSrc(path: string, protocol: string): string
+      }
       event: { listen<T>(name: string, handler: (event: { payload: T }) => void): Promise<() => void> }
     }
   }
@@ -25,6 +28,8 @@ const messages = {
     unavailable: 'Эта функция пока недоступна в версии Tauri.', failed: 'Не удалось выполнить операцию с файлом.',
     PDF_INVALID: 'Не удалось прочитать PDF. Проверьте, не повреждён ли файл и не защищён ли он паролем.',
     PDF_NO_TEXT: 'В PDF не найден текст. Для сканов требуется распознавание текста.',
+    PDF_BUSY: 'Дождитесь завершения предыдущего экспорта PDF.',
+    PDF_RENDER: 'Не удалось создать PDF в WebView2.',
     DOCX_INVALID: 'Не удалось прочитать документ Word. Проверьте формат DOCX.',
     DOCX_LIMIT: 'Размер XML или встроенных изображений в DOCX превышает 32 МиБ.',
   },
@@ -32,6 +37,8 @@ const messages = {
     unavailable: 'This feature is not available in the Tauri preview yet.', failed: 'The file operation failed.',
     PDF_INVALID: 'Cannot read this PDF. Check for file damage or password protection.',
     PDF_NO_TEXT: 'No text found in this PDF. Scanned pages require text recognition.',
+    PDF_BUSY: 'Wait for the previous PDF export to finish.',
+    PDF_RENDER: 'WebView2 could not create the PDF.',
     DOCX_INVALID: 'Cannot read this Word document. Check the DOCX format.',
     DOCX_LIMIT: 'The XML or embedded images in this DOCX exceed 32 MiB.',
   },
@@ -121,7 +128,10 @@ const api: IElectronAPI = {
   getFilesToOpen: () => invoke('startup_files'),
   watchWorkspace: (folder, files) => invoke('watch_workspace', { folder, files }),
   onWorkspaceChanged,
-  onOpenFiles: inactive,
+  onOpenFiles: callback => {
+    const listener = window.__TAURI__.event.listen<string[]>('open-markdown', event => callback(event.payload))
+    return () => { void listener.then(unlisten => unlisten()) }
+  },
   storeGet: async key => settings[key],
   storeSet: async (key, value) => store(key, value),
   storeGetAll: async () => ({ ...settings }),
@@ -176,13 +186,15 @@ const api: IElectronAPI = {
   getWordSuggestions: async word => spellingEnabled() ? suggest(word, languages(), customWords()) : [],
   checkWords,
   onContextMenuInfo: inactive,
-  readLocalImageAsDataUrl: async () => '',
-  saveLocalImage: async () => { unsupported(); return null },
-  confirmDelete: async () => unsupported(),
-  deleteItem: async () => { unsupported() },
+  localImageUrl: url => window.__TAURI__.core.convertFileSrc('image', 'typeclub-image') + '?file=' + encodeURIComponent(url),
+  readLocalImageAsDataUrl: fileUrl => file('read_image', { fileUrl }),
+  saveLocalImage: (filePath, filename, base64) => file('save_image', { filePath, filename, base64 }),
+  // EditorContext uses the shared React confirmation dialog before deleteItem.
+  confirmDelete: async () => false,
+  deleteItem: filePath => file('trash_item', { filePath }),
   showItemInFolder: unsupported,
   copyFileToClipboard: async () => unsupported(),
-  startFileDrag: async () => false,
+  startFileDrag: filePath => invoke('drag_file', { filePath }),
   getPathForFile: () => '',
   openExternal: unsupported,
   importFile: () => file('import_file'),
@@ -197,7 +209,9 @@ const api: IElectronAPI = {
     return file<boolean>('export_file', { content, defaultName, format: 'docx' })
   },
   exportHtml: (content, defaultName) => file('export_file', { content, defaultName, format: 'html' }),
-  exportPdf: async () => unsupported(),
+  exportPdf: (html, defaultName, options = {}) => platform === 'win32'
+    ? file('export_pdf', { html, defaultName, options })
+    : Promise.resolve(unsupported()),
   exportTheme: async () => unsupported(),
   importThemes: async () => { unsupported(); return null },
   confirmExit: async () => 'cancel',

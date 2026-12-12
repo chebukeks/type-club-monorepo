@@ -84,6 +84,20 @@ function appReducer(state: AppState, action: AppAction): AppState {
       if (articleId !== undefined) newTab.articleId = articleId
       return { ...state, tabs: [...state.tabs, newTab], activeTabId: newTab.id, activeExplorerPath: dirPath }
     }
+    case 'TRASH_SUCCESS': {
+      const { path } = action.payload
+      const prefix = path + (path.includes('/') ? '/' : '\\')
+      return state.tabs.reduce((next, tab) => {
+        if (tab.filePath !== path && !tab.filePath.startsWith(prefix)) return next
+        if (!tab.isModified) return appReducer(next, { type: 'CLOSE_TAB', payload: { tabId: tab.id } })
+        return {
+          ...next,
+          tabs: next.tabs.map(t => t.id === tab.id
+            ? { ...t, filePath: '__draft__', diskContent: undefined, isDraft: true }
+            : t),
+        }
+      }, state)
+    }
     case 'CLOSE_TAB': {
       const { tabId } = action.payload
       const newTabs = state.tabs.filter((t) => t.id !== tabId)
@@ -1281,18 +1295,14 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
     const confirm = await confirmDelete(name)
     if (!confirm) return
     try {
+      window.dispatchEvent(new CustomEvent('editor-flush-sync'))
       await window.api.deleteItem(delPath)
-      const sep = delPath.includes('/') ? '/' : '\\'
-      state.tabs.forEach(t => {
-        if (t.filePath === delPath || t.filePath.startsWith(delPath + sep)) {
-          dispatch({ type: 'CLOSE_TAB', payload: { tabId: t.id } })
-        }
-      })
+      dispatch({ type: 'TRASH_SUCCESS', payload: { path: delPath } })
       refreshFileTree()
     } catch (err) {
       console.error(err)
     }
-  }, [state.tabs, refreshFileTree, confirmDelete])
+  }, [refreshFileTree, confirmDelete])
 
   // --- Показать в проводнике ---
   const showInExplorer = useCallback((path: string) => {

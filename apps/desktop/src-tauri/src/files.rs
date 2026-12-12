@@ -59,6 +59,42 @@ fn resolved(path: &Path) -> io::Result<PathBuf> {
 }
 
 impl Workspace {
+    pub fn dropped(&mut self, paths: &[PathBuf]) -> Vec<PathBuf> {
+        paths
+            .iter()
+            .filter(|path| markdown(path) && path.is_file() && self.select_file(path).is_ok())
+            .cloned()
+            .collect()
+    }
+
+    pub fn trash_target(&self, path: &Path) -> io::Result<PathBuf> {
+        let target = self.scoped(path)?;
+        if self.folders.iter().any(|root| root.starts_with(&target))
+            || !self.folders.iter().any(|root| target.starts_with(root))
+            || !target
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|name| visible(name, target.is_dir()))
+        {
+            return Err(denied());
+        }
+        Ok(target)
+    }
+
+    pub fn image_path(&self, path: &Path) -> io::Result<PathBuf> {
+        let target = resolved(path)?;
+        if self.folders.iter().any(|root| target.starts_with(root))
+            || self
+                .files
+                .iter()
+                .any(|file| file.parent().is_some_and(|dir| target.starts_with(dir)))
+        {
+            Ok(target)
+        } else {
+            Err(denied())
+        }
+    }
+
     pub fn select_folder(&mut self, path: &Path) -> io::Result<()> {
         let root = path.canonicalize()?;
         if !root.is_dir() {
@@ -166,6 +202,37 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "moves one temporary Markdown file to the system recycle bin"]
+    fn recycle_test_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("type-club-trash-test.md");
+        fs::write(&note, "Type Club Preview test").unwrap();
+        let mut ws = Workspace::default();
+        ws.select_folder(dir.path()).unwrap();
+        let target = ws.trash_target(&note).unwrap();
+        trash::delete(dunce::simplified(&target)).unwrap();
+        assert!(!note.exists());
+        assert!(dir.path().exists());
+    }
+
+    #[test]
+    fn drops_grant_only_markdown_and_trash_excludes_roots() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = dir.path().join("тест.md");
+        let other = dir.path().join("secret.txt");
+        fs::write(&doc, "test").unwrap();
+        fs::write(&other, "text").unwrap();
+        let mut ws = Workspace::default();
+        assert_eq!(ws.dropped(&[other.clone(), doc.clone()]), vec![doc.clone()]);
+        assert_eq!(ws.read(&doc).unwrap(), "test");
+        assert!(!ws.exists(&other));
+        assert!(ws.trash_target(&doc).is_err());
+        ws.select_folder(dir.path()).unwrap();
+        assert!(ws.trash_target(&other).is_err());
+        assert!(ws.trash_target(dir.path()).is_err());
+        assert_eq!(ws.trash_target(&doc).unwrap(), doc.canonicalize().unwrap());
+    }
     #[test]
     fn file_grant_is_exact_and_conflicting_saves_do_not_touch_disk() {
         let dir = tempfile::tempdir().unwrap();

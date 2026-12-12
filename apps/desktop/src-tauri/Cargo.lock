@@ -4296,6 +4296,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
 
 [[package]]
+name = "trash"
+version = "5.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7363f9516b65bd2e855f4e6c3338b1a98efc2773c25349c958908897e1170ded"
+dependencies = [
+ "jiff 1.1.1",
+ "libc",
+ "log",
+ "objc2",
+ "objc2-foundation",
+ "once_cell",
+ "percent-encoding",
+ "scopeguard",
+ "urlencoding",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "tray-icon"
 version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4333,6 +4352,7 @@ name = "type-club-tauri"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "dunce",
  "fst",
  "notify",
  "pdf-extract",
@@ -4344,6 +4364,9 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tempfile",
+ "trash",
+ "webview2-com",
+ "windows",
  "zip",
 ]
 

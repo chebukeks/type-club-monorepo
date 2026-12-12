@@ -240,6 +240,7 @@ export interface AppState {
 export type AppAction =
   | { type: 'OPEN_FILE'; payload: { filePath: string; fileName: string; content: string; articleId?: number } }
   | { type: 'CLOSE_TAB'; payload: { tabId: string } }
+  | { type: 'TRASH_SUCCESS'; payload: { path: string } }
   | { type: 'SET_ACTIVE_TAB'; payload: { tabId: string } }
   | { type: 'UPDATE_CONTENT'; payload: { tabId: string; content: string } }
   | { type: 'CREATE_DRAFT_TAB'; payload: { content: string; fileName?: string } }
@@ -298,6 +299,7 @@ export interface DocxExportOptions {
 }
 
 export interface PdfExportParams {
+  documentPath?: string;
   pageSize?: 'A4' | 'Letter';
   landscape?: boolean;
   pageNumbers?: boolean;
@@ -318,6 +320,7 @@ export interface IElectronAPI {
   resolvePath: (...paths: string[]) => string;
   readFile: (filePath: string) => Promise<string>;
   readLocalImageAsDataUrl: (fileUrl: string) => Promise<string>;
+  localImageUrl?: (fileUrl: string) => string;
   writeFile: (filePath: string, content: string, expectedContent?: string) => Promise<boolean>;
   watchWorkspace: (folder: string | null, files: string[]) => Promise<void>;
   onWorkspaceChanged: (callback: (change: { tree: boolean; files: string[] }) => void) => () => void;
