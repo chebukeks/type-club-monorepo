@@ -1,0 +1,5 @@
+Settings now has a Devices section: see where you are signed in and end a session on one device or everywhere.
+Improved the warning shown when switching to raw text mode.
+While editing a formula, Ctrl+A now selects text inside that formula instead of the whole document.
+AI assistants can now connect to Type Club over MCP — set it up in the API keys section on the website.
+Fixed several editor interactions.
