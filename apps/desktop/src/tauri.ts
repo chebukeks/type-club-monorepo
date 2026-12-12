@@ -2,6 +2,7 @@ import { buildTree, type ScanEntry } from './utils/workspaceTree'
 import type { IElectronAPI, AppTheme } from './types'
 import { desktopPaths } from './utils/desktopPaths'
 import { suggest } from './tauriSuggestions'
+import type { Block } from '../electron/docxPlan'
 
 type WorkspaceChange = { tree: boolean; files: string[] }
 declare global {
@@ -20,10 +21,22 @@ const sessionKeys = new Set(['lastFolderPath', 'recentFiles', 'recentFolders'])
 const settings: Record<string, unknown> = JSON.parse(localStorage.getItem('preview-settings') ?? '{}')
 for (const key of sessionKeys) delete settings[key]
 const messages = {
-  ru: { unavailable: 'Эта функция пока недоступна в версии Tauri.', failed: 'Не удалось выполнить операцию с файлом.' },
-  en: { unavailable: 'This feature is not available in the Tauri preview yet.', failed: 'The file operation failed.' },
+  ru: {
+    unavailable: 'Эта функция пока недоступна в версии Tauri.', failed: 'Не удалось выполнить операцию с файлом.',
+    PDF_INVALID: 'Не удалось прочитать PDF. Проверьте, не повреждён ли файл и не защищён ли он паролем.',
+    PDF_NO_TEXT: 'В PDF не найден текст. Для сканов требуется распознавание текста.',
+    DOCX_INVALID: 'Не удалось прочитать документ Word. Проверьте формат DOCX.',
+    DOCX_LIMIT: 'Размер XML или встроенных изображений в DOCX превышает 32 МиБ.',
+  },
+  en: {
+    unavailable: 'This feature is not available in the Tauri preview yet.', failed: 'The file operation failed.',
+    PDF_INVALID: 'Cannot read this PDF. Check for file damage or password protection.',
+    PDF_NO_TEXT: 'No text found in this PDF. Scanned pages require text recognition.',
+    DOCX_INVALID: 'Cannot read this Word document. Check the DOCX format.',
+    DOCX_LIMIT: 'The XML or embedded images in this DOCX exceed 32 MiB.',
+  },
 }
-const message = (key: 'unavailable' | 'failed') => messages[settings.language === 'ru' ? 'ru' : 'en'][key]
+const message = (key: keyof typeof messages.ru) => messages[settings.language === 'ru' ? 'ru' : 'en'][key]
 function unsupported(): false {
   window.alert(message('unavailable'))
   return false
@@ -32,7 +45,10 @@ async function file<T>(command: string, args?: Record<string, unknown>): Promise
   try {
     return await invoke<T>(command, args)
   } catch (error) {
-    window.alert(message('failed') + '\n' + String(error))
+    const key = String(error)
+    window.alert(Object.prototype.hasOwnProperty.call(messages.ru, key)
+      ? message(key as keyof typeof messages.ru)
+      : message('failed') + '\n' + key)
     throw error
   }
 }
@@ -171,7 +187,15 @@ const api: IElectronAPI = {
   openExternal: unsupported,
   importFile: () => file('import_file'),
   exportTxt: (content, defaultName) => file('export_file', { content, defaultName, format: 'txt' }),
-  exportDocx: async () => unsupported(),
+  exportDocx: async (markdown, defaultName, options = {}) => {
+    const [{ createDocxDocument }, { Packer }] = await Promise.all([import('./utils/docxDocument'), import('docx')])
+    const document = await createDocxDocument(markdown, options, {
+      cleanExportMarkdown: markdown => invoke<string>('clean_export_markdown', { markdown }),
+      planDocx: (tokens, gost) => invoke<Block[]>('plan_docx', { tokens, gost }),
+    })
+    const content = await Packer.toBase64String(document)
+    return file<boolean>('export_file', { content, defaultName, format: 'docx' })
+  },
   exportHtml: (content, defaultName) => file('export_file', { content, defaultName, format: 'html' }),
   exportPdf: async () => unsupported(),
   exportTheme: async () => unsupported(),

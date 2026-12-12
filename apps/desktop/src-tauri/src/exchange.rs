@@ -1,11 +1,51 @@
 use crate::Response;
+use base64::{Engine, engine::general_purpose::STANDARD};
 use rfd::AsyncFileDialog;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
-#[allow(dead_code)]
 #[path = "../../rust/document-text/src/port.rs"]
 mod converter;
+#[path = "../../rust/pdf-text/src/port.rs"]
+mod pdf;
+#[path = "../../rust/docx-plan/src/port.rs"]
+mod planner;
+mod word;
+
+#[tauri::command]
+pub async fn clean_export_markdown(markdown: String) -> Response<String> {
+    planner::clean_export_markdown(markdown)
+}
+
+#[tauri::command]
+pub async fn plan_docx(tokens: serde_json::Value, gost: bool) -> Response<Vec<serde_json::Value>> {
+    planner::plan_docx(tokens, gost)
+}
+
+fn import_pdf(data: &[u8]) -> Response<String> {
+    let text = std::panic::catch_unwind(|| -> Result<String, pdf_extract::OutputError> {
+        let mut doc = pdf_extract::Document::load_mem(data)?;
+        if doc.is_encrypted() {
+            doc.decrypt("")?;
+        }
+        let mut text = String::new();
+        for page in doc.get_pages().keys() {
+            if !text.is_empty() {
+                text.push_str("\n\n");
+            }
+            let mut output = pdf_extract::PlainTextOutput::new(&mut text);
+            pdf_extract::output_doc_page(&doc, &mut output, *page)?;
+        }
+        Ok(text)
+    })
+    .map_err(|_| "PDF_INVALID")?
+    .map_err(|_| "PDF_INVALID")?;
+    let cleaned = pdf::clean_pdf_text(text)?;
+    if cleaned.is_empty() {
+        return Err("PDF_NO_TEXT".into());
+    }
+    Ok(cleaned)
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,11 +63,16 @@ fn convert(path: &Path) -> Response<Imported> {
         .to_string_lossy()
         .to_lowercase();
     let data = std::fs::read(path).map_err(|e| e.to_string())?;
-    let text = String::from_utf8_lossy(&data);
+    let text = || String::from_utf8_lossy(&data);
     let content = match ext.as_str() {
-        "htm" | "html" => converter::mammoth_html_to_markdown(text.into_owned())?,
-        "txt" => text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned(),
-        "md" | "markdown" => text.into_owned(),
+        "docx" => word::read(&data)?,
+        "pdf" => import_pdf(&data)?,
+        "htm" | "html" => converter::mammoth_html_to_markdown(text().into_owned())?,
+        "txt" => {
+            let value = text();
+            value.strip_prefix('\u{feff}').unwrap_or(&value).to_owned()
+        }
+        "md" | "markdown" => text().into_owned(),
         _ => return Err("Unsupported import format".into()),
     };
     Ok(Imported {
@@ -47,9 +92,11 @@ fn convert(path: &Path) -> Response<Imported> {
 pub async fn import_file() -> Response<Option<Imported>> {
     let Some(selection) = AsyncFileDialog::new()
         .add_filter(
-            "HTML, TXT, Markdown",
-            &["html", "htm", "txt", "md", "markdown"],
+            "DOCX, PDF, HTML, TXT, Markdown",
+            &["docx", "pdf", "html", "htm", "txt", "md", "markdown"],
         )
+        .add_filter("Word", &["docx"])
+        .add_filter("PDF", &["pdf"])
         .pick_file()
         .await
     else {
@@ -71,8 +118,13 @@ fn export(path: &Path, ext: &str, content: &str) -> Response<bool> {
     use std::io::Write;
     let mut temp = tempfile::NamedTempFile::new_in(path.parent().ok_or("Missing directory")?)
         .map_err(|e| e.to_string())?;
-    temp.write_all(content.as_bytes())
-        .map_err(|e| e.to_string())?;
+    if ext == "docx" {
+        let bytes = STANDARD.decode(content).map_err(|_| "DOCX_INVALID")?;
+        temp.write_all(&bytes).map_err(|e| e.to_string())?;
+    } else {
+        temp.write_all(content.as_bytes())
+            .map_err(|e| e.to_string())?;
+    }
     temp.persist(path).map_err(|e| e.to_string())?;
     Ok(true)
 }
@@ -82,6 +134,7 @@ pub async fn export_file(content: String, default_name: PathBuf, format: String)
     let ext = match format.as_str() {
         "html" => "html",
         "txt" => "txt",
+        "docx" => "docx",
         _ => return Err("Unsupported export format".into()),
     };
     let name = default_name.with_extension(ext);
@@ -99,6 +152,53 @@ pub async fn export_file(content: String, default_name: PathBuf, format: String)
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn invalid_documents_do_not_open_as_plain_text() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, code) in [("test.PDF", "PDF_INVALID"), ("test.DOCX", "DOCX_INVALID")] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "invalid").unwrap();
+            assert_eq!(convert(&path).err().as_deref(), Some(code));
+        }
+    }
+
+    #[test]
+    #[ignore = "run via rust/document-text/check-tauri-import.mjs"]
+    fn compare_desktop_imports() {
+        let dir = PathBuf::from(std::env::var_os("TYPE_CLUB_IMPORT_FIXTURES").unwrap());
+        let output = tempfile::tempdir().unwrap();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|ext| ext == "docx") {
+                let bytes = std::fs::read(&path).unwrap();
+                let copy = output.path().join(path.file_name().unwrap());
+                assert!(export(&copy, "docx", &STANDARD.encode(&bytes)).unwrap());
+                assert_eq!(std::fs::read(copy).unwrap(), bytes);
+            }
+            let doc = convert(&path).unwrap();
+            assert!(doc.is_imported);
+            assert_eq!(
+                doc.file_name,
+                path.with_extension("md")
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+            );
+            println!(
+                "IMPORT_RESULT={}",
+                serde_json::json!([doc.file_name, doc.content])
+            );
+        }
+    }
+
+    #[test]
+    fn bad_docx_payload_does_not_replace_existing_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("document.docx");
+        std::fs::write(&path, "original").unwrap();
+        assert!(export(&path, "docx", "invalid!").is_err());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "original");
+    }
     #[test]
     fn imports_html_and_bom_text_as_markdown_drafts() {
         let dir = tempfile::tempdir().unwrap();

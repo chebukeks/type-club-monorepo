@@ -201,6 +201,8 @@ fn main() {
             spelling::check_words,
             exchange::import_file,
             exchange::export_file,
+            exchange::clean_export_markdown,
+            exchange::plan_docx,
             open_folder,
             save_as,
             read_file,
