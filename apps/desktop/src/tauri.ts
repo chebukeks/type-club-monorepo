@@ -20,10 +20,11 @@ declare global {
 
 const { invoke } = window.__TAURI__.core
 const platform = navigator.userAgent.includes('Windows') ? 'win32' : navigator.userAgent.includes('Macintosh') ? 'darwin' : 'linux'
-// File grants belong to this process. Never restore paths from a previous launch.
-const sessionKeys = new Set(['lastFolderPath', 'recentFiles', 'recentFolders'])
+// Only the native history store can remember filesystem selections.
+const historyKeys = new Set(['lastFolderPath', 'recentFiles', 'recentFolders'])
+const history = () => invoke<Record<string, unknown>>('get_history')
 const settings: Record<string, unknown> = JSON.parse(localStorage.getItem('preview-settings') ?? '{}')
-for (const key of sessionKeys) delete settings[key]
+for (const key of historyKeys) delete settings[key]
 const messages = {
   ru: {
     unavailable: 'Эта функция пока недоступна в версии Tauri.', failed: 'Не удалось выполнить операцию с файлом.',
@@ -66,8 +67,7 @@ async function file<T>(command: string, args?: Record<string, unknown>): Promise
 }
 function store(key: string, value: unknown) {
   settings[key] = value
-  const persistent = Object.entries(settings).filter(([name]) => !sessionKeys.has(name))
-  localStorage.setItem('preview-settings', JSON.stringify(Object.fromEntries(persistent)))
+  localStorage.setItem('preview-settings', JSON.stringify(settings))
 }
 function themes(): AppTheme[] {
   return (settings.customThemes as AppTheme[] | undefined) ?? []
@@ -107,7 +107,7 @@ let scale = 1
 function zoom(next: number) {
   scale = Math.min(2, Math.max(0.5, next))
   document.documentElement.style.zoom = String(scale)
-  return scale
+  return Math.round(scale * 100)
 }
 
 const spellingEnabled = () => settings.spellcheck !== false
@@ -137,9 +137,12 @@ const api: IElectronAPI = {
     const listener = window.__TAURI__.event.listen<string[]>('open-markdown', event => callback(event.payload))
     return () => { void listener.then(unlisten => unlisten()) }
   },
-  storeGet: async key => settings[key],
-  storeSet: async (key, value) => store(key, value),
-  storeGetAll: async () => ({ ...settings }),
+  storeGet: async key => historyKeys.has(key) ? (await history())[key] : settings[key],
+  storeSet: async (key, value) => {
+    if (historyKeys.has(key)) await invoke('set_history', { key, value })
+    else store(key, value)
+  },
+  storeGetAll: async () => ({ ...settings, ...await history() }),
   getCustomThemes: async () => themes(),
   saveCustomTheme: async theme => {
     store('customThemes', [...themes().filter(t => t.id !== theme.id), theme])

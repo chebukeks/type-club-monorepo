@@ -21,6 +21,7 @@ pub struct Entry {
 
 #[derive(Default)]
 pub struct Workspace {
+    pub history: crate::history::History,
     files: HashSet<PathBuf>,
     folders: HashSet<PathBuf>,
     pub startup: Vec<PathBuf>,
@@ -59,6 +60,17 @@ fn resolved(path: &Path) -> io::Result<PathBuf> {
 }
 
 impl Workspace {
+    // A menu entry only grants access when the user reopens that exact selection.
+    pub fn reopen(&mut self, path: &Path, folder: bool) {
+        if let Some(target) = self.history.target(path, folder) {
+            if folder {
+                self.folders.insert(target);
+            } else if markdown(&target) {
+                self.files.insert(target);
+            }
+        }
+    }
+
     pub fn dropped(&mut self, paths: &[PathBuf]) -> Vec<PathBuf> {
         paths
             .iter()
@@ -133,6 +145,8 @@ impl Workspace {
 
     pub fn exists(&self, path: &Path) -> bool {
         self.scoped(path).is_ok_and(|p| p.exists())
+            || self.history.target(path, true).is_some()
+            || self.history.target(path, false).is_some()
     }
 
     pub fn read(&self, path: &Path) -> io::Result<String> {

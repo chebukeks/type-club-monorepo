@@ -2,7 +2,9 @@
 
 mod exchange;
 mod files;
+mod history;
 mod media;
+mod placement;
 mod printing;
 mod shell;
 mod spelling;
@@ -101,7 +103,10 @@ async fn save_as(
 
 #[tauri::command]
 async fn read_file(state: Session<'_>, file_path: PathBuf) -> Response<String> {
-    access(&state, |ws| ws.read(&file_path))
+    access(&state, |ws| {
+        ws.reopen(&file_path, false);
+        ws.read(&file_path)
+    })
 }
 
 #[tauri::command]
@@ -118,7 +123,10 @@ async fn write_file(
 
 #[tauri::command]
 async fn read_dir(state: Session<'_>, dir_path: PathBuf) -> Response<Vec<Entry>> {
-    access(&state, |ws| ws.list(&dir_path))
+    access(&state, |ws| {
+        ws.reopen(&dir_path, true);
+        ws.list(&dir_path)
+    })
 }
 
 #[tauri::command]
@@ -204,7 +212,10 @@ fn window_action(window: WebviewWindow, action: &str) -> tauri::Result<()> {
         "maximize" if window.is_maximized()? => window.unmaximize(),
         "maximize" => window.maximize(),
         "close" => window.close(),
-        "destroy" => window.destroy(),
+        "destroy" => {
+            placement::save(&window);
+            window.destroy()
+        }
         _ => Ok(()),
     }
 }
@@ -240,6 +251,19 @@ fn main() {
         .manage(updates::Pending::default())
         .register_uri_scheme_protocol("typeclub-image", media::protocol)
         .manage(Mutex::new(ws))
+        .setup(|app| {
+            if let Ok(dir) = app.path().app_local_data_dir() {
+                let history = history::History::load(&dir.join("history.json"));
+                access(&app.state(), |ws| {
+                    ws.history = history;
+                    Ok(())
+                })?;
+                if let Some(window) = app.get_webview_window("main") {
+                    placement::restore(&window, &dir);
+                }
+            }
+            Ok(())
+        })
         .manage(printing::Jobs::default())
         .manage(Mutex::new(None::<notify::RecommendedWatcher>))
         .on_window_event(|window, event| {
@@ -261,6 +285,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             open_file,
+            history::get_history,
+            history::set_history,
             updates::check_update,
             updates::download_update,
             updates::install_update,
