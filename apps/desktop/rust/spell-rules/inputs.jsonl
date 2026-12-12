@@ -1,0 +1,40 @@
+{"fn":"candidateIndexes","args":[[""," ","а","API","ФСБ","ЁЖ","word"," слово ","hello","fooBar","ыZ","a1","abc.de","[]","--","👀","😀оёс","по-русски","ЁAб","ёA","Ёж","𐐀","𐐀𐐀","𐐀a","١٢","a/b","a\\b","CamelCase","  "]]}
+{"fn":"normalizeWords","args":[[" ЁЖ ","ёж","   ","﻿Foo","foo","İ","ΣΣ","a","A","Жёлтый"]]}
+{"fn":"uniqueSuggestions","args":[["дом","дом","Дом","текст","ещё","раз","мимо"]]}
+{"fn":"suggestionLanguages","args":["ёлка",true,true]}
+{"fn":"suggestionLanguages","args":["ёлка",true,false]}
+{"fn":"suggestionLanguages","args":["ёлка",false,true]}
+{"fn":"suggestionLanguages","args":["ёлка",false,false]}
+{"fn":"suggestionLanguages","args":["hello",true,true]}
+{"fn":"suggestionLanguages","args":["hello",true,false]}
+{"fn":"suggestionLanguages","args":["hello",false,true]}
+{"fn":"suggestionLanguages","args":["hello",false,false]}
+{"fn":"suggestionLanguages","args":["вord",true,true]}
+{"fn":"suggestionLanguages","args":["вord",true,false]}
+{"fn":"suggestionLanguages","args":["вord",false,true]}
+{"fn":"suggestionLanguages","args":["вord",false,false]}
+{"fn":"suggestionLanguages","args":["?!",true,true]}
+{"fn":"suggestionLanguages","args":["?!",true,false]}
+{"fn":"suggestionLanguages","args":["?!",false,true]}
+{"fn":"suggestionLanguages","args":["?!",false,false]}
+{"fn":"suggestionLanguages","args":[" ",true,true]}
+{"fn":"suggestionLanguages","args":[" ",true,false]}
+{"fn":"suggestionLanguages","args":[" ",false,true]}
+{"fn":"suggestionLanguages","args":[" ",false,false]}
+{"fn":"russianForms","args":["микромир"]}
+{"fn":"russianForms","args":["нейросеть"]}
+{"fn":"russianForms","args":["автоёж"]}
+{"fn":"russianForms","args":["красивость"]}
+{"fn":"russianForms","args":["скоростью"]}
+{"fn":"russianForms","args":["скорости"]}
+{"fn":"russianForms","args":["ценностей"]}
+{"fn":"russianForms","args":["новостям"]}
+{"fn":"russianForms","args":["слабостями"]}
+{"fn":"russianForms","args":["новостях"]}
+{"fn":"russianForms","args":["иконографика"]}
+{"fn":"russianForms","args":["церковнославянский"]}
+{"fn":"russianForms","args":["😀аоабвг"]}
+{"fn":"russianForms","args":["супер👀я"]}
+{"fn":"russianForms","args":["между"]}
+{"fn":"russianForms","args":["псевдонейросеть"]}
+{"fn":"russianForms","args":["переезжать"]}

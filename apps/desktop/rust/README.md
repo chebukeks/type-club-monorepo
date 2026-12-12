@@ -20,8 +20,12 @@
    с шестью эталонами из коммита `95ff7f9` для обычного профиля и ГОСТ.
    Из XML исключаются только даты создания и изменения. При обновлении docx
    проверьте изменения XML до замены эталонных сумм.
-4. Словари и проверка орфографии. Сравнить результаты и порядок подсказок для русского
-   и английского языков, измерить время запуска и расход памяти.
+4. Орфография в `electron/spellRules.ts`. Rust фильтрует слова, готовит кандидатов
+   для проверки русских словоформ, нормализует пользовательские слова, выбирает язык
+   и удаляет повторы из подсказок. Загрузка словарей, поиск через nspell и SCOWL,
+   рекурсивная проверка и дефисные слова остаются в `electron/spellchecker.ts`.
+   При изменении приставок или суффиксов в `modernWords.ts` обновите таблицы
+   в `spell-rules/src/port.rs` и проверьте их через `spell.test.mjs`.
 5. Файловые операции и наблюдение за рабочей папкой. Проверить права доступа,
    переименования и повторы событий на Windows, Linux и macOS.
 6. После проверки упаковки нативных модулей оценить замену оболочки Electron на Tauri.
@@ -55,9 +59,14 @@ rust-anything build rust/docx-plan
 rust-anything diff rust/docx-plan
 rust-anything gate rust/docx-plan
 node --test rust/docx-plan/export.test.mjs
+rust-anything build rust/spell-rules
+rust-anything diff rust/spell-rules
+rust-anything gate rust/spell-rules
+node --test rust/spell-rules/spell.test.mjs
 $env:TYPE_CLUB_RUST_PDF = '1'
 $env:TYPE_CLUB_RUST_DOCS = '1'
 $env:TYPE_CLUB_RUST_EXPORT = '1'
+$env:TYPE_CLUB_RUST_SPELL = '1'
 npm run dev
 ```
 
@@ -66,6 +75,11 @@ npm run dev
 используется TypeScript. Это касается и превышения лимита рекурсии OMML в 32 уровня.
 Бинарные файлы собираются локально и в установщики не включены.
 
+Для сравнения орфографии запускайте `node rust/spell-rules/bench.mjs` в отдельном
+процессе с `TYPE_CLUB_RUST_SPELL` равным `0` и `1`. Скрипт измеряет загрузку
+словарей, пиковую память процесса и медиану 30 проверок пакета из 2 000 слов
+после пяти прогревочных запусков. Время обмена с окном Electron сюда не входит.
+
 После намеренного изменения эталона обновите запись и проверьте разницу в Git
 перед повторным запуском проверок.
 
@@ -73,4 +87,5 @@ npm run dev
 rust-anything record rust/pdf-text --inputs rust/pdf-text/inputs.jsonl
 rust-anything record rust/document-text --inputs rust/document-text/inputs.jsonl
 rust-anything record rust/docx-plan --inputs rust/docx-plan/inputs.jsonl
+rust-anything record rust/spell-rules --inputs rust/spell-rules/inputs.jsonl
 ```

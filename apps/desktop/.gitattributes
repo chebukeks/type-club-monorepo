@@ -5,3 +5,6 @@ electron/documentText.ts text eol=lf
 rust/document-text/cases.jsonl text eol=lf
 electron/docxPlan.ts text eol=lf
 rust/docx-plan/cases.jsonl text eol=lf
+electron/spellRules.ts text eol=lf
+electron/modernWords.ts text eol=lf
+rust/spell-rules/cases.jsonl text eol=lf

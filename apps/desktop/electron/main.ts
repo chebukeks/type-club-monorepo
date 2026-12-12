@@ -6,7 +6,6 @@ import http from 'node:http'
 import https from 'node:https'
 import crypto from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { createRequire } from 'node:module'
 import os from 'node:os'
 import Store from 'electron-store'
 import { importFileFromPath } from './importers'
@@ -16,7 +15,7 @@ import { LOCAL_IMAGE_SCHEME } from '../src/utils/fileUtils'
 import { BUILTIN_THEMES, validateThemeJson } from '../src/utils/themePresets'
 import { readLocalizedReleaseNotes, readReleaseNotes } from '../src/utils/releaseNotes'
 import { createWorkspaceWatcher } from './workspaceWatcher'
-import { addRussianYoWords } from './russianYoWords'
+import { loadSpellchecker } from './spellchecker'
 import type { UpdateInfo } from '../src/types'
 
 // Используем встроенный оффлайн Hunspell вместо Windows Native Spellchecker.
@@ -27,257 +26,24 @@ if (process.platform === 'win32') {
 app.commandLine.appendSwitch('disable-background-timer-throttling', 'false')
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const require = createRequire(import.meta.url)
 
-import { MODERN_WORDS, RUSSIAN_PRODUCTIVE_PREFIXES, RUSSIAN_NOUN_SUFFIXES } from './modernWords'
+let spellcheckInitPromise: ReturnType<typeof loadSpellchecker> | undefined
 
-// Локальный спеллчекер (0ms latency, оффлайн) с отложенной фоновой инициализацией
-type NSpellInstance = ReturnType<typeof import('nspell')['default']>
-let spellRu: NSpellInstance | null = null
-let spellEn: NSpellInstance | null = null
-let englishWordsSet: Set<string> | null = null
-let customWordsSet = new Set<string>()
-const addedHunspellWords = new WeakMap<NSpellInstance, Set<string>>()
+function spellLanguages(): string[] {
+  return (store.get('spellcheckLanguages', ['ru-RU', 'en-US']) as string[]) || ['ru-RU', 'en-US']
+}
 
-let spellcheckInitialized = false
-let spellcheckInitPromise: Promise<void> | null = null
-
-async function ensureSpellcheckerReady(): Promise<void> {
-  if (spellcheckInitialized) return
-  if (spellcheckInitPromise) return spellcheckInitPromise
-
-  spellcheckInitPromise = (async () => {
-    try {
-      const [{ default: nspell }, { default: dictRu }, { default: dictEn }] = await Promise.all([
-        import('nspell'),
-        import('dictionary-ru'),
-        import('dictionary-en'),
-      ])
-
-      spellRu = nspell(dictRu)
-      addRussianYoWords(spellRu)
-      spellEn = nspell(dictEn)
-
-      // Добавляем расширенный словарь терминов
-      for (const w of MODERN_WORDS) {
-        if (spellRu) spellRu.add(w)
-        if (spellEn) spellEn.add(w)
-      }
-
-      syncCustomWords(store.get('customDictionaryWords', []) as string[])
-
-      try {
-        const englishArray = require('an-array-of-english-words')
-        if (Array.isArray(englishArray)) {
-          englishWordsSet = new Set(englishArray)
-        } else {
-          englishWordsSet = new Set()
-        }
-      } catch (err) {
-        console.error('[SPELLCHECK] Error loading extended english wordlist:', err)
-        englishWordsSet = new Set()
-      }
-
-      spellcheckInitialized = true
-    } catch (err) {
-      console.error('[SPELLCHECK] Error initializing spellchecker in main:', err)
-      throw err
-    } finally {
-      spellcheckInitPromise = null
-    }
-  })()
-
+function ensureSpellcheckerReady() {
+  if (!spellcheckInitPromise) {
+    spellcheckInitPromise = loadSpellchecker().then(instance => {
+      instance.syncCustomWords(store.get('customDictionaryWords', []) as string[])
+      return instance
+    }).catch(error => {
+      spellcheckInitPromise = undefined
+      throw error
+    })
+  }
   return spellcheckInitPromise
-}
-
-function syncCustomWords(words: string[]): void {
-  customWordsSet = new Set(words.map(word => word.trim().toLowerCase()).filter(Boolean))
-  for (const spell of [spellRu, spellEn]) {
-    if (!spell) continue
-    const added = addedHunspellWords.get(spell) ?? new Set<string>()
-    for (const word of added) {
-      if (customWordsSet.has(word)) continue
-      spell.remove(word)
-      added.delete(word)
-    }
-    for (const word of customWordsSet) {
-      if (added.has(word)) continue
-      const { correct, forbidden } = spell.spell(word)
-      if (correct || forbidden) continue
-      // Track only words added by us so remove() keeps the base dictionary intact.
-      spell.add(word)
-      added.add(word)
-    }
-    addedHunspellWords.set(spell, added)
-  }
-}
-
-function isWordValidInternal(word: string, checkRu: boolean, checkEn: boolean): boolean {
-  if (!word) return true
-  if (word.length <= 1) return true
-  if (!spellcheckInitialized) return true
-  const lower = word.toLowerCase()
-
-  if (customWordsSet.has(lower)) return true
-
-  // 1. Проверка по полному расширенному словарю английского языка SCOWL (275 000 слов)
-  if (checkEn && englishWordsSet && (englishWordsSet.has(lower) || englishWordsSet.has(word))) return true
-
-  // 2. Проверка прямого написания и в нижнем регистре по Hunspell
-  if (checkRu && spellRu) {
-    if (spellRu.correct(word) || spellRu.correct(lower)) return true
-  }
-  if (checkEn && spellEn) {
-    if (spellEn.correct(word) || spellEn.correct(lower)) return true
-  }
-
-  // 3. Проверка отвлеченных существительных от прилагательных (-ость, -ости, -остью)
-  if (checkRu && spellRu) {
-    for (const [ending, adjEnding] of RUSSIAN_NOUN_SUFFIXES) {
-      if (lower.endsWith(ending)) {
-        const stem = lower.slice(0, -ending.length)
-        if (
-          spellRu.correct(stem + adjEnding) ||
-          spellRu.correct(stem + 'ный') ||
-          spellRu.correct(stem + 'нный') ||
-          spellRu.correct(stem + 'ий')
-        ) {
-          return true
-        }
-      }
-    }
-  }
-
-  // 4. Проверка продуктивных приставок сложных слов (нейро-, меж-, микро-, поли-, etc.)
-  if (checkRu) {
-    for (const p of RUSSIAN_PRODUCTIVE_PREFIXES) {
-      if (lower.startsWith(p)) {
-        const rest = lower.slice(p.length)
-        if (rest.length >= 3 && isWordValidInternal(rest, checkRu, checkEn)) {
-          return true
-        }
-      }
-    }
-  }
-
-  // 5. Проверка сложных слов с соединительными гласными 'о' и 'е' (церковнославянский, иконографика)
-  if (checkRu && spellRu && lower.length >= 8) {
-    for (let i = 3; i <= lower.length - 4; i++) {
-      const char = lower[i]
-      if (char === 'о' || char === 'е') {
-        const stem1 = lower.slice(0, i)
-        const stem2 = lower.slice(i + 1)
-        const stem1Valid =
-          spellRu.correct(stem1) ||
-          spellRu.correct(stem1 + 'ый') ||
-          spellRu.correct(stem1 + 'ий') ||
-          spellRu.correct(stem1 + 'а') ||
-          spellRu.correct(stem1 + 'ь') ||
-          spellRu.correct(stem1 + 'о') ||
-          spellRu.correct(stem1 + 'ный')
-        if (stem1Valid && isWordValidInternal(stem2, checkRu, checkEn)) {
-          return true
-        }
-      }
-    }
-  }
-
-  // 6. Проверка русских дефисных слов (какой-то, из-за, по-русски, во-первых, всё-таки, Санкт-Петербург)
-  if (word.includes('-')) {
-    const parts = word.split('-')
-    const particles = ['то', 'либо', 'нибудь', 'ка', 'де', 'таки', 'с']
-
-    // Суффиксальные частицы (-то, -либо, -нибудь, -ка, -де, -таки, -с)
-    if (parts.length === 2 && particles.includes(parts[1].toLowerCase())) {
-      if (isWordValidInternal(parts[0], checkRu, checkEn)) return true
-    }
-
-    // Префиксальные частицы (кое-, кой-)
-    if (parts.length === 2 && (parts[0].toLowerCase() === 'кое' || parts[0].toLowerCase() === 'кой')) {
-      if (isWordValidInternal(parts[1], checkRu, checkEn)) return true
-    }
-
-    // Приставка по- (по-русски, по-моему, по-прежнему)
-    if (parts.length === 2 && parts[0].toLowerCase() === 'по') {
-      const base = parts[1]
-      if (
-        isWordValidInternal(base, checkRu, checkEn) ||
-        isWordValidInternal(base + 'й', checkRu, checkEn) ||
-        isWordValidInternal(base + 'ый', checkRu, checkEn)
-      ) {
-        return true
-      }
-    }
-
-    if (lower === 'из-за' || lower === 'из-под' || lower === 'всё-таки' || lower === 'все-таки') return true
-
-    // Проверка составных слов через дефис: если обе части валидны, всё слово валидно
-    if (parts.every((p) => p.length > 0 && isWordValidInternal(p, checkRu, checkEn))) {
-      return true
-    }
-  }
-
-  return false
-}
-
-function checkWordMisspelled(rawWord: string): boolean {
-  if (!rawWord) return false
-  if (!spellcheckInitialized) return false
-  const word = rawWord.trim()
-  if (word.length <= 1) return false
-
-  // 1. Игнорируем числа, спецсимволы, пути файлов, переменные и разметку
-  if (/\d/.test(word) || /[._/\\:@#%&*~^|<>=+$]/.test(word)) return false
-  if (/^[\d_#*`~+\-=\\/$@%^&()\[\]{}|<>]+$/.test(word)) return false
-
-  // 2. Акронимы и аббревиатуры из заглавных букв (API, JSON, HTTP, URL, CSS, HTML, UI, UX, TS, JS, ID, AI, IT, PDF, SQL)
-  if (/^[\p{Lu}]{2,}$/u.test(word)) {
-    return false
-  }
-
-  // 3. Верблюжий регистр / идентификаторы (TypeScript, JavaScript, GitHub, VSCode, KaTeX, OpenAI, MarkdownEditor)
-  if (/[a-z][A-Z]/.test(word) || /[а-яА-Яa-zA-Z][A-Z]/.test(word)) {
-    return false
-  }
-
-  const enabledLangs = (store.get('spellcheckLanguages', ['ru-RU', 'en-US']) as string[]) || ['ru-RU', 'en-US']
-  const checkRu = enabledLangs.some((l) => l.toLowerCase().startsWith('ru'))
-  const checkEn = enabledLangs.some((l) => l.toLowerCase().startsWith('en'))
-
-  const isCorrect = isWordValidInternal(word, checkRu, checkEn)
-  return !isCorrect
-}
-
-function getWordSuggestions(rawWord: string): string[] {
-  const clean = rawWord.trim()
-  if (!clean) return []
-
-  const enabledLangs = (store.get('spellcheckLanguages', ['ru-RU', 'en-US']) as string[]) || ['ru-RU', 'en-US']
-  const checkRu = enabledLangs.some((l) => l.toLowerCase().startsWith('ru'))
-  const checkEn = enabledLangs.some((l) => l.toLowerCase().startsWith('en'))
-
-  const isCyrillic = /[\u0400-\u04FF]/u.test(clean)
-  const isLatin = /[a-zA-Z]/.test(clean)
-
-  const suggestions: string[] = []
-  if (isCyrillic && checkRu && spellRu) {
-    try {
-      suggestions.push(...spellRu.suggest(clean))
-    } catch { /* ignore */ }
-  } else if (isLatin && checkEn && spellEn) {
-    try {
-      suggestions.push(...spellEn.suggest(clean))
-    } catch { /* ignore */ }
-  } else {
-    if (checkRu && spellRu) {
-      try { suggestions.push(...spellRu.suggest(clean)) } catch { /* ignore */ }
-    }
-    if (checkEn && spellEn) {
-      try { suggestions.push(...spellEn.suggest(clean)) } catch { /* ignore */ }
-    }
-  }
-
-  return Array.from(new Set(suggestions)).slice(0, 5)
 }
 
 /** Проверка и копирование встроенных словарей в папку пользователя */
@@ -1228,26 +994,26 @@ ipcMain.handle('spellcheck:getCustomWords', async () => {
 
 /** Проверить, считается ли слово ошибочным */
 ipcMain.handle('spellcheck:isMisspelled', async (_event, word: string) => {
-  await ensureSpellcheckerReady()
-  return checkWordMisspelled(word)
+  const spellchecker = await ensureSpellcheckerReady()
+  return spellchecker.checkWords([word], spellLanguages()).length !== 0
 })
 
 /** Получить варианты исправлений для слова */
 ipcMain.handle('spellcheck:getSuggestions', async (_event, word: string) => {
-  await ensureSpellcheckerReady()
-  return getWordSuggestions(word)
+  const spellchecker = await ensureSpellcheckerReady()
+  return spellchecker.suggestions(word, spellLanguages())
 })
 
 /** Пакетная проверка списка слов */
 ipcMain.handle('spellcheck:checkWords', async (_event, words: string[]) => {
   if (!Array.isArray(words)) return []
-  await ensureSpellcheckerReady()
-  return words.filter((w) => checkWordMisspelled(w))
+  const spellchecker = await ensureSpellcheckerReady()
+  return spellchecker.checkWords(words, spellLanguages())
 })
 
 /** Добавить слово в пользовательский словарь */
 ipcMain.handle('spellcheck:addCustomWord', async (_event, word: string) => {
-  await ensureSpellcheckerReady()
+  const spellchecker = await ensureSpellcheckerReady()
   const trimmed = word.trim()
   if (!trimmed) return false
   const lower = trimmed.toLowerCase()
@@ -1257,7 +1023,7 @@ ipcMain.handle('spellcheck:addCustomWord', async (_event, word: string) => {
     current.push(trimmed)
     store.set('customDictionaryWords', current)
   }
-  syncCustomWords(current)
+  spellchecker.syncCustomWords(current)
   if (win) {
     try {
       win.webContents.session.addWordToSpellCheckerDictionary(trimmed)
@@ -1270,13 +1036,13 @@ ipcMain.handle('spellcheck:addCustomWord', async (_event, word: string) => {
 
 /** Удалить слово из пользовательского словаря */
 ipcMain.handle('spellcheck:removeCustomWord', async (_event, word: string) => {
-  await ensureSpellcheckerReady()
+  const spellchecker = await ensureSpellcheckerReady()
   const lower = word.trim().toLowerCase()
   const current = (store.get('customDictionaryWords', []) as string[]) || []
   const removed = current.filter((w) => w.trim().toLowerCase() === lower)
   const filtered = current.filter((w) => w.trim().toLowerCase() !== lower)
   store.set('customDictionaryWords', filtered)
-  syncCustomWords(filtered)
+  spellchecker.syncCustomWords(filtered)
   if (win) {
     for (const storedWord of removed) {
       try {
