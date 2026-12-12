@@ -1,6 +1,7 @@
 import { buildTree, type ScanEntry } from './utils/workspaceTree'
 import type { IElectronAPI, AppTheme } from './types'
 import { desktopPaths } from './utils/desktopPaths'
+import { suggest } from './tauriSuggestions'
 
 type WorkspaceChange = { tree: boolean; files: string[] }
 declare global {
@@ -81,6 +82,14 @@ function zoom(next: number) {
   return scale
 }
 
+const spellingEnabled = () => settings.spellcheck !== false
+const languages = () => (settings.spellcheckLanguages as string[] | undefined) ?? ['ru-RU', 'en-US']
+const customWords = () => (settings.customDictionaryWords as string[] | undefined) ?? []
+async function checkWords(words: string[]): Promise<string[]> {
+  if (!spellingEnabled() || !words.length) return []
+  return invoke('check_words', { words, languages: languages(), custom: customWords() })
+}
+
 const api: IElectronAPI = {
   platform,
   ...desktopPaths(platform === 'win32'),
@@ -125,16 +134,31 @@ const api: IElectronAPI = {
   onUpdateProgress: inactive,
   downloadUpdate: async () => ({ success: unsupported(), filePath: '' }),
   installUpdate: async () => ({ success: unsupported() }),
-  getSpellcheck: async () => false,
-  setSpellcheck: async enabled => { if (enabled) unsupported() },
-  getSpellcheckLanguages: async () => [],
-  setSpellcheckLanguages: async () => unsupported(),
-  getCustomDictionaryWords: async () => [],
-  addCustomWord: async () => unsupported(),
-  removeCustomWord: async () => unsupported(),
-  isWordMisspelled: async () => false,
-  getWordSuggestions: async () => [],
-  checkWords: async () => [],
+  getSpellcheck: async () => spellingEnabled(),
+  setSpellcheck: async enabled => store('spellcheck', enabled),
+  getSpellcheckLanguages: async () => [...languages()],
+  setSpellcheckLanguages: async next => {
+    store('spellcheckLanguages', [...next])
+    return true
+  },
+  getCustomDictionaryWords: async () => [...customWords()],
+  addCustomWord: async raw => {
+    const word = raw.trim()
+    if (!word) return false
+    const current = customWords()
+    if (!current.some(entry => entry.toLowerCase() === word.toLowerCase())) {
+      store('customDictionaryWords', [...current, word])
+    }
+    return true
+  },
+  removeCustomWord: async raw => {
+    const lower = raw.trim().toLowerCase()
+    store('customDictionaryWords', customWords().filter(entry => entry.trim().toLowerCase() !== lower))
+    return true
+  },
+  isWordMisspelled: async word => (await checkWords([word])).length > 0,
+  getWordSuggestions: async word => spellingEnabled() ? suggest(word, languages(), customWords()) : [],
+  checkWords,
   onContextMenuInfo: inactive,
   readLocalImageAsDataUrl: async () => '',
   saveLocalImage: async () => { unsupported(); return null },

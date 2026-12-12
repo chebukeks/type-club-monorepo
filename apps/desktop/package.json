@@ -7,7 +7,7 @@
   "author": "chebukek",
   "type": "module",
   "scripts": {
-    "tauri:ui": "tsc && vite build --config vite.tauri.config.ts",
+    "tauri:ui": "node rust/spell-rules/prepare-tauri.mjs && tsc && vite build --config vite.tauri.config.ts",
     "tauri:build": "npm run tauri:ui && cargo build --locked --manifest-path src-tauri/Cargo.toml",
     "tauri:dev": "npm run tauri:ui && cargo run --locked --manifest-path src-tauri/Cargo.toml",
     "dev": "vite",

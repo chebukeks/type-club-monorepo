@@ -2,6 +2,7 @@
 
 mod exchange;
 mod files;
+mod spelling;
 mod watch;
 use files::{Entry, Workspace};
 use serde::Serialize;
@@ -197,6 +198,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             open_file,
             watch_workspace,
+            spelling::check_words,
             exchange::import_file,
             exchange::export_file,
             open_folder,

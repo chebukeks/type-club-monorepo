@@ -6,7 +6,7 @@ import { loadSpellchecker } from '../../electron/spellchecker.ts'
 import { RUSSIAN_PRODUCTIVE_PREFIXES, RUSSIAN_NOUN_SUFFIXES } from '../../electron/modernWords.ts'
 import * as shadow from './shadow/spell-rules.shadow.ts'
 
-const words = ["","ё","ёж","ёлка","телефон","слово","превет","привет","превет","  превет  ","карова","красивость","неизвестностью","нейросеть","микромир","видеотекст","церковнославянский","вычислительность","кое-что","какой-то","скажи-ка","по-русски","по-моему","всё-таки","из-за","тест-слово","-ошипка","API","ФСБ","GitHub","user_name","x/y","1abc","UP","hello","helo","wurld","world","dictionary","type-club","Markdown","проверрка","мегаззз","палиндрром","  неизвестно  ","зззтест","йцукк","fooBar","word123","😀","по-прежнему","подъём","съёмка","интернет","во-первых"]
+const words = JSON.parse(readFileSync(new URL('./words.json', import.meta.url), 'utf8'))
 const both = ['ru-RU','en-US']
 function exercise(engine) {
   const snapshot = []
