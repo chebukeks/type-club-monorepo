@@ -59,7 +59,11 @@ const reserved = new Set([
 
 export function eventShortcut(event: KeyboardEvent): string {
   if (event.isComposing || event.getModifierState('AltGraph')) return ''
-  const code = aliases[event.code] ?? event.code
+  // Windows can send a virtual key without a physical scan code.
+  const missingCode = !event.code || event.code === 'Unidentified'
+  const code = missingCode && event.keyCode >= 65 && event.keyCode <= 90
+    ? 'Key' + String.fromCharCode(event.keyCode)
+    : aliases[event.code] ?? event.code
   if (!supportedCode.test(code) && !Object.prototype.hasOwnProperty.call(symbols, code)) return ''
   const mod = isMac ? event.metaKey : event.ctrlKey
   const other = isMac ? event.ctrlKey : event.metaKey

@@ -23,6 +23,17 @@ test('physical shortcuts are independent of layout and ignore AltGraph and IME',
   assert.equal(eventShortcut({ ...event, code: 'NumpadAdd' }), 'Mod+Equal')
 })
 
+test('virtual letter keys without scan codes still trigger file shortcuts', () => {
+  const event = {
+    code: '', keyCode: 83, key: 'ы', ctrlKey: !isMac, metaKey: isMac,
+    getModifierState: () => false,
+  } as unknown as KeyboardEvent
+  assert.equal(eventShortcut(event), 'Mod+KeyS')
+  assert.equal(eventShortcut({ ...event, code: 'Unidentified', shiftKey: true }), 'Mod+Shift+KeyS')
+  assert.equal(eventShortcut({ ...event, code: 'KeyO' }), 'Mod+KeyO')
+  assert.equal(eventShortcut({ ...event, keyCode: 229 }), '')
+})
+
 test('a transfer leaves the old command unassigned and reset still detects the new owner', () => {
   assert.equal(findConflict({}, 'search', 'Mod+KeyS'), 'save')
   const transferred = { save: null, search: 'Mod+KeyS' }
