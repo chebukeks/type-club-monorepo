@@ -1,0 +1,139 @@
+import { buildTree, type ScanEntry } from './utils/workspaceTree'
+import type { IElectronAPI, AppTheme } from './types'
+import { desktopPaths } from './utils/desktopPaths'
+
+declare global {
+  interface Window {
+    __TAURI__: { core: { invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> } }
+  }
+}
+
+const { invoke } = window.__TAURI__.core
+const platform = navigator.userAgent.includes('Windows') ? 'win32' : navigator.userAgent.includes('Macintosh') ? 'darwin' : 'linux'
+// File grants belong to this process. Never restore paths from a previous launch.
+const sessionKeys = new Set(['lastFolderPath', 'recentFiles', 'recentFolders'])
+const settings: Record<string, unknown> = JSON.parse(localStorage.getItem('preview-settings') ?? '{}')
+for (const key of sessionKeys) delete settings[key]
+const messages = {
+  ru: { unavailable: 'Эта функция пока недоступна в версии Tauri.', failed: 'Не удалось выполнить операцию с файлом.' },
+  en: { unavailable: 'This feature is not available in the Tauri preview yet.', failed: 'The file operation failed.' },
+}
+const message = (key: 'unavailable' | 'failed') => messages[settings.language === 'ru' ? 'ru' : 'en'][key]
+function unsupported(): false {
+  window.alert(message('unavailable'))
+  return false
+}
+async function file<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(command, args)
+  } catch (error) {
+    window.alert(message('failed') + '\n' + String(error))
+    throw error
+  }
+}
+function store(key: string, value: unknown) {
+  settings[key] = value
+  const persistent = Object.entries(settings).filter(([name]) => !sessionKeys.has(name))
+  localStorage.setItem('preview-settings', JSON.stringify(Object.fromEntries(persistent)))
+}
+function themes(): AppTheme[] {
+  return (settings.customThemes as AppTheme[] | undefined) ?? []
+}
+function action(action: string) {
+  void invoke('window_action', { action })
+}
+function subscribe(event: string, callback: () => void) {
+  window.addEventListener(event, callback)
+  return () => window.removeEventListener(event, callback)
+}
+const inactive = () => () => {}
+let scale = 1
+function zoom(next: number) {
+  scale = Math.min(2, Math.max(0.5, next))
+  document.documentElement.style.zoom = String(scale)
+  return scale
+}
+
+const api: IElectronAPI = {
+  platform,
+  ...desktopPaths(platform === 'win32'),
+  openFile: () => file('open_file'),
+  openFolder: () => file('open_folder'),
+  saveFileAs: (content, defaultName) => file('save_as', { content, defaultName }),
+  readFile: filePath => file('read_file', { filePath }),
+  writeFile: (filePath, content, expectedContent) => file('write_file', { filePath, content, expectedContent }),
+  exists: filePath => invoke('exists', { filePath }),
+  readDir: async dirPath => buildTree(dirPath, await invoke<ScanEntry[]>('read_dir', { dirPath }), api.joinPath),
+  createDir: dirPath => file('create_dir', { dirPath }),
+  renameItem: (oldPath, newPath) => file('rename_item', { oldPath, newPath }),
+  getFilesToOpen: () => invoke('startup_files'),
+  // EditorContext refreshes open documents and the tree on window focus.
+  watchWorkspace: async () => {},
+  onWorkspaceChanged: inactive,
+  onOpenFiles: inactive,
+  storeGet: async key => settings[key],
+  storeSet: async (key, value) => store(key, value),
+  storeGetAll: async () => ({ ...settings }),
+  getCustomThemes: async () => themes(),
+  saveCustomTheme: async theme => {
+    store('customThemes', [...themes().filter(t => t.id !== theme.id), theme])
+    return true
+  },
+  deleteCustomTheme: async id => {
+    store('customThemes', themes().filter(t => t.id !== id))
+    return true
+  },
+  minimizeWindow: () => action('minimize'),
+  maximizeWindow: () => action('maximize'),
+  closeWindow: () => action('close'),
+  confirmClose: () => action('destroy'),
+  onBeforeClose: callback => subscribe('preview-close', callback),
+  zoomIn: () => zoom(scale + 0.1),
+  zoomOut: () => zoom(scale - 0.1),
+  zoomReset: () => zoom(1),
+  getAppVersion: () => invoke('version'),
+  checkUpdate: async () => {
+    const currentVersion = await api.getAppVersion()
+    return { updateAvailable: false, currentVersion, latestVersion: '', error: message('unavailable') }
+  },
+  onUpdateProgress: inactive,
+  downloadUpdate: async () => ({ success: unsupported(), filePath: '' }),
+  installUpdate: async () => ({ success: unsupported() }),
+  getSpellcheck: async () => false,
+  setSpellcheck: async enabled => { if (enabled) unsupported() },
+  getSpellcheckLanguages: async () => [],
+  setSpellcheckLanguages: async () => unsupported(),
+  getCustomDictionaryWords: async () => [],
+  addCustomWord: async () => unsupported(),
+  removeCustomWord: async () => unsupported(),
+  isWordMisspelled: async () => false,
+  getWordSuggestions: async () => [],
+  checkWords: async () => [],
+  onContextMenuInfo: inactive,
+  readLocalImageAsDataUrl: async () => '',
+  saveLocalImage: async () => { unsupported(); return null },
+  confirmDelete: async () => unsupported(),
+  deleteItem: async () => { unsupported() },
+  showItemInFolder: unsupported,
+  copyFileToClipboard: async () => unsupported(),
+  startFileDrag: async () => false,
+  getPathForFile: () => '',
+  openExternal: unsupported,
+  importFile: async () => { unsupported(); return null },
+  exportTxt: async () => unsupported(),
+  exportDocx: async () => unsupported(),
+  exportHtml: async () => unsupported(),
+  exportPdf: async () => unsupported(),
+  exportTheme: async () => unsupported(),
+  importThemes: async () => { unsupported(); return null },
+  confirmExit: async () => 'cancel',
+}
+
+window.api = api
+document.addEventListener('mousedown', event => {
+  if (event.button !== 0 || !(event.target instanceof HTMLElement)) return
+  if (event.target.style.getPropertyValue('-webkit-app-region') === 'drag') {
+    action(event.detail === 2 ? 'maximize' : 'drag')
+  }
+})
+void import('./main')

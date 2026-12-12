@@ -1,0 +1,15 @@
+{
+  "productName": "Type Club Preview",
+  "version": "0.1.0",
+  "identifier": "ru.type-club.desktop.preview",
+  "build": { "frontendDist": "../dist-tauri" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{
+      "title": "Type Club Preview",
+      "width": 1200, "height": 800, "minWidth": 800, "minHeight": 500,
+      "decorations": false
+    }]
+  },
+  "bundle": { "active": false, "icon": ["../build/icon.ico", "../build/icons/icon.png"] }
+}

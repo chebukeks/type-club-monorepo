@@ -7,6 +7,9 @@
   "author": "chebukek",
   "type": "module",
   "scripts": {
+    "tauri:ui": "tsc && vite build --config vite.tauri.config.ts",
+    "tauri:build": "npm run tauri:ui && cargo build --locked --manifest-path src-tauri/Cargo.toml",
+    "tauri:dev": "npm run tauri:ui && cargo run --locked --manifest-path src-tauri/Cargo.toml",
     "dev": "vite",
     "dev:local": "cross-env VITE_SITE_URL=http://localhost:8000 vite",
     "build": "tsc && vite build && electron-builder --linux --win",

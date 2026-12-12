@@ -734,11 +734,11 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
   }, [state.tabs])
 
   // --- Сохранить как... ---
-  const saveActiveFileAs = useCallback(async () => {
+  const saveTabAs = useCallback(async (tabId: string | null) => {
     try {
       window.dispatchEvent(new CustomEvent('editor-flush-sync'))
     } catch { /* ignore */ }
-    const activeTab = state.tabs.find((t) => t.id === state.activeTabId)
+    const activeTab = state.tabs.find((t) => t.id === tabId)
     const contentToSave = activeTab?.content || ''
     try {
       if (activeTab?.articleId && !(await articlesApi.get(activeTab.articleId)).can_download) {
@@ -774,10 +774,13 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
         const fileTree: FileEntry[] = await window.api.readDir(state.folderPath)
         dispatch({ type: 'REFRESH_FILE_TREE', payload: { folderPath: state.folderPath, fileTree } })
       }
+      return true
     } catch (err) {
       console.error('Ошибка сохранения файла как:', err)
     }
-  }, [state.tabs, state.activeTabId, state.folderPath, state.language])
+  }, [state.tabs, state.folderPath, state.language])
+
+  const saveActiveFileAs = useCallback(async () => { await saveTabAs(state.activeTabId) }, [saveTabAs, state.activeTabId])
 
   const saveLocalTab = useCallback(async (tab: Tab, automatic: boolean) => {
     const { id: tabId, filePath, content, diskContent } = tab
@@ -1393,7 +1396,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
             if (tab.articleId) {
               await articlesApi.update(tab.articleId, { title: tab.fileName, content: tab.content })
             } else if (tab.filePath === '__draft__') {
-              await saveActiveFileAs()
+              if (!await saveTabAs(tab.id)) return
             } else {
               if (!await saveLocalTab(tab, false)) return
             }
@@ -1409,7 +1412,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
       // 'cancel' — ничего не делаем, окно не закроется
     })
     return unsubscribe
-  }, [confirmExit, saveActiveFileAs, saveLocalTab])
+  }, [confirmExit, saveTabAs, saveLocalTab])
 
   // --- Закрытие вкладки с проверкой несохранённых изменений ---
   const closeTab = useCallback(async (tabId: string) => {
@@ -1423,7 +1426,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
       if (result === 'save') {
         try {
           if (tab.filePath === '__draft__') {
-            await saveActiveFileAs()
+            if (!await saveTabAs(tab.id)) return
           } else {
             if (!await saveLocalTab(tab, false)) return
           }
@@ -1438,7 +1441,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
     } else {
       dispatch({ type: 'CLOSE_TAB', payload: { tabId } })
     }
-  }, [state.tabs, confirmExit, saveActiveFileAs, saveLocalTab])
+  }, [state.tabs, confirmExit, saveTabAs, saveLocalTab])
 
   // ============================================================
   // Online articles

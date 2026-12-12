@@ -1,0 +1,191 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
+mod files;
+use files::{Entry, Workspace};
+use serde::Serialize;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use tauri::{Manager, State, WebviewWindow};
+
+type Session<'a> = State<'a, Mutex<Workspace>>;
+type Response<T> = Result<T, String>;
+
+fn access<T>(
+    state: &Session<'_>,
+    f: impl FnOnce(&mut Workspace) -> std::io::Result<T>,
+) -> Response<T> {
+    let mut ws = state.lock().map_err(|e| e.to_string())?;
+    f(&mut ws).map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Document {
+    file_path: PathBuf,
+    file_name: String,
+    content: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Saved {
+    file_path: PathBuf,
+}
+
+fn dialog() -> rfd::AsyncFileDialog {
+    rfd::AsyncFileDialog::new().add_filter("Markdown", &["md", "markdown"])
+}
+
+#[tauri::command]
+async fn open_file(state: Session<'_>) -> Response<Option<Document>> {
+    let Some(selection) = dialog().pick_file().await else {
+        return Ok(None);
+    };
+    let path = selection.path();
+    access(&state, |ws| {
+        ws.select_file(path)?;
+        Ok(Some(Document {
+            file_path: path.into(),
+            file_name: selection.file_name(),
+            content: ws.read(path)?,
+        }))
+    })
+}
+
+#[tauri::command]
+async fn open_folder(state: Session<'_>) -> Response<Option<PathBuf>> {
+    let Some(folder) = rfd::AsyncFileDialog::new().pick_folder().await else {
+        return Ok(None);
+    };
+    access(&state, |ws| {
+        ws.select_folder(folder.path())?;
+        Ok(Some(folder.path().into()))
+    })
+}
+
+#[tauri::command]
+async fn save_as(
+    state: Session<'_>,
+    content: String,
+    default_name: PathBuf,
+) -> Response<Option<Saved>> {
+    let name = default_name
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("Note.md");
+    let mut picker = dialog().set_file_name(name);
+    if let Some(dir) = default_name.parent().filter(|dir| dir.is_absolute())
+        && access(&state, |ws| Ok(ws.exists(dir)))?
+    {
+        picker = picker.set_directory(dir);
+    }
+    let Some(selection) = picker.save_file().await else {
+        return Ok(None);
+    };
+    let path = selection.path();
+    access(&state, |ws| {
+        ws.select_file(path)?;
+        ws.write(path, &content, None)?;
+        Ok(Some(Saved {
+            file_path: path.into(),
+        }))
+    })
+}
+
+#[tauri::command]
+async fn read_file(state: Session<'_>, file_path: PathBuf) -> Response<String> {
+    access(&state, |ws| ws.read(&file_path))
+}
+
+#[tauri::command]
+async fn write_file(
+    state: Session<'_>,
+    file_path: PathBuf,
+    content: String,
+    expected_content: Option<String>,
+) -> Response<bool> {
+    access(&state, |ws| {
+        ws.write(&file_path, &content, expected_content.as_deref())
+    })
+}
+
+#[tauri::command]
+async fn read_dir(state: Session<'_>, dir_path: PathBuf) -> Response<Vec<Entry>> {
+    access(&state, |ws| ws.list(&dir_path))
+}
+
+#[tauri::command]
+async fn exists(state: Session<'_>, file_path: PathBuf) -> Response<bool> {
+    access(&state, |ws| Ok(ws.exists(&file_path)))
+}
+
+#[tauri::command]
+async fn create_dir(state: Session<'_>, dir_path: PathBuf) -> Response<()> {
+    access(&state, |ws| ws.create_dir(&dir_path))
+}
+
+#[tauri::command]
+async fn rename_item(state: Session<'_>, old_path: PathBuf, new_path: PathBuf) -> Response<()> {
+    access(&state, |ws| ws.rename(&old_path, &new_path))
+}
+
+#[tauri::command]
+fn startup_files(state: Session<'_>) -> Response<Vec<PathBuf>> {
+    access(&state, |ws| Ok(ws.startup.clone()))
+}
+
+#[tauri::command]
+fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+#[tauri::command]
+fn window_action(window: WebviewWindow, action: &str) -> tauri::Result<()> {
+    match action {
+        "drag" => window.start_dragging(),
+        "minimize" => window.minimize(),
+        "maximize" if window.is_maximized()? => window.unmaximize(),
+        "maximize" => window.maximize(),
+        "close" => window.close(),
+        "destroy" => window.destroy(),
+        _ => Ok(()),
+    }
+}
+
+fn main() {
+    let mut ws = Workspace::default();
+    for arg in std::env::args_os().skip(1) {
+        if let Ok(path) = std::path::absolute(arg)
+            && path.is_file()
+            && ws.select_file(&path).is_ok()
+        {
+            ws.startup.push(path);
+        }
+    }
+    tauri::Builder::default()
+        .manage(Mutex::new(ws))
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && let Some(view) = window.get_webview_window("main")
+            {
+                api.prevent_close();
+                let _ = view.eval("window.dispatchEvent(new Event('preview-close'))");
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            open_file,
+            open_folder,
+            save_as,
+            read_file,
+            write_file,
+            read_dir,
+            exists,
+            create_dir,
+            rename_item,
+            startup_files,
+            window_action,
+            version
+        ])
+        .run(tauri::generate_context!())
+        .expect("Tauri runtime");
+}
