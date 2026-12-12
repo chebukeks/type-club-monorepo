@@ -1,5 +1,6 @@
 import { watch, type FSWatcher } from 'node:fs'
 import path from 'node:path'
+import { loadWorkspaceFs } from './workspaceFs.ts'
 
 export interface WorkspaceChange {
   tree: boolean
@@ -7,6 +8,7 @@ export interface WorkspaceChange {
 }
 
 export function createWorkspaceWatcher(notify: (change: WorkspaceChange) => void) {
+  const rules = loadWorkspaceFs()
   const watchers = new Map<string, FSWatcher>()
   const pendingFiles = new Set<string>()
   let pendingTree = false
@@ -51,15 +53,12 @@ export function createWorkspaceWatcher(notify: (change: WorkspaceChange) => void
       try {
         const watcher = watch(directory, { recursive: tree, persistent: false }, (event, filename) => {
           if (tree) {
-            if (filename?.split(/[/\\]/).some(part => part.startsWith('.') || part === 'node_modules')) return
-            if (event === 'rename' || !filename) queue(true, [])
+            if (rules.refreshTree(event, filename ?? '')) queue(true, [])
             return
           }
-          const changedName = process.platform === 'win32' ? filename?.toLowerCase() : filename
-          const changedFiles = (filesByDirectory.get(directory) ?? []).filter(file => {
-            const name = path.basename(file)
-            return !changedName || changedName === (process.platform === 'win32' ? name.toLowerCase() : name)
-          })
+          const changedFiles = (filesByDirectory.get(directory) ?? []).filter(file =>
+            rules.matchesFile(path.basename(file), filename ?? '', process.platform === 'win32')
+          )
           queue(false, changedFiles)
         })
         watcher.on('error', () => {

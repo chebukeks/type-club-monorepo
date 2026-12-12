@@ -1,0 +1,16 @@
+[package]
+name = "workspace-scan"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+napi = "3"
+napi-derive = "3"
+workspace-fs = { path = "../workspace-fs", default-features = false }
+
+[lib]
+crate-type = ["cdylib"]
+
+[build-dependencies]
+napi-build = "2"

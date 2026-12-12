@@ -15,6 +15,7 @@ import { LOCAL_IMAGE_SCHEME } from '../src/utils/fileUtils'
 import { BUILTIN_THEMES, validateThemeJson } from '../src/utils/themePresets'
 import { readLocalizedReleaseNotes, readReleaseNotes } from '../src/utils/releaseNotes'
 import { createWorkspaceWatcher } from './workspaceWatcher'
+import { loadWorkspaceFs, type FileEntry } from './workspaceFs'
 import { loadSpellchecker } from './spellchecker'
 import type { UpdateInfo } from '../src/types'
 
@@ -494,56 +495,7 @@ function createWindow() {
 // IPC-хэндлеры для работы с файловой системой
 // ============================================================
 
-/** Интерфейс элемента файлового дерева */
-interface FileEntry {
-  name: string
-  path: string
-  isDirectory: boolean
-  children?: FileEntry[]
-}
-
-/**
- * Рекурсивное чтение директории (неблокирующее асинхронное).
- * Возвращает дерево файлов/папок, фильтруя только .md файлы и папки.
- */
-async function readDirRecursive(dirPath: string): Promise<FileEntry[]> {
-  try {
-    const entries = await fs.promises.readdir(dirPath, { withFileTypes: true })
-    const result: FileEntry[] = []
-
-    for (const entry of entries) {
-      // Пропускаем скрытые файлы и node_modules
-      if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
-
-      const fullPath = path.join(dirPath, entry.name)
-
-      if (entry.isDirectory()) {
-        const children = await readDirRecursive(fullPath)
-        result.push({
-          name: entry.name,
-          path: fullPath,
-          isDirectory: true,
-          children,
-        })
-      } else if (entry.name.endsWith('.md')) {
-        result.push({
-          name: entry.name,
-          path: fullPath,
-          isDirectory: false,
-        })
-      }
-    }
-
-    // Сортировка: папки сверху, затем файлы, алфавитно
-    return result.sort((a, b) => {
-      if (a.isDirectory && !b.isDirectory) return -1
-      if (!a.isDirectory && b.isDirectory) return 1
-      return a.name.localeCompare(b.name)
-    })
-  } catch {
-    return []
-  }
-}
+const workspaceFs = loadWorkspaceFs()
 
 // --- Чтение файла ---
 ipcMain.handle('fs:readFile', async (_event, filePath: string): Promise<string> => {
@@ -625,7 +577,7 @@ ipcMain.handle('fs:saveLocalImage', async (_event, docPath: string, filename: st
 // --- Чтение директории (рекурсивно) ---
 ipcMain.handle('fs:readDir', async (_event, dirPath: string): Promise<FileEntry[]> => {
   assertPathAllowed(dirPath)
-  return readDirRecursive(dirPath)
+  return workspaceFs.readDir(dirPath)
 })
 
 // --- Создание директории ---

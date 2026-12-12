@@ -8,3 +8,5 @@ rust/docx-plan/cases.jsonl text eol=lf
 electron/spellRules.ts text eol=lf
 electron/modernWords.ts text eol=lf
 rust/spell-rules/cases.jsonl text eol=lf
+electron/workspaceRules.ts text eol=lf
+rust/workspace-fs/cases.jsonl text eol=lf

@@ -26,8 +26,13 @@
    рекурсивная проверка и дефисные слова остаются в `electron/spellchecker.ts`.
    При изменении приставок или суффиксов в `modernWords.ts` обновите таблицы
    в `spell-rules/src/port.rs` и проверьте их через `spell.test.mjs`.
-5. Файловые операции и наблюдение за рабочей папкой. Проверить права доступа,
-   переименования и повторы событий на Windows, Linux и macOS.
+5. Дерево рабочей папки и наблюдение за изменениями. Rust Anything проверяет правила
+   отбора файлов и событий в `workspace-fs`. Их использует `workspace-scan`, который
+   читает каталоги в фоновом потоке libuv и возвращает плоский список с индексами
+   родителей. Клиент собирает дерево и сортирует имена через `localeCompare`.
+   Подписки `fs.watch`, объединение уведомлений за 125 мс, проверка прав IPC
+   и операции записи остаются в Electron. При ошибке обхода клиент перечитывает
+   дерево через Node.js. Проверка на Linux и macOS ещё предстоит.
 6. После проверки упаковки нативных модулей оценить замену оболочки Electron на Tauri.
    Отдельно проверить IPC, открытие файлов, обновления, окна и работу редактора.
 
@@ -63,10 +68,16 @@ rust-anything build rust/spell-rules
 rust-anything diff rust/spell-rules
 rust-anything gate rust/spell-rules
 node --test rust/spell-rules/spell.test.mjs
+rust-anything build rust/workspace-fs
+rust-anything diff rust/workspace-fs
+rust-anything gate rust/workspace-fs
+node rust/workspace-scan/build.mjs
+node --test rust/workspace-fs/workspace.test.mjs
 $env:TYPE_CLUB_RUST_PDF = '1'
 $env:TYPE_CLUB_RUST_DOCS = '1'
 $env:TYPE_CLUB_RUST_EXPORT = '1'
 $env:TYPE_CLUB_RUST_SPELL = '1'
+$env:TYPE_CLUB_RUST_FS = '1'
 npm run dev
 ```
 
@@ -74,6 +85,12 @@ npm run dev
 переменную окружения и перезапустите клиент. При ошибке загрузки или вызова Rust
 используется TypeScript. Это касается и превышения лимита рекурсии OMML в 32 уровня.
 Бинарные файлы собираются локально и в установщики не включены.
+
+После изменения правил файловой системы пересоберите `workspace-scan`.
+Клиент загружает один файл `workspace_scan.node`, содержащий обход и правила.
+Для интеграционного теста нужны права на создание временной ссылки на каталог
+(junction на Windows). Команда `node rust/workspace-fs/bench.mjs` сравнивает
+оба режима на одном временном дереве из 80 папок и 2 000 файлов.
 
 Для сравнения орфографии запускайте `node rust/spell-rules/bench.mjs` в отдельном
 процессе с `TYPE_CLUB_RUST_SPELL` равным `0` и `1`. Скрипт измеряет загрузку
@@ -88,4 +105,5 @@ rust-anything record rust/pdf-text --inputs rust/pdf-text/inputs.jsonl
 rust-anything record rust/document-text --inputs rust/document-text/inputs.jsonl
 rust-anything record rust/docx-plan --inputs rust/docx-plan/inputs.jsonl
 rust-anything record rust/spell-rules --inputs rust/spell-rules/inputs.jsonl
+rust-anything record rust/workspace-fs --inputs rust/workspace-fs/inputs.jsonl
 ```
