@@ -1,0 +1,54 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "electron/docxPlan.ts",
+  "language": "ts",
+  "kind": "napi",
+  "crate_name": "docx-plan",
+  "exports": [
+    {
+      "name": "cleanExportMarkdown",
+      "file": "electron/docxPlan.ts",
+      "line": 20,
+      "params": [
+        {
+          "name": "markdown",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "planDocx",
+      "file": "electron/docxPlan.ts",
+      "line": 52,
+      "params": [
+        {
+          "name": "tokens",
+          "ts_type": "ExportToken[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "gost",
+          "ts_type": "boolean",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "(| { kind: 'heading', level: number, text: string }\n  | { kind: 'code' | 'math', text: string }\n  | { kind: 'paragraph' | 'quote' | 'bullet' | 'ordered', quote: boolean, runs: (| { kind: 'text', text: string, marks: ('bold' | 'italic' | 'strike')[] }\n  | { kind: 'math' | 'code', text: string })[] }\n  | { kind: 'table', rows: Row[] }\n  | { kind: 'hr' })[]",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": []
+}

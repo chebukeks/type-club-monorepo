@@ -13,8 +13,13 @@
    Набор `document-text/inputs.jsonl` включает вложенные формулы, таблицы и списки.
    Сохраняются особенности исходного конвертера. Например, если в корне перед
    `<m:deg>` стоит `<m:radPr/>`, степень при импорте теряется.
-3. Экспорт DOCX. Отделить преобразование структуры документа от записи архива.
-   Сравнивать содержимое XML и медиа, учитывая изменяемые метаданные ZIP.
+3. Экспорт DOCX в `electron/docxPlan.ts`. Rust убирает метаданные и разметку правок,
+   затем строит структуру документа из токенов markdown-it. Оформление и запись
+   архива остаются в `electron/docxExporter.ts` и библиотеке docx.
+   Тест `docx-plan/export.test.mjs` сравнивает содержимое распакованных файлов
+   с шестью эталонами из коммита `95ff7f9` для обычного профиля и ГОСТ.
+   Из XML исключаются только даты создания и изменения. При обновлении docx
+   проверьте изменения XML до замены эталонных сумм.
 4. Словари и проверка орфографии. Сравнить результаты и порядок подсказок для русского
    и английского языков, измерить время запуска и расход памяти.
 5. Файловые операции и наблюдение за рабочей папкой. Проверить права доступа,
@@ -46,8 +51,13 @@ rust-anything build rust/document-text
 rust-anything diff rust/document-text
 rust-anything gate rust/document-text
 node --test rust/document-text/importer.test.mjs
+rust-anything build rust/docx-plan
+rust-anything diff rust/docx-plan
+rust-anything gate rust/docx-plan
+node --test rust/docx-plan/export.test.mjs
 $env:TYPE_CLUB_RUST_PDF = '1'
 $env:TYPE_CLUB_RUST_DOCS = '1'
+$env:TYPE_CLUB_RUST_EXPORT = '1'
 npm run dev
 ```
 
@@ -62,4 +72,5 @@ npm run dev
 ```powershell
 rust-anything record rust/pdf-text --inputs rust/pdf-text/inputs.jsonl
 rust-anything record rust/document-text --inputs rust/document-text/inputs.jsonl
+rust-anything record rust/docx-plan --inputs rust/docx-plan/inputs.jsonl
 ```

@@ -1,3 +1,6 @@
+import { createRequire } from 'node:module'
+import * as original from './docxPlan.ts'
+import type { ExportToken, Run } from './docxPlan.ts'
 import MarkdownIt from 'markdown-it'
 import texmath from 'markdown-it-texmath'
 import katex from 'katex'
@@ -24,13 +27,33 @@ export interface DocxExportOptions {
   title?: string
 }
 
-interface InlineStyle {
-  bold?: boolean
-  italic?: boolean
-  strike?: boolean
-  code?: boolean
-  size?: number
+function loadPlanner(): typeof original {
+  if (process.env.TYPE_CLUB_RUST_EXPORT !== '1') return original
+  try {
+    const native: typeof original = createRequire(import.meta.url)('../rust/docx-plan/index.cjs')
+    return {
+      cleanExportMarkdown(markdown) {
+        try {
+          return native.cleanExportMarkdown(markdown)
+        } catch {
+          return original.cleanExportMarkdown(markdown)
+        }
+      },
+      planDocx(tokens, gost) {
+        try {
+          return native.planDocx(tokens, gost)
+        } catch {
+          return original.planDocx(tokens, gost)
+        }
+      },
+    }
+  } catch (error) {
+    console.warn('Rust DOCX planner unavailable, using TypeScript', error)
+    return original
+  }
 }
+
+const planner = loadPlanner()
 
 /**
  * Преобразует Markdown-документ в бинарный буфер .docx (Word)
@@ -72,138 +95,45 @@ export async function markdownToDocxBuffer(
   })
   md.use(texmath, { engine: katex, delimiters: 'dollars' })
 
-  // Очищаем специфичные расширения и фронтматтер перед парсингом
-  const cleanedMarkdown = markdown
-    .replace(/^---[\s\S]*?---\r?\n*/, '')
-    .replace(/^\+\+\+[\s\S]*?\+\+\+\r?\n*/, '')
-    .replace(/<span[^>]*class="[^"]*suggestion-delete[^"]*"[^>]*>[\s\S]*?<\/span>/gi, '')
-    .replace(/<span[^>]*class="[^"]*suggestion-insert[^"]*"[^>]*>([\s\S]*?)<\/span>/gi, '$1')
-    .replace(/<span[^>]*class="[^"]*suggestion-note[^"]*"[^>]*>[\s\S]*?<\/span>/gi, '')
-
-  const tokens = md.parse(cleanedMarkdown, {})
+  // Передаём только поля, которые используются при экспорте.
+  const tokens: ExportToken[] = md.parse(planner.cleanExportMarkdown(markdown), {}).map(token => ({
+    type: token.type,
+    content: token.content,
+    tag: token.tag,
+    ...(token.children && { children: token.children.map(({ type, content }) => ({ type, content })) }),
+  }))
   const docElements: (Paragraph | Table)[] = []
 
-  let inList = false
-  let listType: 'bullet' | 'ordered' = 'bullet'
-
-  let inTable = false
-  let tableRows: TableRow[] = []
-  let currentRowCells: TableCell[] = []
-  let isHeaderRow = false
-
-  let inBlockquote = false
-
-  // Преобразование токенов inline в (TextRun | DocxMath)[]
-  const parseInlineChildren = (
-    inlineTokens: any[],
-    baseStyle: InlineStyle = {}
-  ): (TextRun | DocxMath)[] => {
-    const runs: (TextRun | DocxMath)[] = []
-    const styleStack: InlineStyle[] = [{ ...baseStyle }]
-
-    const currentStyle = () => styleStack[styleStack.length - 1]
-
-    for (let i = 0; i < inlineTokens.length; i++) {
-      const token = inlineTokens[i]
-
-      switch (token.type) {
-        case 'strong_open':
-          styleStack.push({ ...currentStyle(), bold: true })
-          break
-        case 'strong_close':
-          styleStack.pop()
-          break
-        case 'em_open':
-          styleStack.push({ ...currentStyle(), italic: true })
-          break
-        case 'em_close':
-          styleStack.pop()
-          break
-        case 's_open':
-          styleStack.push({ ...currentStyle(), strike: true })
-          break
-        case 's_close':
-          styleStack.pop()
-          break
-        case 'code_inline': {
-          runs.push(
-            new TextRun({
-              text: token.content,
-              style: 'Code',
-              font: 'Consolas',
-              size: isGost ? 24 : 20,
-              shading: isGost ? undefined : { fill: 'F3F4F6' },
-            })
-          )
-          break
-        }
-        case 'math_inline':
-        case 'math_inline_double': {
-          runs.push(
-            new DocxMath({
-              children: [new DocxMathRun(token.content.trim())],
-            })
-          )
-          break
-        }
-        case 'text':
-        case 'link_open':
-        case 'link_close': {
-          if (token.type === 'text' && token.content) {
-            const st = currentStyle()
-            runs.push(
-              new TextRun({
-                text: token.content,
-                font: bodyFont,
-                size: st.size || bodySize,
-                bold: st.bold,
-                italics: st.italic,
-                strike: st.strike,
-                color: isGost ? '000000' : undefined,
-              })
-            )
-          }
-          break
-        }
-        default:
-          if (token.content) {
-            const st = currentStyle()
-            runs.push(
-              new TextRun({
-                text: token.content,
-                font: bodyFont,
-                size: st.size || bodySize,
-                bold: st.bold,
-                italics: st.italic,
-                strike: st.strike,
-                color: isGost ? '000000' : undefined,
-              })
-            )
-          }
-          break
+  function renderRuns(runs: Run[], base: { italic?: boolean, bold?: boolean, size?: number }) {
+    return runs.map(run => {
+      if (run.kind === 'math') {
+        return new DocxMath({ children: [new DocxMathRun(run.text)] })
       }
-    }
-
-    return runs
+      if (run.kind !== 'text') {
+        return new TextRun({
+          text: run.text,
+          style: 'Code',
+          font: 'Consolas',
+          size: isGost ? 24 : 20,
+          shading: isGost ? undefined : { fill: 'F3F4F6' },
+        })
+      }
+      return new TextRun({
+        text: run.text,
+        font: bodyFont,
+        size: base.size || bodySize,
+        bold: run.marks.includes('bold') || base.bold,
+        italics: run.marks.includes('italic') || base.italic,
+        strike: run.marks.includes('strike') || undefined,
+        color: isGost ? '000000' : undefined,
+      })
+    })
   }
 
-  // Обход токенов markdown-it
-  for (let idx = 0; idx < tokens.length; idx++) {
-    const token = tokens[idx]
-
-    switch (token.type) {
-      // 1. Заголовки (h1 - h6)
-      case 'heading_open': {
-        const levelNum = parseInt(token.tag.replace('h', ''), 10) || 1
-        const nextToken = tokens[idx + 1]
-        const inlineContent = nextToken && nextToken.type === 'inline' ? nextToken.content : ''
-        idx += 2 // пропускаем inline и heading_close
-
-        let headingText = inlineContent
-        if (isGost && headingText.endsWith('.')) {
-          headingText = headingText.slice(0, -1) // по ГОСТ 7.32 точка в конце заголовка не ставится
-        }
-
+  for (const block of planner.planDocx(tokens, isGost)) {
+    switch (block.kind) {
+      case 'heading': {
+        const { level: levelNum, text: headingText } = block
         const headingLevels = [
           HeadingLevel.HEADING_1,
           HeadingLevel.HEADING_2,
@@ -240,43 +170,22 @@ export async function markdownToDocxBuffer(
         break
       }
 
-      // 2. Блоки кода (```lang\n...\n```)
-      case 'fence':
-      case 'code_block': {
-        const codeLines = token.content.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n')
-        for (const cLine of codeLines) {
-          docElements.push(
-            new Paragraph({
-              style: 'CodeBlock',
-              spacing: { before: 0, after: 0, line: 240 },
-              shading: isGost ? undefined : { fill: 'F4F5F7' },
-              border: isGost
-                ? undefined
-                : {
-                    left: { style: BorderStyle.SINGLE, size: 12, color: 'D0D5DD' },
-                  },
-              children: [
-                new TextRun({
-                  text: cLine || ' ',
-                  font: 'Consolas',
-                  size: isGost ? 22 : 19,
-                }),
-              ],
-            })
-          )
-        }
-        break
-      }
-
-      // 3. Блочная формула ($$\n...\n$$)
-      case 'math_block': {
+      case 'code': {
         docElements.push(
           new Paragraph({
-            alignment: AlignmentType.CENTER,
-            spacing: { before: 180, after: 180, line: 240 },
+            style: 'CodeBlock',
+            spacing: { before: 0, after: 0, line: 240 },
+            shading: isGost ? undefined : { fill: 'F4F5F7' },
+            border: isGost
+              ? undefined
+              : {
+                  left: { style: BorderStyle.SINGLE, size: 12, color: 'D0D5DD' },
+                },
             children: [
-              new DocxMath({
-                children: [new DocxMathRun(token.content.trim())],
+              new TextRun({
+                text: block.text,
+                font: 'Consolas',
+                size: isGost ? 22 : 19,
               }),
             ],
           })
@@ -284,182 +193,91 @@ export async function markdownToDocxBuffer(
         break
       }
 
-      // 4. Списки
-      case 'bullet_list_open':
-        inList = true
-        listType = 'bullet'
-        break
-      case 'bullet_list_close':
-        inList = false
-        break
-      case 'ordered_list_open':
-        inList = true
-        listType = 'ordered'
-        break
-      case 'ordered_list_close':
-        inList = false
-        break
-
-      // 5. Цитаты
-      case 'blockquote_open':
-        inBlockquote = true
-        break
-      case 'blockquote_close':
-        inBlockquote = false
-        break
-
-      // 6. Абзацы
-      case 'paragraph_open': {
-        const nextToken = tokens[idx + 1]
-        if (nextToken && nextToken.type === 'inline') {
-          // Проверка на обособленную блочную формулу внутри параграфа
-          const ch = nextToken.children
-          const isPureMathBlock =
-            Boolean(ch && ch.length === 1 && (ch[0].type === 'math_inline_double' || ch[0].type === 'math_block'))
-
-          if (isPureMathBlock && ch) {
-            const mathTex = ch[0].content.trim()
-            idx += 2
-            docElements.push(
-              new Paragraph({
-                alignment: AlignmentType.CENTER,
-                spacing: { before: 180, after: 180, line: 240 },
-                children: [
-                  new DocxMath({
-                    children: [new DocxMathRun(mathTex)],
-                  }),
-                ],
-              })
-            )
-            break
-          }
-
-          const children = parseInlineChildren(nextToken.children || [], {
-            italic: inBlockquote,
-          })
-          idx += 2 // пропускаем inline и paragraph_close
-
-          if (inList) {
-            docElements.push(
-              new Paragraph({
-                numbering: {
-                  reference:
-                    listType === 'bullet'
-                      ? isGost
-                        ? 'gost-bullet'
-                        : 'default-bullet'
-                      : 'default-numbering',
-                  level: 0,
-                },
-                spacing: { before: 40, after: 40, line: bodyLineSpacing },
-                alignment: bodyAlignment,
-                children,
-              })
-            )
-          } else if (inTable) {
-            // Внутри ячейки таблицы
-            currentRowCells.push(
-              new TableCell({
-                children: [
-                  new Paragraph({
-                    alignment: isHeaderRow ? AlignmentType.CENTER : AlignmentType.LEFT,
-                    spacing: { before: 40, after: 40, line: 240 },
-                    children,
-                  }),
-                ],
-              })
-            )
-          } else if (inBlockquote) {
-            docElements.push(
-              new Paragraph({
-                style: 'Quote',
-                spacing: { before: 120, after: 120, line: bodyLineSpacing },
-                indent: { left: 709 },
-                border: {
-                  left: { style: BorderStyle.SINGLE, size: 24, color: isGost ? '000000' : '4F81BD' },
-                },
-                children,
-              })
-            )
-          } else {
-            // Обычный абзац текста
-            docElements.push(
-              new Paragraph({
-                alignment: bodyAlignment,
-                indent: firstLineIndent ? { firstLine: firstLineIndent } : undefined,
-                spacing: {
-                  before: isGost ? 0 : 80,
-                  after: isGost ? 0 : 80,
-                  line: bodyLineSpacing,
-                },
-                children,
-              })
-            )
-          }
-        }
-        break
-      }
-
-      // 7. Таблицы
-      case 'table_open':
-        inTable = true
-        tableRows = []
-        break
-      case 'table_close': {
-        inTable = false
-        if (tableRows.length > 0) {
-          docElements.push(
-            new Table({
-              width: { size: 100, type: WidthType.PERCENTAGE },
-              rows: tableRows,
-            })
-          )
-        }
-        break
-      }
-      case 'thead_open':
-        isHeaderRow = true
-        break
-      case 'thead_close':
-        isHeaderRow = false
-        break
-      case 'tr_open':
-        currentRowCells = []
-        break
-      case 'tr_close':
-        tableRows.push(
-          new TableRow({
-            tableHeader: isHeaderRow,
-            children: currentRowCells,
+      case 'math': {
+        docElements.push(
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            spacing: { before: 180, after: 180, line: 240 },
+            children: [
+              new DocxMath({
+                children: [new DocxMathRun(block.text)],
+              }),
+            ],
           })
         )
         break
-      case 'th_open':
-      case 'td_open': {
-        const nextToken = tokens[idx + 1]
-        if (nextToken && nextToken.type === 'inline') {
-          const children = parseInlineChildren(nextToken.children || [], {
-            bold: isHeaderRow,
-            size: isGost ? 24 : 20, // по ГОСТ текст в таблицах 12pt (разрешён меньший кегль)
-          })
-          idx += 2 // пропускаем inline и td_close / th_close
-          currentRowCells.push(
-            new TableCell({
-              shading: isHeaderRow ? (isGost ? undefined : { fill: 'F9FAFB' }) : undefined,
-              children: [
-                new Paragraph({
-                  alignment: isHeaderRow ? AlignmentType.CENTER : AlignmentType.LEFT,
-                  spacing: { before: 40, after: 40, line: 240 }, // одинарный интервал в таблицах
-                  children,
-                }),
-              ],
+      }
+
+      case 'bullet':
+      case 'ordered':
+      case 'quote':
+      case 'paragraph': {
+        const children = renderRuns(block.runs, { italic: block.quote })
+        if (block.kind === 'bullet' || block.kind === 'ordered') {
+          docElements.push(
+            new Paragraph({
+              numbering: {
+                reference:
+                  block.kind === 'bullet'
+                    ? isGost
+                      ? 'gost-bullet'
+                      : 'default-bullet'
+                    : 'default-numbering',
+                level: 0,
+              },
+              spacing: { before: 40, after: 40, line: bodyLineSpacing },
+              alignment: bodyAlignment,
+              children,
+            })
+          )
+        } else if (block.kind === 'quote') {
+          docElements.push(
+            new Paragraph({
+              style: 'Quote',
+              spacing: { before: 120, after: 120, line: bodyLineSpacing },
+              indent: { left: 709 },
+              border: {
+                left: { style: BorderStyle.SINGLE, size: 24, color: isGost ? '000000' : '4F81BD' },
+              },
+              children,
+            })
+          )
+        } else {
+          // Обычный абзац текста
+          docElements.push(
+            new Paragraph({
+              alignment: bodyAlignment,
+              indent: firstLineIndent ? { firstLine: firstLineIndent } : undefined,
+              spacing: {
+                before: isGost ? 0 : 80,
+                after: isGost ? 0 : 80,
+                line: bodyLineSpacing,
+              },
+              children,
             })
           )
         }
         break
       }
 
-      // 8. Горизонтальная черта
+      case 'table': {
+        const rows = block.rows.map(({ header, cells }) => new TableRow({
+          tableHeader: header,
+          children: cells.map(runs => new TableCell({
+            shading: header && !isGost ? { fill: 'F9FAFB' } : undefined,
+            children: [
+              new Paragraph({
+                alignment: header ? AlignmentType.CENTER : AlignmentType.LEFT,
+                spacing: { before: 40, after: 40, line: 240 },
+                children: renderRuns(runs, { bold: header, size: isGost ? 24 : 20 }),
+              }),
+            ],
+          })),
+        }))
+        docElements.push(new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows }))
+        break
+      }
+
       case 'hr': {
         docElements.push(
           new Paragraph({

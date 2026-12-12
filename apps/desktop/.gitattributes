@@ -3,3 +3,5 @@ electron/pdfText.ts text eol=lf
 rust/pdf-text/cases.jsonl text eol=lf
 electron/documentText.ts text eol=lf
 rust/document-text/cases.jsonl text eol=lf
+electron/docxPlan.ts text eol=lf
+rust/docx-plan/cases.jsonl text eol=lf
