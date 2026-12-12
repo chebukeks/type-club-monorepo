@@ -879,3 +879,19 @@ export function validateThemeJson(data: any): AppTheme[] | null {
 
   return null
 }
+
+export function mergeThemeImport(existing: AppTheme[], data: unknown) {
+  const parsed = validateThemeJson(data)
+  if (!parsed) return null
+  const themes = [...existing]
+  const ids = new Set<string>()
+  for (const theme of parsed) {
+    const previous = themes.findIndex(t => t.id === theme.id || t.name === theme.name)
+    if (previous >= 0) theme.id = themes[previous].id
+    else if (BUILTIN_THEMES.some(t => t.id === theme.id)) theme.id = `custom_${crypto.randomUUID()}`
+    if (previous >= 0) themes[previous] = theme
+    else themes.push(theme)
+    ids.add(theme.id)
+  }
+  return { themes, imported: [...ids].map(id => themes.find(t => t.id === id)!) }
+}

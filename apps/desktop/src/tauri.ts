@@ -2,6 +2,7 @@ import { buildTree, type ScanEntry } from './utils/workspaceTree'
 import type { IElectronAPI, AppTheme } from './types'
 import { desktopPaths } from './utils/desktopPaths'
 import { suggest } from './tauriSuggestions'
+import { mergeThemeImport } from './utils/themePresets'
 import type { Block } from '../electron/docxPlan'
 
 type WorkspaceChange = { tree: boolean; files: string[] }
@@ -30,6 +31,7 @@ const messages = {
     PDF_NO_TEXT: 'В PDF не найден текст. Для сканов требуется распознавание текста.',
     PDF_BUSY: 'Дождитесь завершения предыдущего экспорта PDF.',
     PDF_RENDER: 'Не удалось создать PDF в WebView2.',
+    THEME_INVALID: 'В файле JSON нет корректной темы Type Club.',
     DOCX_INVALID: 'Не удалось прочитать документ Word. Проверьте формат DOCX.',
     DOCX_LIMIT: 'Размер XML или встроенных изображений в DOCX превышает 32 МиБ.',
   },
@@ -39,6 +41,7 @@ const messages = {
     PDF_NO_TEXT: 'No text found in this PDF. Scanned pages require text recognition.',
     PDF_BUSY: 'Wait for the previous PDF export to finish.',
     PDF_RENDER: 'WebView2 could not create the PDF.',
+    THEME_INVALID: 'The JSON file contains no valid Type Club theme.',
     DOCX_INVALID: 'Cannot read this Word document. Check the DOCX format.',
     DOCX_LIMIT: 'The XML or embedded images in this DOCX exceed 32 MiB.',
   },
@@ -192,11 +195,11 @@ const api: IElectronAPI = {
   // EditorContext uses the shared React confirmation dialog before deleteItem.
   confirmDelete: async () => false,
   deleteItem: filePath => file('trash_item', { filePath }),
-  showItemInFolder: unsupported,
-  copyFileToClipboard: async () => unsupported(),
+  showItemInFolder: filePath => { void file('reveal_item', { filePath }).catch(() => {}) },
+  copyFileToClipboard: filePath => invoke<boolean>('copy_file', { filePath }),
   startFileDrag: filePath => invoke('drag_file', { filePath }),
   getPathForFile: () => '',
-  openExternal: unsupported,
+  openExternal: url => { void file('open_external', { url }).catch(() => {}) },
   importFile: () => file('import_file'),
   exportTxt: (content, defaultName) => file('export_file', { content, defaultName, format: 'txt' }),
   exportDocx: async (markdown, defaultName, options = {}) => {
@@ -212,8 +215,22 @@ const api: IElectronAPI = {
   exportPdf: (html, defaultName, options = {}) => platform === 'win32'
     ? file('export_pdf', { html, defaultName, options })
     : Promise.resolve(unsupported()),
-  exportTheme: async () => unsupported(),
-  importThemes: async () => { unsupported(); return null },
+  exportTheme: theme => file<boolean>('export_file', {
+    content: JSON.stringify(theme, null, 2),
+    defaultName: (theme.name.replace(/[<>:"/\\|?*]/g, '_') || 'theme') + '.typeclub-theme.json',
+    format: 'json',
+  }).catch(() => false),
+  importThemes: async () => {
+    const data = await file<unknown>('import_themes').catch(() => null)
+    if (data === null) return null
+    const result = mergeThemeImport(themes(), data)
+    if (!result) {
+      window.alert(message('THEME_INVALID'))
+      return null
+    }
+    store('customThemes', result.themes)
+    return result.imported
+  },
   confirmExit: async () => 'cancel',
 }
 

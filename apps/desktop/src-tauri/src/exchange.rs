@@ -130,11 +130,34 @@ fn export(path: &Path, ext: &str, content: &str) -> Response<bool> {
 }
 
 #[tauri::command]
+pub async fn import_themes() -> Response<Option<serde_json::Value>> {
+    let Some(selection) = AsyncFileDialog::new()
+        .add_filter("Type Club Themes", &["json"])
+        .pick_file()
+        .await
+    else {
+        return Ok(None);
+    };
+    let path = selection.path();
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+    {
+        return Err("THEME_INVALID".into());
+    }
+    let input = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    serde_json::from_str(input.trim_start_matches('\u{feff}'))
+        .map(Some)
+        .map_err(|_| "THEME_INVALID".into())
+}
+
+#[tauri::command]
 pub async fn export_file(content: String, default_name: PathBuf, format: String) -> Response<bool> {
     let ext = match format.as_str() {
         "html" => "html",
         "txt" => "txt",
         "docx" => "docx",
+        "json" => "json",
         _ => return Err("Unsupported export format".into()),
     };
     let name = default_name.with_extension(ext);

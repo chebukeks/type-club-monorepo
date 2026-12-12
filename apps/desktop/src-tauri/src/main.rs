@@ -4,6 +4,7 @@ mod exchange;
 mod files;
 mod media;
 mod printing;
+mod shell;
 mod spelling;
 mod watch;
 use files::{Entry, Workspace};
@@ -172,25 +173,11 @@ fn drag_file(window: WebviewWindow, state: Session<'_>, file_path: PathBuf) -> R
     let path = access(&state, |ws| ws.document(&file_path))?;
     #[cfg(windows)]
     {
-        use windows::{
-            Win32::{
-                System::{Com::IDataObject, Ole::DROPEFFECT_COPY},
-                UI::Shell::{
-                    BHID_DataObject, IShellItem, SHCreateItemFromParsingName, SHDoDragDrop,
-                },
-            },
-            core::HSTRING,
-        };
+        use windows::Win32::{System::Ole::DROPEFFECT_COPY, UI::Shell::SHDoDragDrop};
         let hwnd = window.hwnd().map_err(|e| e.to_string())?;
-        let name = HSTRING::from(dunce::simplified(&path).as_os_str());
-        // SAFETY: synchronous Tauri commands run on the window thread. The shell
-        // item and the UTF-16 path stay alive throughout the native drag loop.
+        let data = shell::file_object(&path)?;
+        // SAFETY: the window and shell data object stay alive throughout the drag loop.
         unsafe {
-            let item: IShellItem =
-                SHCreateItemFromParsingName(&name, None).map_err(|e| e.to_string())?;
-            let data: IDataObject = item
-                .BindToHandler(None, &BHID_DataObject)
-                .map_err(|e| e.to_string())?;
             SHDoDragDrop(Some(hwnd), &data, None, DROPEFFECT_COPY)
                 .map(|effect| effect == DROPEFFECT_COPY)
                 .map_err(|e| e.to_string())
@@ -255,6 +242,10 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             open_file,
+            shell::open_external,
+            shell::copy_file,
+            shell::reveal_item,
+            exchange::import_themes,
             printing::export_pdf,
             printing::print_ready,
             printing::print_source,

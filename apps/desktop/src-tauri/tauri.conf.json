@@ -18,5 +18,16 @@
       "decorations": false
     }]
   },
-  "bundle": { "active": false, "icon": ["../build/icon.ico", "../build/icons/icon.png"] }
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["../build/icon.ico", "../build/icons/icon.png"],
+    "windows": {
+      "nsis": {
+        "installMode": "both",
+        "languages": ["English", "Russian"],
+        "displayLanguageSelector": true
+      }
+    }
+  }
 }

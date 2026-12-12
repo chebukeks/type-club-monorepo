@@ -113,7 +113,7 @@ impl Workspace {
         Ok(())
     }
 
-    fn scoped(&self, path: &Path) -> io::Result<PathBuf> {
+    pub fn scoped(&self, path: &Path) -> io::Result<PathBuf> {
         let target = resolved(path)?;
         if self.files.contains(&target) || self.folders.iter().any(|root| target.starts_with(root))
         {

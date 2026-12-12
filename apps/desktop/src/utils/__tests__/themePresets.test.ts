@@ -8,11 +8,24 @@ import {
   getThemeBackgroundImage,
   getThemeEditorSwatch,
   validateThemeJson,
+  mergeThemeImport,
   parseSingleTheme,
   DARK_COLORS,
   LIGHT_COLORS,
   DEFAULT_TYPOGRAPHY,
 } from '../themePresets.ts'
+
+it('imports theme bundles without replacing built-ins or duplicating user themes', () => {
+  const original = { ...DARK_THEME, id: 'my-theme', name: 'Local', isBuiltin: false }
+  const result = mergeThemeImport([original], [LIGHT_THEME, null, { name: 'Local', baseTheme: 'light' }])!
+  assert.equal(result.themes.length, 2)
+  assert.equal(result.imported[0].isBuiltin, false)
+  assert.notEqual(result.imported[0].id, LIGHT_THEME.id)
+  assert.equal(result.imported[1].id, original.id)
+  assert.equal(result.themes[0].baseTheme, 'light')
+  assert.equal(original.baseTheme, 'dark')
+  assert.equal(mergeThemeImport([], [{}]), null)
+})
 
 function contrastRatio(first: string, second: string): number {
   const luminance = (hex: string) => [0.2126, 0.7152, 0.0722].reduce((sum, weight, i) => {
