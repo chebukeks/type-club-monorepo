@@ -6,6 +6,7 @@ mod media;
 mod printing;
 mod shell;
 mod spelling;
+mod updates;
 mod watch;
 use files::{Entry, Workspace};
 use serde::Serialize;
@@ -219,6 +220,24 @@ fn main() {
         }
     }
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            let paths: Vec<_> = args
+                .iter()
+                .skip(1)
+                .map(|p| PathBuf::from(&cwd).join(p))
+                .collect();
+            if let Some(window) = app.get_webview_window("main") {
+                if let Ok(files) = access(&app.state(), |ws| Ok(ws.dropped(&paths)))
+                    && !files.is_empty()
+                {
+                    let _ = window.emit_to("main", "open-markdown", files);
+                }
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Pending::default())
         .register_uri_scheme_protocol("typeclub-image", media::protocol)
         .manage(Mutex::new(ws))
         .manage(printing::Jobs::default())
@@ -242,6 +261,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             open_file,
+            updates::check_update,
+            updates::download_update,
+            updates::install_update,
             shell::open_external,
             shell::copy_file,
             shell::reveal_item,

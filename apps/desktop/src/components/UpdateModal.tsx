@@ -31,7 +31,7 @@ export function UpdateModal({
   onRefreshUpdateInfo,
   onClose,
 }: UpdateModalProps) {
-  const { state: { language }, t } = useEditor();
+  const { state: { language, tabs }, t } = useEditor();
   const [info, setInfo] = useState<UpdateInfo | null>(initialUpdateInfo);
   const releaseNotes = selectReleaseNotes(language, info?.releaseNotesByLocale, info?.releaseNotes);
   const [status, setStatus] = useState<"idle" | "checking" | "downloading" | "ready" | "error">(
@@ -82,8 +82,8 @@ export function UpdateModal({
         setProgress(p);
       });
 
-      const res = await window.api.downloadUpdate(info.downloadUrl, info.fileInfo.file, info.fileInfo.sha256);
-      cleanupListener();
+      const res = await window.api.downloadUpdate(info.downloadUrl, info.fileInfo.file, info.fileInfo.sha256)
+        .finally(cleanupListener);
 
       if (res.success && res.filePath) {
         setDownloadedFilePath(res.filePath);
@@ -99,6 +99,10 @@ export function UpdateModal({
 
   const handleApplyUpdate = async () => {
     if (!downloadedFilePath || !info?.installType) return;
+    if (tabs.some(tab => tab.isModified)) {
+      window.alert(language === "ru" ? "Сохраните изменения перед установкой обновления." : "Save your changes before installing the update.");
+      return;
+    }
     try {
       const result = await window.api.installUpdate(downloadedFilePath, info.installType);
       if (!result.success) throw new Error(result.error || t("update.failed"));

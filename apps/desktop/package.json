@@ -11,6 +11,7 @@
     "tauri:build": "npm run tauri:ui && cargo build --locked --manifest-path src-tauri/Cargo.toml",
     "tauri:installer": "npm run tauri:ui && cargo build --locked --release --manifest-path src-tauri/Cargo.toml && npm exec --yes --package=@tauri-apps/cli@2.13.0 -- tauri bundle --bundles nsis",
     "tauri:dev": "npm run tauri:ui && cargo run --locked --manifest-path src-tauri/Cargo.toml",
+    "tauri:sign": "pwsh -NoProfile -File ./rust/sign-preview.ps1",
     "dev": "vite",
     "dev:local": "cross-env VITE_SITE_URL=http://localhost:8000 vite",
     "build": "tsc && vite build && electron-builder --linux --win",

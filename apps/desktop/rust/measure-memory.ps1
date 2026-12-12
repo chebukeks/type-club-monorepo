@@ -1,5 +1,5 @@
 # Run once per shell. Leave the editor open for inspecting the measured document.
-param([Parameter(Mandatory)][ValidateSet('Electron','Tauri')] [string]$Shell)
+param([Parameter(Mandatory)][ValidateSet('Electron','Tauri')] [string]$Shell, [switch]$Release)
 $ErrorActionPreference = 'Stop'
 $desktop = (Resolve-Path "$PSScriptRoot/..").Path
 $run = Join-Path $desktop "src-tauri/target/memory-$([guid]::NewGuid())"
@@ -7,12 +7,19 @@ New-Item -ItemType Directory -Path $run | Out-Null
 $note = Join-Path $run 'sample.md'
 [IO.File]::WriteAllText($note, "# Type Club`n`n" + ("A paragraph with **bold** and *italic* words.`n`n" * 100))
 $profilePath = Join-Path $run 'profile'
-if ($Shell -eq 'Electron') {
+if ($Release -and $Shell -eq 'Electron') {
+    $exe = "$desktop/src-tauri/target/electron-benchmark/win-unpacked/TypeClub.exe"
+    $arguments = @("--user-data-dir=`"$profilePath`"", "`"$note`"")
+} elseif ($Shell -eq 'Electron') {
     $exe = "$desktop/../../node_modules/electron/dist/electron.exe"
     $arguments = @("--user-data-dir=`"$profilePath`"", '.', "`"$note`"")
 } else {
-    $exe = "$desktop/src-tauri/target/debug/type-club-tauri.exe"
+    $mode = if ($Release) { 'release' } else { 'debug' }
+    $exe = "$desktop/src-tauri/target/$mode/type-club-tauri.exe"
     $arguments = @("`"$note`"")
+}
+if (Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) -ErrorAction SilentlyContinue) {
+    throw "Close the existing $Shell application before measuring."
 }
 $oldProfile = $env:WEBVIEW2_USER_DATA_FOLDER
 try {
