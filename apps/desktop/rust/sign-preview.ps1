@@ -11,6 +11,9 @@ if ((Get-Content -Raw "$KeyPath.pub").Trim() -cne $config.plugins.updater.pubkey
 $version = $config.version
 $source = "$root/target/release/bundle/nsis/$($config.productName)_${version}_x64-setup.exe"
 $output = "$root/target/release/preview"
+if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($source)) -notmatch 'requestedExecutionLevel\s+level="asInvoker"') {
+    throw 'Expected an asInvoker installer. Run npm run tauri:installer before signing.'
+}
 New-Item -ItemType Directory -Force $output | Out-Null
 $name = "TypeClubPreview-$version-x64-setup.exe"
 $file = Join-Path $output $name

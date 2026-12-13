@@ -99,7 +99,7 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml
 ```powershell
 node rust/verify-preview.mjs 0.1.2
 cargo test --locked --manifest-path src-tauri/Cargo.toml updates::tests::signed_preview_download -- --ignored
-pwsh -NoProfile -File ./rust/test-preview-installer.ps1 -From 0.1.2 -UserOnly
+pwsh -NoProfile -File ./rust/test-preview-installer.ps1 -From 0.1.2 -Scope CurrentUser
 ```
 
 Первая команда проверяет подписи установщиков, подписанные номера версий,
@@ -116,11 +116,11 @@ pwsh -NoProfile -File ./rust/test-preview-installer.ps1 -From 0.1.2 -UserOnly
 сохранность контрольного файла. Промежуточные файлы находятся в
 `src-tauri/target/installer-test-*`. Не запускайте тестовые пакеты вручную.
 
-Флаг `-UserOnly` выбирает отдельную ветку шаблона для текущего пользователя.
-Для теста штатного двухрежимного шаблона в чистой Windows используйте
-`-Scope CurrentUser` или `-Scope AllUsers` без `-UserOnly`. Второй вариант
-требует повышенных прав. В режиме `both` NSIS запрашивает `Highest`, поэтому
-Windows может показать UAC до выбора области установки даже для CurrentUser.
+С версии 0.1.4 команда `npm run tauri:installer` применяет `rust/build-scope.ps1`
+к шаблону NSIS от Tauri. Мастер запускается с правами текущего пользователя.
+При выборе установки для всех пользователей, обновлении или удалении системной
+копии мастер запрашивает повышение прав через Windows. Для проверки системной
+установки используйте `-Scope AllUsers` в отдельной Windows с правами администратора.
 Тихий запуск не проверяет визуальное отображение страниц мастера.
 
 ### Работа с файлами

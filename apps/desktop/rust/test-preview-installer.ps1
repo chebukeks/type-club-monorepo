@@ -2,13 +2,11 @@
 param(
     [Parameter(Mandatory)][version]$From,
     [ValidateSet('CurrentUser','AllUsers')][string]$Scope = 'CurrentUser',
-    [switch]$UserOnly,
     [string]$MakeNsis = "$env:LOCALAPPDATA\tauri\NSIS-3.13\makensis.exe"
 )
 $ErrorActionPreference = 'Stop'
 if (!$IsWindows -or ![Environment]::Is64BitProcess) { throw 'Requires Windows x64 PowerShell.' }
 $machine = $Scope -eq 'AllUsers'
-if ($UserOnly -and $machine) { throw 'UserOnly cannot be combined with AllUsers.' }
 if ($machine -and ![Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'AllUsers needs an elevated test environment.'
 }
@@ -37,10 +35,8 @@ $hooks = Get-Content "$root/markdown.nsh" -Raw
 if (!$template.Contains('!define INSTALLMODE "both"') -or !$template.Contains('!define VERSION "' + $to + '"')) {
     throw 'Rebuild the current dual-scope NSIS bundle first.'
 }
-if ($UserOnly) {
-    # Separate test configuration for systems where the dual-mode stub needs UAC.
-    $template = $template.Replace('!define INSTALLMODE "both"', '!define INSTALLMODE "currentUser"')
-    Write-Output 'Testing the dedicated current-user NSIS branch, without the dual-mode selector.'
+if (!$template.Contains('Page custom ScopePage ScopeLeave') -or !$template.Contains('!define MULTIUSER_EXECUTIONLEVEL Standard')) {
+    throw 'Expected the asInvoker scope selector. Run npm run tauri:installer.'
 }
 New-Item -ItemType Directory -Path $work | Out-Null
 Write-Output "Test directory $work"
@@ -87,7 +83,7 @@ function Get-MarkdownDefaults {
 function Assert-Registration([string]$Version) {
     if (Test-Path "$other$uninstall") { throw 'Unexpected installation scope' }
     $entry = Get-ItemProperty "$hive$uninstall"
-    if ($entry.DisplayVersion -ne $Version -or (!$UserOnly -and $entry.$Scope -ne '1') -or
+    if ($entry.DisplayVersion -ne $Version -or $entry.$Scope -ne '1' -or
         $entry.UninstallString -ne ('"' + $installed + '\uninstall.exe"')) { throw 'Incorrect installation metadata' }
     foreach ($file in 'type-club-tauri.exe','WebView2Loader.dll') {
         if ((Get-FileHash "$installed\$file").Hash -ne (Get-FileHash "$work\$Version\$file").Hash) {
