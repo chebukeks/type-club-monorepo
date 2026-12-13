@@ -1,4 +1,6 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { SidebarRows } from './SidebarRows'
+import { folderOpen, sidebarRows } from '../utils/sidebarRows'
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useEditor } from '../context/EditorContext'
 import { config } from '../config'
 import { useAuth } from '../context/AuthContext'
@@ -160,45 +162,11 @@ export function Sidebar({ width }: { width: number }) {
     return () => window.removeEventListener('sidebar-file-drop', handleNativeDrop)
   }, [isOnline, state.folderPath, state.pinnedLocalPaths, moveItem, reorderPinnedLocalPaths])
 
-  const filterTree = (nodes: FileEntry[]): FileEntry[] => {
-    return nodes.reduce<FileEntry[]>((acc, node) => {
-      if (!node.isDirectory) {
-        acc.push(node)
-      } else {
-        const filteredChildren = filterTree(node.children || [])
-        if (filteredChildren.length > 0 || state.showEmptyFolders) {
-          acc.push({ ...node, children: filteredChildren })
-        }
-      }
-      return acc
-    }, [])
-  }
-
-  const visibleTree = filterTree(state.fileTree)
-
+  const viewport = useRef<HTMLDivElement>(null)
   const isLocalSearching = !isOnline && searchQuery.trim() !== ''
-
-  const collectFlatFiles = (nodes: FileEntry[], query: string): FileEntry[] => {
-    const result: FileEntry[] = []
-    const q = query.trim().toLowerCase()
-
-    const recurse = (list: FileEntry[]) => {
-      for (const item of list) {
-        if (!item.isDirectory) {
-          if (!q || item.name.toLowerCase().includes(q)) {
-            result.push(item)
-          }
-        } else if (item.children) {
-          recurse(item.children)
-        }
-      }
-    }
-
-    recurse(nodes)
-    return result
-  }
-
-  const flatSearchResults = isLocalSearching ? collectFlatFiles(state.fileTree, searchQuery) : []
+  const rows = useMemo(() => sidebarRows(
+    state.fileTree, expandedFolders, state.showEmptyFolders, searchQuery,
+  ), [state.fileTree, expandedFolders, state.showEmptyFolders, searchQuery])
 
   const filteredOnlineArticles = state.onlineArticles.filter((article) => {
     if (searchQuery.trim()) {
@@ -492,7 +460,7 @@ export function Sidebar({ width }: { width: number }) {
       </div>
 
       {/* Content */}
-      <div className="min-h-0 flex-1 overflow-y-auto py-2"
+      <div ref={viewport} className="min-h-0 flex-1 overflow-y-auto py-2"
         data-sidebar-root={isOnline ? undefined : state.folderPath}
         onClick={(e) => { if (e.target === e.currentTarget) setActiveExplorerPath(null) }}
         onContextMenu={(e) => {
@@ -665,13 +633,13 @@ export function Sidebar({ width }: { width: number }) {
           /* --- Local Files --- */
           <>
             {isLocalSearching ? (
-              flatSearchResults.length === 0 ? (
+              rows.length === 0 ? (
                 <div style={{ padding: '16px', textAlign: 'center' }} className="text-xs text-[var(--text-dim)] italic">
                   {t('sidebar.filesNotFound')}
                 </div>
               ) : (
                 <div style={{ padding: '4px 6px' }}>
-                  {flatSearchResults.map((file) => (
+                  <SidebarRows rows={rows} viewport={viewport}>{({ entry: file }) => (
                     <div
                       key={file.path}
                       data-sidebar-file={file.path}
@@ -682,7 +650,7 @@ export function Sidebar({ width }: { width: number }) {
                         openFile(file.path, file.name)
                       }}
                       onContextMenu={(e) => handleContextMenu(e, file.path, 'file', file.name)}
-                      style={{ padding: '6px 10px', display: 'flex', alignItems: 'center', gap: '8px' }}
+                      style={{ height: 30, padding: '6px 10px', display: 'flex', alignItems: 'center', gap: '8px' }}
                       className={`rounded text-xs cursor-pointer hover:bg-[var(--bg-hover)] ${
                         activeTab?.filePath === file.path ? 'bg-[var(--bg-active)] text-[var(--accent)] font-medium' : 'text-[var(--text-primary)]'
                       }`}
@@ -694,10 +662,10 @@ export function Sidebar({ width }: { width: number }) {
                       </svg>
                       <span className="truncate">{file.name}</span>
                     </div>
-                  ))}
+                  )}</SidebarRows>
                 </div>
               )
-            ) : visibleTree.length === 0 && !state.creating ? (
+            ) : rows.length === 0 && !state.creating ? (
               <div className="px-1">
                 {state.tocLayoutMode === 'separate' && activeTab?.filePath === '__draft__' && state.activeToc && state.activeToc.length > 0 && (
                   <DraftTocSidebarItem
@@ -837,11 +805,14 @@ export function Sidebar({ width }: { width: number }) {
                     onCancel={() => dispatch({ type: 'STOP_CREATING' })}
                   />
                 )}
-                {visibleTree.map((entry) => (
+                <SidebarRows rows={rows} viewport={viewport}
+                  keep={[activeTab?.filePath, state.creating?.targetPath, state.renaming?.path]}
+                >
+                  {({ entry, depth }) => (
                     <FileTreeItem
                       key={entry.path}
                       entry={entry}
-                      depth={0}
+                      depth={depth}
                       onFileClick={(filePath, fileName) => {
                         setSelectedFilePath(filePath)
                         openFile(filePath, fileName)
@@ -852,7 +823,8 @@ export function Sidebar({ width }: { width: number }) {
                       expandedFolders={expandedFolders}
                       toggleFolderExpanded={toggleFolderExpanded}
                     />
-                  ))}
+                  )}
+                </SidebarRows>
               </div>
             )}
           </>
@@ -1421,7 +1393,7 @@ function FileTreeItem({ entry, depth, onFileClick, onContextMenu, activeFilePath
 }) {
   const { state, dispatch, createFile, createFolder, setActiveExplorerPath, renameItem, moveItem } = useEditor()
   const defaultOpen = depth < 1
-  const isOpen = expandedFolders[entry.path] ?? defaultOpen
+  const isOpen = folderOpen(entry.path, depth, expandedFolders)
   const [isTocOpen, setIsTocOpen] = useState(true)
   const [isDragOver, setIsDragOver] = useState(false)
 
@@ -1508,7 +1480,7 @@ function FileTreeItem({ entry, depth, onFileClick, onContextMenu, activeFilePath
             className={`w-full flex items-center gap-1.5 text-[13px] rounded transition-colors ${
                isDragOver ? 'bg-[var(--accent)] text-white' : isFolderActive ? 'bg-[var(--bg-hover)] text-[var(--text-primary)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)]'
               }`}
-            style={{ paddingTop: '5px', paddingBottom: '5px', paddingLeft: `${depth * 12 + 8}px`, paddingRight: '8px' }}
+            style={{ height: 30, paddingLeft: `${depth * 12 + 8}px`, paddingRight: '8px' }}
             title={`${entry.name}\n${entry.path}`}
           >
             <svg width="12" height="12" viewBox="0 0 12 12" className={`transition-transform flex-shrink-0 ${isOpen ? 'rotate-90' : ''}`} fill="currentColor">
@@ -1533,19 +1505,6 @@ function FileTreeItem({ entry, depth, onFileClick, onContextMenu, activeFilePath
                 onCancel={() => dispatch({ type: 'STOP_CREATING' })}
               />
             )}
-            {entry.children?.map((child) => (
-              <FileTreeItem
-                key={child.path}
-                entry={child}
-                depth={depth + 1}
-                onFileClick={onFileClick}
-                onContextMenu={onContextMenu}
-                activeFilePath={activeFilePath}
-                activeToc={activeToc}
-                expandedFolders={expandedFolders}
-                toggleFolderExpanded={toggleFolderExpanded}
-              />
-            ))}
           </div>
         )}
       </div>
@@ -1573,7 +1532,7 @@ function FileTreeItem({ entry, depth, onFileClick, onContextMenu, activeFilePath
           onDrop={!isPinned ? handleDrop : undefined}
           className={`w-full flex items-center gap-1.5 text-[13px] rounded transition-colors group ${
             isDragOver ? 'bg-[var(--accent)] text-white' : isActiveFile ? 'bg-[var(--bg-hover)] text-[var(--text-primary)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)]'
-          }`} style={{ paddingLeft: `${depth * 12 + (isActiveFile && state.tocLayoutMode === 'separate' && activeToc.length > 0 ? 8 : 26)}px`, paddingRight: '8px' }}>
+          }`} style={{ height: 30, paddingLeft: `${depth * 12 + (isActiveFile && state.tocLayoutMode === 'separate' && activeToc.length > 0 ? 8 : 26)}px`, paddingRight: '8px' }}>
           {isActiveFile && state.tocLayoutMode === 'separate' && activeToc.length > 0 && (
             <button onClick={() => setIsTocOpen(!isTocOpen)} className={`p-1 rounded ${isDragOver ? 'hover:bg-white/20' : 'hover:bg-[var(--border-default)]'}`}>
               <svg width="10" height="10" viewBox="0 0 12 12" className={`transition-transform flex-shrink-0 ${isDragOver ? 'text-white' : 'text-[var(--text-dim)]'} ${isTocOpen ? 'rotate-90' : ''}`} fill="currentColor">
@@ -1596,25 +1555,27 @@ function FileTreeItem({ entry, depth, onFileClick, onContextMenu, activeFilePath
         </button>
       </div>
       )}
-      <div className={`grid transition-all duration-200 ease-out ${isActiveFile && state.tocLayoutMode === 'separate' && isTocOpen && activeToc.length > 0 ? 'grid-rows-[1fr] opacity-100 mt-0.5' : 'grid-rows-[0fr] opacity-0'}`}>
-        <div className="overflow-hidden">
-          {activeToc.map((toc) => (
-            <button
-              key={toc.id}
-              onClick={() => window.dispatchEvent(new CustomEvent('editor-scroll-to', { detail: { pos: toc.pos } }))}
-              className="w-full text-left truncate text-[12px] text-[var(--text-dim)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] rounded transition-colors"
-              style={{
-                paddingTop: '3px', paddingBottom: '3px',
-                paddingLeft: `${depth * 12 + 26 + (toc.level - 1) * 12}px`,
-                paddingRight: '8px'
-              }}
-              title={toc.text}
-            >
-              {toc.text}
-            </button>
-          ))}
+      {isActiveFile && state.tocLayoutMode === 'separate' && activeToc.length > 0 && (
+        <div className={`grid transition-all duration-200 ease-out ${isTocOpen ? 'grid-rows-[1fr] opacity-100 mt-0.5' : 'grid-rows-[0fr] opacity-0'}`}>
+          <div className="overflow-hidden">
+            {activeToc.map((toc) => (
+              <button
+                key={toc.id}
+                onClick={() => window.dispatchEvent(new CustomEvent('editor-scroll-to', { detail: { pos: toc.pos } }))}
+                className="w-full text-left truncate text-[12px] text-[var(--text-dim)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] rounded transition-colors"
+                style={{
+                  paddingTop: '3px', paddingBottom: '3px',
+                  paddingLeft: `${depth * 12 + 26 + (toc.level - 1) * 12}px`,
+                  paddingRight: '8px'
+                }}
+                title={toc.text}
+              >
+                {toc.text}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   )
 }
