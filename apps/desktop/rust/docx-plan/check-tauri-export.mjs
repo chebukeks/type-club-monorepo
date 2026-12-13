@@ -10,7 +10,15 @@ import { markdownToDocxBuffer } from '../../electron/docxExporter.ts'
 import { docxTokens } from '../../src/utils/docxTokens.ts'
 import { samples } from './samples.mjs'
 
-const inputs = [...samples,
+const layout = process.argv.includes('--word-layout')
+const longDocument = Array.from({ length: 10 }, (_, i) => [
+  '## Раздел ' + (i + 1),
+  'Текст с **выделением**, *курсивом* и формулой $x + y$. '.repeat(4),
+  '> Цитата для проверки отступов и переноса строк.',
+  '| Номер | Значение | Единицы |\n|---|---|---|\n| ' + (i + 1) + ' | 250 | мм |',
+  '1. Первый пункт\n2. Второй пункт',
+].join('\n\n')).join('\n\n')
+const inputs = [...samples, longDocument,
   '1. first\n2. second\n\n- bullet\n\n1. again',
   '| a | b | c |\n|---|---|---|\n| **bold** | ~~strike~~ | x |',
   '> "цитата" & \'текст\'\n\n$x < y$ и $x > y$\n\n~~~\n<&>\n~~~',
@@ -33,7 +41,12 @@ try {
   execFileSync('cargo', ['test', '--locked', '--manifest-path', 'src-tauri/Cargo.toml',
     'compare_docx_exports', '--', '--ignored'], { stdio: 'inherit', env: { ...process.env, TC_DOCX_FIXTURES: dir } })
   for (const [i, { preset, markdown }] of cases.entries()) {
-    const reference = await JSZip.loadAsync(await markdownToDocxBuffer(markdown, { preset }))
+    const bytes = await markdownToDocxBuffer(markdown, { preset })
+    if (layout && markdown === longDocument) {
+      writeFileSync(join(dir, preset + '-electron.docx'), bytes)
+      writeFileSync(join(dir, preset + '-rust.docx'), readFileSync(join(dir, i + '.docx')))
+    }
+    const reference = await JSZip.loadAsync(bytes)
     const actual = await JSZip.loadAsync(readFileSync(join(dir, i + '.docx')), { checkCRC32: true })
     assert.deepEqual(parts(actual), parts(reference))
     for (const name of parts(reference)) {
@@ -48,6 +61,7 @@ try {
     }
   }
   console.log(cases.length, 'DOCX exports matched Electron')
+  if (layout) execFileSync('python', ['rust/docx-plan/word-layout.py', dir], { stdio: 'inherit' })
 } finally {
   rmSync(dir, { recursive: true, force: true })
 }

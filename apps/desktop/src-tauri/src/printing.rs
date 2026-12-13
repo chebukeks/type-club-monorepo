@@ -249,20 +249,27 @@ mod tests {
         if std::env::var_os("TYPE_CLUB_KEEP_PRINT_SAMPLE").is_some() {
             std::fs::write("target/print-sample.pdf", &bytes).unwrap();
         }
-        let text = pdf_extract::extract_text_from_mem(&bytes).unwrap();
+        let pages = pdf_extract::extract_text_from_mem_by_pages(&bytes).unwrap();
+        let [first, second] = pages.as_slice() else {
+            panic!("Expected two pages, got {pages:?}");
+        };
         assert!(
-            text.contains("Type Club PDF") && text.contains("Проверка") && text.contains('1'),
-            "{text}"
+            first.contains("Type Club PDF")
+                && first.contains("Проверка")
+                && !first.contains("Ячейка")
+                && first.contains('1'),
+            "{first}"
         );
         let pdf = pdf_extract::Document::load_mem(&bytes).unwrap();
-        assert_eq!(pdf.get_pages().len(), 2, "{text}");
+        assert_eq!(pdf.get_pages().len(), 2);
         assert!(
-            text.contains("Ячейка")
-                && text.contains("Start")
-                && text.contains("Finish")
-                && !text.contains("flowchart")
-                && text.contains("invalid-diagram-source"),
-            "{text}"
+            second.contains("Ячейка")
+                && second.contains("Start")
+                && second.contains("Finish")
+                && !second.contains("flowchart")
+                && second.contains("invalid-diagram-source")
+                && second.contains('2'),
+            "{second}"
         );
         assert!(
             pdf.objects.values().any(|obj| obj
