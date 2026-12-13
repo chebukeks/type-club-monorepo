@@ -10,7 +10,7 @@ export default defineConfig({
       name: 'tauri-entry',
       transformIndexHtml: {
         order: 'pre',
-        handler: html => html.replace('/src/main.tsx', '/src/tauri.ts'),
+        handler: html => html.replace('/src/main.tsx', '/src/tauriMain.ts'),
       },
     },
   ],

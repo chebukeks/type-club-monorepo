@@ -177,6 +177,7 @@ const api: IElectronAPI = {
     store('customThemes', themes().filter(t => t.id !== id))
     return true
   },
+  rendererReady: () => action('ready'),
   minimizeWindow: () => action('minimize'),
   maximizeWindow: () => action('maximize'),
   closeWindow: () => action('close'),
@@ -283,4 +284,3 @@ document.addEventListener('mousedown', event => {
     action(event.detail === 2 ? 'maximize' : 'drag')
   }
 })
-void import('./main')

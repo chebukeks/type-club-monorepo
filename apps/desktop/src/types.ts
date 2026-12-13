@@ -339,6 +339,7 @@ export interface IElectronAPI {
   openFile: () => Promise<OpenFileResult | null>;
   importFile: () => Promise<OpenFileResult | null>;
   saveFileAs: (content: string, defaultName: string) => Promise<{ filePath: string } | null>;
+  rendererReady?: () => void;
   minimizeWindow: () => void;
   maximizeWindow: () => void;
   closeWindow: () => void;

@@ -1,11 +1,12 @@
-import { ExportModal } from './ExportModal'
-import { useState, useRef, useEffect } from 'react'
+import { lazy, Suspense, useState, useRef, useEffect } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { runShortcut, useShortcuts } from '../context/ShortcutContext'
 import { formatBinding, getBinding } from '../utils/shortcuts'
 import { useEditor } from '../context/EditorContext'
 import { Locale } from '@type-club/editor'
 import type { Tab, ThemeMode, FocusMode } from '../types'
+
+const ExportModal = lazy(() => import('./ExportModal').then(m => ({ default: m.ExportModal })))
 
 function RadioIcon({ active }: { active: boolean }) {
   return (
@@ -497,7 +498,11 @@ export function MenuBar() {
           </div>
         </AnimatedMenu>
       </div>
-      {showExportModal && <ExportModal onClose={() => setShowExportModal(false)} />}
+      {showExportModal && (
+        <Suspense fallback={null}>
+          <ExportModal onClose={() => setShowExportModal(false)} />
+        </Suspense>
+      )}
     </div>
   )
 }

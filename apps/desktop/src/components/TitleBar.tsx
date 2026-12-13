@@ -1,12 +1,7 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { lazy, Suspense, useState, useEffect, useRef, useCallback } from 'react'
 import { MenuBar } from './MenuBar'
 import { SettingsPopup } from './SettingsPopup'
-import { SettingsModal } from './SettingsModal'
-import { UpdateModal } from './UpdateModal'
 import { ArrowDownCircle } from 'lucide-react'
-import { AuthModal } from './AuthModal'
-import { PublishModal } from './PublishModal'
-import { CollaborationModal } from './CollaborationModal'
 import { RawModeWarningModal, STORAGE_KEY_HIDE_RAW_WARNING } from './RawModeWarningModal'
 import { useEditor } from '../context/EditorContext'
 import { useAuth } from '../context/AuthContext'
@@ -14,6 +9,12 @@ import { articlesApi, collaborationApi } from '../api'
 import { config } from '../config'
 import { Users, Lightbulb, PanelLeftClose, PanelLeftOpen, PanelTopClose, PanelTopOpen } from 'lucide-react'
 import type { EditorMode, UpdateInfo } from '../types'
+
+const SettingsModal = lazy(() => import('./SettingsModal').then(m => ({ default: m.SettingsModal })))
+const UpdateModal = lazy(() => import('./UpdateModal').then(m => ({ default: m.UpdateModal })))
+const AuthModal = lazy(() => import('./AuthModal').then(m => ({ default: m.AuthModal })))
+const PublishModal = lazy(() => import('./PublishModal').then(m => ({ default: m.PublishModal })))
+const CollaborationModal = lazy(() => import('./CollaborationModal').then(m => ({ default: m.CollaborationModal })))
 
 const modes: { key: EditorMode; label: string }[] = [
   { key: 'seamless', label: 'Seamless' },
@@ -476,21 +477,23 @@ export function TitleBar() {
       </div>
 
       {/* Модальные окна */}
-      {showAuth && <AuthModal onClose={() => setShowAuth(false)} />}
-      {showPublish && <PublishModal onClose={() => setShowPublish(false)} />}
-      {showCollab && articleId && <CollaborationModal articleId={articleId} onClose={() => setShowCollab(false)} />}
-      {showSettingsModal && <SettingsModal onClose={() => setShowSettingsModal(false)} />}
-      {showUpdateModal && (
-        <UpdateModal
-          updateInfo={updateInfo}
-          onRefreshUpdateInfo={async () => {
-            const info = await window.api.checkUpdate(config.siteUrl)
-            setUpdateInfo(info)
-            return info
-          }}
-          onClose={() => setShowUpdateModal(false)}
-        />
-      )}
+      <Suspense fallback={null}>
+        {showAuth && <AuthModal onClose={() => setShowAuth(false)} />}
+        {showPublish && <PublishModal onClose={() => setShowPublish(false)} />}
+        {showCollab && articleId && <CollaborationModal articleId={articleId} onClose={() => setShowCollab(false)} />}
+        {showSettingsModal && <SettingsModal onClose={() => setShowSettingsModal(false)} />}
+        {showUpdateModal && (
+          <UpdateModal
+            updateInfo={updateInfo}
+            onRefreshUpdateInfo={async () => {
+              const info = await window.api.checkUpdate(config.siteUrl)
+              setUpdateInfo(info)
+              return info
+            }}
+            onClose={() => setShowUpdateModal(false)}
+          />
+        )}
+      </Suspense>
       {showRawWarning && (
         <RawModeWarningModal
           onConfirm={() => {

@@ -23,6 +23,10 @@ function AppLayout() {
   const startX = useRef(0)
   const startWidth = useRef(0)
 
+  useEffect(() => {
+    window.api.rendererReady?.()
+  }, [])
+
   // Загрузить ширину из store
   useEffect(() => {
     ;(async () => {

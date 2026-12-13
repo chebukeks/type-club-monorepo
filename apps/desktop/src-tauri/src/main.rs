@@ -226,6 +226,10 @@ fn set_interface_zoom(window: WebviewWindow, percent: u16) -> tauri::Result<()> 
 #[tauri::command]
 fn window_action(window: WebviewWindow, action: &str) -> tauri::Result<()> {
     match action {
+        "ready" if window.label() == "main" && !window.is_visible()? => {
+            window.show()?;
+            window.set_focus()
+        }
         "drag" => window.start_dragging(),
         "minimize" => window.minimize(),
         "maximize" if window.is_maximized()? => window.unmaximize(),
@@ -278,6 +282,7 @@ fn main() {
             use tauri::{WebviewWindowBuilder, webview::NewWindowResponse};
             let handle = app.handle().clone();
             let main = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                .visible(false)
                 .on_new_window(move |url, features| {
                     if url.as_str() != "about:blank" {
                         return NewWindowResponse::Deny;
@@ -311,6 +316,13 @@ fn main() {
                 })?;
                 placement::restore(&main, &dir);
             }
+            // Keep the window accessible even if the renderer fails before React mounts.
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(4));
+                if matches!(main.is_visible(), Ok(false)) {
+                    let _ = main.show();
+                }
+            });
             Ok(())
         })
         .manage(printing::Jobs::default())
