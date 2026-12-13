@@ -11,7 +11,7 @@ import {
   messageYjsSyncStep2,
   messageYjsUpdate,
 } from "y-protocols/sync"
-import { Awareness, encodeAwarenessUpdate, applyAwarenessUpdate } from "y-protocols/awareness"
+import { Awareness, encodeAwarenessUpdate, applyAwarenessUpdate, removeAwarenessStates } from "y-protocols/awareness"
 import { seedYFragmentFromMarkdown, setTaskState, yFragmentToMarkdown } from "@type-club/editor/src/editor/collabSync"
 
 const PORT = parseInt(process.env.PORT || "8001", 10)
@@ -161,6 +161,7 @@ async function reportSession(id: string): Promise<void> {
 interface DocState {
   doc: Y.Doc
   awareness: Awareness
+  presenceOwners: Map<number, WebSocket>
   clients: Map<WebSocket, ClientInfo>
   articleId: number
   seeded: boolean
@@ -180,9 +181,11 @@ function getOrCreateDoc(articleId: number): DocState {
 
   const doc = new Y.Doc()
   const awareness = new Awareness(doc)
+  awareness.setLocalState(null)
   const newState: DocState = {
     doc,
     awareness,
+    presenceOwners: new Map(),
     clients: new Map(),
     articleId,
     seeded: false,
@@ -196,8 +199,14 @@ function getOrCreateDoc(articleId: number): DocState {
   state = newState
   states.set(articleId, state)
 
-  awareness.on("update", ({ added, updated }: any, origin: any) => {
-    const changed = [...added, ...updated]
+  awareness.on("update", ({ added, updated, removed }: {
+    added: number[]; updated: number[]; removed: number[]
+  }, origin: unknown) => {
+    if (origin instanceof WebSocket) {
+      for (const id of [...added, ...updated]) newState.presenceOwners.set(id, origin)
+    }
+    for (const id of removed) newState.presenceOwners.delete(id)
+    const changed = [...added, ...updated, ...removed]
     if (changed.length === 0) return
     const payload = encodeAwarenessMessage(newState.awareness, changed)
     newState.clients.forEach((_, ws) => {
@@ -685,6 +694,9 @@ wss.on("connection", async (ws, req) => {
   ws.on("close", (code, reason) => {
     if (docState) {
       docState.clients.delete(ws)
+      const departed = [...docState.presenceOwners]
+        .filter(([, owner]) => owner === ws).map(([id]) => id)
+      removeAwarenessStates(docState.awareness, departed, ws)
       if (editingSession) endEditingSession(docState, editingSession)
       console.log(`[ws] disconnect article=${articleId} clients=${docState.clients.size} code=${code} reason=${reason}`)
       if (docState.clients.size === 0) {
@@ -786,6 +798,8 @@ wss.on("connection", async (ws, req) => {
   if (ws.readyState !== WebSocket.OPEN) return
 
   ws.send(encodeSyncStep1(state.doc))
+  const present = [...state.awareness.getStates().keys()]
+  if (present.length) ws.send(encodeAwarenessMessage(state.awareness, present))
 
   initialized = true
   for (const msg of pending) {
@@ -798,7 +812,7 @@ wss.on("connection", async (ws, req) => {
   pending.length = 0
 })
 
-server.listen(PORT, () => {
+server.listen({ port: PORT, host: process.env.COLLAB_BIND_HOST }, () => {
   console.log(`[collab-server] listening on port ${PORT}`)
 })
 
