@@ -79,6 +79,64 @@ pub async fn api_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires WebView2, built UI and production API; no credentials"]
+    fn anonymous_webview_request() {
+        use tauri::{WebviewUrl, WebviewWindowBuilder};
+        let profile = tempfile::tempdir().unwrap();
+        let data_directory = profile.path().to_owned();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let mut ctx = tauri::generate_context!();
+        ctx.config_mut().app.windows.clear();
+        let app = tauri::Builder::default()
+            .any_thread()
+            .manage(client().unwrap())
+            .invoke_handler(tauri::generate_handler![api_request])
+            .setup(move |app| {
+                let handle = app.handle().clone();
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("print.html".into()))
+                    .data_directory(data_directory)
+                    .visible(false)
+                    .initialization_script(
+                        r#"
+                        window.addEventListener('DOMContentLoaded', async () => {
+                          try {
+                            const reply = await window.__TAURI__.core.invoke('api_request',
+                              new Uint8Array(), {headers: {
+                                'x-tc-url': 'https://type-club.ru/api/auth/me',
+                                'x-tc-method': 'GET', 'x-tc-auth': '', 'x-tc-mime': ''
+                              }});
+                            document.title = 'probe-' + reply.status;
+                          } catch { document.title = 'probe-error'; }
+                        });
+                    "#,
+                    )
+                    .on_document_title_changed(move |_, title| {
+                        if title.starts_with("probe-") {
+                            let _ = sender.send(title);
+                            handle.exit(0);
+                        }
+                    })
+                    .build()?;
+                let timeout = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(30));
+                    timeout.exit(2);
+                });
+                Ok(())
+            })
+            .build(ctx)
+            .unwrap();
+        assert_eq!(app.run_return(|_, _| {}), 0);
+        let result = receiver.try_recv().unwrap();
+        assert!(
+            matches!(result.as_str(), "probe-401" | "probe-403"),
+            "{result}"
+        );
+    }
+
     #[test]
     #[ignore = "requires access to the production API, sends no credentials"]
     fn anonymous_session_reaches_server() {
