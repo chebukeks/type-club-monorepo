@@ -1,5 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+mod api;
 mod exchange;
 mod files;
 mod history;
@@ -244,6 +245,7 @@ fn main() {
         }
     }
     tauri::Builder::default()
+        .manage(api::client().expect("Type Club HTTP client"))
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             let paths: Vec<_> = args
                 .iter()
@@ -304,6 +306,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            api::api_request,
             open_file,
             history::get_history,
             history::set_history,

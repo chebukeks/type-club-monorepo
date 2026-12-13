@@ -10,7 +10,7 @@ declare global {
   interface Window {
     __TAURI__: {
       core: {
-        invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>
+        invoke<T>(command: string, args?: Record<string, unknown> | Uint8Array, options?: { headers: Record<string, string> }): Promise<T>
         convertFileSrc(path: string, protocol: string): string
       }
       event: { listen<T>(name: string, handler: (event: { payload: T }) => void): Promise<() => void> }

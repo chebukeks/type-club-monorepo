@@ -8,6 +8,23 @@ import type { PublicationOptions } from "@type-club/editor";
 
 const BASE = config.apiUrl;
 
+async function apiFetch(url: string, options: RequestInit) {
+  if (!window.__TAURI__ || BASE !== "https://type-club.ru/api") return fetch(url, options);
+  // Let the browser encode FormData including its multipart boundary.
+  const request = new Request(url, options);
+  const body = new Uint8Array(await request.arrayBuffer());
+  const { status, text } = await window.__TAURI__.core.invoke<{ status: number; text: string }>(
+    "api_request", body, { headers: {
+      "x-tc-url": request.url,
+      "x-tc-method": request.method,
+      "x-tc-auth": request.headers.get("Authorization") ?? "",
+      "x-tc-mime": request.headers.get("Content-Type") ?? "",
+    } },
+  );
+  return new Response(status === 204 || status === 205 || status === 304 ? null : text,
+    { status, statusText: "HTTP " + status });
+}
+
 export class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) {
@@ -59,7 +76,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     headers["Content-Type"] = "application/json";
   }
 
-  const res = await fetch(`${BASE}${path}`, { ...options, headers });
+  const res = await apiFetch(`${BASE}${path}`, { ...options, headers });
   if (res.status === 204) return undefined as T;
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
@@ -178,7 +195,7 @@ export const articlesApi = {
     const headers: Record<string, string> = {};
     const t = getToken();
     if (t) headers["Authorization"] = `Bearer ${t}`;
-    const res = await fetch(`${config.apiUrl}/articles/${articleId}/images`, {
+    const res = await apiFetch(`${config.apiUrl}/articles/${articleId}/images`, {
       method: "POST",
       headers,
       body: formData,
