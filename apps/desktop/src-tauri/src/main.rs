@@ -7,6 +7,7 @@ mod history;
 mod media;
 mod placement;
 mod printing;
+mod profile;
 mod shell;
 mod spelling;
 mod updates;
@@ -355,6 +356,7 @@ fn main() {
             api::api_request,
             open_file,
             history::get_history,
+            profile::import_electron_profile,
             history::set_history,
             updates::check_update,
             updates::download_update,

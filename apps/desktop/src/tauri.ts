@@ -178,6 +178,13 @@ const api: IElectronAPI = {
     return true
   },
   rendererReady: () => action('ready'),
+  importElectronProfile: async includeHistory => {
+    const { mergeElectronProfile } = await import('./utils/electronProfile')
+    const source = await invoke<Record<string, unknown>>('import_electron_profile', { includeHistory })
+    const next = mergeElectronProfile(settings, source)
+    localStorage.setItem('preview-settings', JSON.stringify(next))
+    Object.assign(settings, next)
+  },
   minimizeWindow: () => action('minimize'),
   maximizeWindow: () => action('maximize'),
   closeWindow: () => action('close'),

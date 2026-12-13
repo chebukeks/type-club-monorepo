@@ -1,0 +1,174 @@
+use crate::{
+    Response, Session, access,
+    history::{History, persist},
+};
+use serde_json::{Map, Value};
+use std::{
+    fs,
+    io::{self, Read},
+    path::Path,
+};
+use tauri::Manager;
+
+fn read_profile(base: &Path) -> io::Result<Value> {
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    for name in ["type-club", "TypeClub"] {
+        let path = base.join(name).join("config.json");
+        let file = match fs::File::open(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            other => other?,
+        };
+        let mut bytes = Vec::new();
+        file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > LIMIT {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let value: Value = serde_json::from_slice(&bytes)?;
+        if !value.is_object() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        return Ok(value);
+    }
+    Err(io::ErrorKind::NotFound.into())
+}
+
+// Only preferences used by the desktop UI may cross the IPC boundary.
+fn preferences(source: &Value) -> Value {
+    let mut out = Map::new();
+    for key in [
+        "autosave",
+        "spellcheck",
+        "showStats",
+        "typewriterMode",
+        "showEmptyFolders",
+        "sidebarOpen",
+        "tabBarOpen",
+        "isPinnedLocalCollapsed",
+    ] {
+        if source[key].is_boolean() {
+            out.insert(key.into(), source[key].clone());
+        }
+    }
+    for (key, choices) in [
+        ("theme", &["system", "light", "dark"][..]),
+        ("language", &["ru", "en"]),
+        ("tocLayoutMode", &["separate", "combined"]),
+        ("statsLayoutMode", &["right", "sidebar"]),
+        ("focusMode", &["none", "paragraph", "sentence", "lines"]),
+        ("editorMode", &["seamless", "raw", "preview"]),
+    ] {
+        if source[key].as_str().is_some_and(|s| choices.contains(&s)) {
+            out.insert(key.into(), source[key].clone());
+        }
+    }
+    for (key, min, max) in [
+        ("sidebarWidth", 140., 500.),
+        ("textZoom", 50., 200.),
+        ("documentZoom", 50., 300.),
+    ] {
+        if source[key]
+            .as_f64()
+            .is_some_and(|n| (min..=max).contains(&n))
+        {
+            out.insert(key.into(), source[key].clone());
+        }
+    }
+    for key in [
+        "customThemes",
+        "lightThemeId",
+        "darkThemeId",
+        "spellcheckLanguages",
+        "wordLimit",
+        "keyboardShortcuts",
+        "pinnedLocalPathsByFolder",
+        "pinnedLocalPaths",
+        "expandedFolders",
+    ] {
+        if !source[key].is_null() {
+            out.insert(key.into(), source[key].clone());
+        }
+    }
+    if let Some(words) = source["customDictionaryWords"].as_array() {
+        // Match the spellchecker but retain the first spelling in the settings UI.
+        let mut seen = std::collections::HashSet::new();
+        let mut unique = Vec::new();
+        for word in words.iter().filter_map(Value::as_str) {
+            if let Ok(keys) = crate::spelling::rules::normalize_words(vec![word.to_owned()])
+                && let Some(key) = keys.into_iter().next()
+                && seen.insert(key)
+            {
+                unique.push(word.trim());
+            }
+        }
+        out.insert("customDictionaryWords".into(), Value::from(unique));
+    }
+    Value::Object(out)
+}
+
+#[tauri::command]
+pub async fn import_electron_profile(
+    window: tauri::WebviewWindow,
+    state: Session<'_>,
+    include_history: bool,
+) -> Response<Value> {
+    if window.label() != "main" {
+        return Err("invalid caller".into());
+    }
+    let paths = window.app_handle().path();
+    let base = paths.config_dir().map_err(|e| e.to_string())?;
+    let (settings, history) = tauri::async_runtime::spawn_blocking(move || {
+        let source = read_profile(&base).map_err(|e| {
+            if e.kind() == io::ErrorKind::NotFound {
+                "missing"
+            } else {
+                "invalid"
+            }
+        })?;
+        Ok::<_, String>((
+            preferences(&source),
+            include_history.then(|| History::from_electron(&source)),
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    if let Some(history) = history {
+        let path = paths
+            .app_local_data_dir()
+            .map_err(|e| e.to_string())?
+            .join("history.json");
+        access(&state, |ws| {
+            let mut next = ws.history.clone();
+            next.merge(history);
+            persist(&path, &next)?;
+            ws.history = next;
+            Ok(())
+        })?;
+    }
+    Ok(settings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn only_known_preferences_are_returned() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            read_profile(dir.path()).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        let folder = dir.path().join("type-club");
+        fs::create_dir(&folder).unwrap();
+        let config = folder.join("config.json");
+        fs::write(&config, "{").unwrap();
+        assert!(read_profile(dir.path()).is_err());
+        let data = json!({"language":"ru","autosave":false,"sidebarWidth":900,"theme":"invalid","unknown":true,"customDictionaryWords":["  Слово","слово",null,""]});
+        fs::write(&config, data.to_string()).unwrap();
+        assert_eq!(
+            preferences(&read_profile(dir.path()).unwrap()),
+            json!({"language":"ru","autosave":false,"customDictionaryWords":["Слово"]})
+        );
+        assert_eq!(fs::read_to_string(config).unwrap(), data.to_string());
+    }
+}

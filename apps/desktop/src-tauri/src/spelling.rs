@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 #[allow(dead_code)]
 #[path = "../../rust/spell-rules/src/port.rs"]
-mod rules;
+pub(crate) mod rules;
 
 type Dictionary = Set<&'static [u8]>;
 static RU: LazyLock<Dictionary> = LazyLock::new(|| {

@@ -34,7 +34,7 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-type SettingsTab = "theme" | "language" | "shortcuts";
+type SettingsTab = "theme" | "language" | "shortcuts" | "profile";
 type ThemeCategory = "ui" | "editor" | "code" | "tables" | "typography" | "appearance";
 
 const appearanceToggles = [
@@ -90,6 +90,18 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
   } = useEditor();
 
   const [activeTab, setActiveTab] = useState<SettingsTab>("language");
+  const [includeHistory, setIncludeHistory] = useState(false);
+  const [migration, setMigration] = useState<"idle" | "busy" | "done" | "missing" | "failed">("idle");
+  const importProfile = async () => {
+    if (!window.api.importElectronProfile || migration === "busy") return;
+    setMigration("busy");
+    try {
+      await window.api.importElectronProfile(includeHistory);
+      setMigration("done");
+    } catch (error) {
+      setMigration(error === "missing" ? "missing" : "failed");
+    }
+  };
   const [closing, setClosing] = useState(false);
   const overlayMouseDownRef = useRef(false);
 
@@ -481,6 +493,9 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
     },
   ];
 
+  if (window.api.importElectronProfile) {
+    tabs.push({ key: "profile", label: t("settings.profile.title"), icon: Download, desc: t("settings.profile.desc") });
+  }
   const currentTabInfo = tabs.find((tItem) => tItem.key === activeTab) || tabs[0];
 
   const panelContent = (
@@ -1451,6 +1466,21 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
 
               {/* TAB: KEYBOARD SHORTCUTS */}
               {activeTab === "shortcuts" && <ShortcutSettings />}
+              {activeTab === "profile" && (
+                <div className="flex flex-col items-start gap-4 text-sm">
+                  <p>{t("settings.profile.info")}</p>
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" checked={includeHistory} disabled={migration === "busy"}
+                      onChange={event => { setIncludeHistory(event.target.checked); setMigration("idle"); }} />
+                    {t("settings.profile.history")}
+                  </label>
+                  <button className="rounded-md border border-[var(--border-default)] px-4 py-2 hover:bg-[var(--bg-hover)] disabled:opacity-60"
+                    disabled={migration === "busy" || migration === "done"} onClick={importProfile}>
+                    {t("settings.profile.import")}
+                  </button>
+                  {migration !== "idle" && <p role="status">{t(`settings.profile.${migration}`)}</p>}
+                </div>
+              )}
             </div>
           </div>
         </div>

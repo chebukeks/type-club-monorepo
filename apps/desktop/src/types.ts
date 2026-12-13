@@ -340,6 +340,7 @@ export interface IElectronAPI {
   importFile: () => Promise<OpenFileResult | null>;
   saveFileAs: (content: string, defaultName: string) => Promise<{ filePath: string } | null>;
   rendererReady?: () => void;
+  importElectronProfile?: (includeHistory: boolean) => Promise<void>;
   minimizeWindow: () => void;
   maximizeWindow: () => void;
   closeWindow: () => void;

@@ -40,6 +40,61 @@ pub struct History {
 }
 
 impl History {
+    pub fn from_electron(source: &Value) -> Self {
+        fn selection(value: &Value, folder: bool) -> Option<Selection> {
+            let path = PathBuf::from(value.as_str()?);
+            path.parent()?;
+            #[cfg(windows)]
+            if !matches!(path.components().next(), Some(std::path::Component::Prefix(p))
+                if matches!(p.kind(), std::path::Prefix::Disk(_)))
+            {
+                return None;
+            }
+            let target = crate::files::resolved(&path).ok()?;
+            if target.parent().is_none()
+                || if folder {
+                    !target.is_dir()
+                } else {
+                    !crate::files::markdown(&target) || !target.is_file()
+                }
+            {
+                return None;
+            }
+            Some(Selection { path, target })
+        }
+        let recent = |key: &str, folder| {
+            source[key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(32)
+                .filter_map(|v| selection(v, folder))
+                .collect()
+        };
+        Self {
+            last: selection(&source["lastFolderPath"], true),
+            files: recent("recentFiles", false),
+            folders: recent("recentFolders", true),
+        }
+    }
+
+    pub fn merge(&mut self, other: Self) {
+        self.last = self.last.take().or(other.last);
+        for (items, incoming) in [
+            (&mut self.files, other.files),
+            (&mut self.folders, other.folders),
+        ] {
+            for item in incoming {
+                if items.len() >= 10 {
+                    break;
+                }
+                if !items.iter().any(|old| old.target == item.target) {
+                    items.push(item);
+                }
+            }
+        }
+    }
+
     pub fn moved(&mut self, from: &Path, to: &Path, new_path: &Path) -> bool {
         let mut changed = false;
         for item in &mut self.files {
@@ -150,6 +205,34 @@ pub async fn set_history(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn import_keeps_preview_first_and_only_remembers_existing_selections() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::simplified(dir.path());
+        let note = root.join("note.md");
+        let data = root.join("private.json");
+        let folder = root.join("folder");
+        fs::create_dir(&folder).unwrap();
+        fs::write(&note, "note").unwrap();
+        fs::write(&data, "{}").unwrap();
+        let mut ws = Workspace::default();
+        ws.history
+            .merge(History::from_electron(&json!({"lastFolderPath":folder})));
+        let source = json!({"recentFiles":[data,note,note,root.join("missing.md"),"relative.md"],
+            "lastFolderPath":root, "recentFolders":[root,root]});
+        for _ in 0..2 {
+            ws.history.merge(History::from_electron(&source));
+        }
+        assert_eq!(
+            ws.history.view(),
+            json!({"lastFolderPath":folder,"recentFiles":[note],"recentFolders":[root]})
+        );
+        assert!(ws.document(&note).is_err());
+        ws.reopen(&note, false);
+        assert!(ws.document(&note).is_ok());
+        assert!(ws.root(root).is_err());
+    }
 
     #[test]
     fn moves_follow_recent_files_without_overwriting_or_crossing_roots() {
