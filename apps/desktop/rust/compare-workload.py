@@ -59,7 +59,7 @@ def evaluate(profile, settings):
     raise TimeoutError("Test renderer unavailable")
 
 
-def run(name, folder, tree, notes):
+def run(name, folder, tree, notes, mode):
     profile = folder / name
     profile.mkdir()
     env = os.environ.copy()
@@ -85,7 +85,7 @@ def run(name, folder, tree, notes):
                     raise RuntimeError("Missing test window")
                 time.sleep(.1)
             time.sleep(2)
-            data = evaluate(profile, dict(root=str(tree) if tree else None, count=len(notes),
+            data = evaluate(profile, dict(root=str(tree) if tree else None, count=len(notes), mode=mode,
                                           total=2000 + len(list(notes[0].parent.glob("*.md"))),
                                           spring=SPRING, large=LARGE))
             samples = []
@@ -145,7 +145,7 @@ def main(source, mode):
             print(name, flush=True)
             shutil.copyfile(source / SPRING, tree / SPRING)
             data = run(name, Path(temp), None if mode == "tabs" else tree,
-                       [tree / SPRING] if mode in ("tree", "grouped") else notes)
+                       [tree / SPRING] if mode in ("tree", "grouped") else notes, mode)
             results[name] = data
             print(name, {k: round(statistics.median(v), 1) if isinstance(v, list) and v else v
                          for k, v in data.items()}, flush=True)
@@ -155,6 +155,6 @@ def main(source, mode):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("source", type=Path)
-    parser.add_argument("mode", choices=["tabs", "tree", "nested", "grouped"])
+    parser.add_argument("mode", choices=["tabs", "tree", "nested", "grouped", "expanded"])
     args = parser.parse_args()
     main(args.source, args.mode)

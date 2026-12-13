@@ -1,5 +1,5 @@
 // Executed in the test window only. Return timings and counts, never document text.
-async ({ root, count, total, spring, large }) => {
+async ({ root, count, total, spring, large, mode }) => {
   const tabs = () => [...document.querySelectorAll('.workspace-tab')]
   const editor = () => document.querySelector('.ProseMirror[contenteditable=true]')
   const frame = () => new Promise(resolve => requestAnimationFrame(resolve))
@@ -27,6 +27,50 @@ async ({ root, count, total, spring, large }) => {
     if (i) result.scan.push(elapsed)
   }
   result.rows = document.querySelectorAll('[data-sidebar-file]').length
+  if (mode === 'expanded') {
+    window.benchStep('Checking sidebar')
+    const panel = document.querySelector('[data-sidebar-root]')
+    const rows = () => [...panel.querySelectorAll('[data-sidebar-file]')]
+    const initialHeight = panel.scrollHeight
+    if (initialHeight < 40000 || result.rows > 200) throw Error('Tree not windowed')
+    const first = panel.querySelector('[data-sidebar-folder]')
+    first.click()
+    await until(() => panel.scrollHeight < initialHeight - 1000, 'collapse')
+    first.click()
+    await until(() => panel.scrollHeight >= initialHeight - 2, 'expand')
+    async function scrollCheck() {
+      const seen = new Set()
+      for (const fraction of [0, .5, 1]) {
+        panel.scrollTop = fraction * panel.scrollHeight
+        await paint()
+        const bounds = panel.getBoundingClientRect()
+        const visible = () => rows().find(row => {
+          const box = row.getBoundingClientRect()
+          return box.top >= bounds.top && box.bottom <= bounds.bottom
+        })
+        await until(visible, 'scroll')
+        seen.add(visible().dataset.sidebarFile)
+        if (rows().length > 200) throw Error('Too many mounted rows')
+      }
+      if (seen.size !== 3) throw Error('Repeated viewport after scroll')
+      panel.scrollTop = 0
+      await paint()
+    }
+    await scrollCheck()
+    const input = document.querySelector('.workspace-sidebar input[type=text]')
+    const search = text => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, text)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    search('.md')
+    await until(() => !panel.querySelector('[data-sidebar-folder]'), 'search')
+    await scrollCheck()
+    search(spring)
+    await until(() => rows().length === 1 && rows()[0].dataset.sidebarFile.endsWith(spring), 'match')
+    search('')
+    await until(() => panel.querySelector('[data-sidebar-folder]'), 'clear search')
+    result.sidebarChecked = true
+  }
   if (count === 1) return {tabs: tabs().length, rows: result.rows, scan: result.scan}
   window.benchStep('Switching')
   async function activate(name) {
