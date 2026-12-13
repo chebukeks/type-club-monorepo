@@ -1,5 +1,6 @@
 """Time visible windows and painted paragraphs in isolated Windows release builds."""
 import ctypes
+import argparse
 import json
 import os
 from pathlib import Path
@@ -120,6 +121,9 @@ def measure(name, folder, note, sample_memory):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--document", type=Path, help="Local Markdown sample with several lines of visible text")
+    args = parser.parse_args()
     ctypes.windll.user32.SetProcessDPIAware()
     if b"ru.type-club.desktop.benchmark" not in APPS["Preview"].read_bytes():
         raise RuntimeError("Build with the benchmark identifier first")
@@ -129,8 +133,11 @@ def main():
     folder = Path(tempfile.mkdtemp(dir=TARGET, prefix="comparison-"))
     print(folder.name, flush=True)
     note = folder / "sample.md"
-    note.write_text("# Type Club\n\n" + "A paragraph with **bold** and *italic* words.\n\n" * 100,
-                    encoding="utf-8")
+    if args.document:
+        note.write_bytes(args.document.read_bytes())
+    else:
+        note.write_text("# Type Club\n\n" + "A paragraph with **bold** and *italic* words.\n\n" * 100,
+                        encoding="utf-8")
     results = {name: [] for name in APPS}
     for i in range(7):
         print("Fresh profile" if not i else f"Repeat {i}", flush=True)
