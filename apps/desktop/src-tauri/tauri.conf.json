@@ -19,6 +19,7 @@
       }]
     },
     "windows": [{
+      "create": false,
       "title": "Type Club Preview",
       "width": 1200, "height": 800, "minWidth": 800, "minHeight": 500,
       "decorations": false

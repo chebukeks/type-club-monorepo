@@ -219,6 +219,11 @@ fn version() -> &'static str {
 }
 
 #[tauri::command]
+fn set_interface_zoom(window: WebviewWindow, percent: u16) -> tauri::Result<()> {
+    window.set_zoom(f64::from(percent.clamp(50, 200)) / 100.0)
+}
+
+#[tauri::command]
 fn window_action(window: WebviewWindow, action: &str) -> tauri::Result<()> {
     match action {
         "drag" => window.start_dragging(),
@@ -227,6 +232,9 @@ fn window_action(window: WebviewWindow, action: &str) -> tauri::Result<()> {
         "maximize" => window.maximize(),
         "close" => window.close(),
         "destroy" => {
+            if let Some(theme) = window.get_webview_window("theme") {
+                let _ = theme.destroy();
+            }
             placement::save(&window);
             window.destroy()
         }
@@ -267,15 +275,41 @@ fn main() {
         .register_uri_scheme_protocol("typeclub-image", media::protocol)
         .manage(Mutex::new(ws))
         .setup(|app| {
+            use tauri::{WebviewWindowBuilder, webview::NewWindowResponse};
+            let handle = app.handle().clone();
+            let main = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                .on_new_window(move |url, features| {
+                    if url.as_str() != "about:blank" {
+                        return NewWindowResponse::Deny;
+                    }
+                    // React renders the live theme panel into the opener's blank child.
+                    let child = WebviewWindowBuilder::new(
+                        &handle,
+                        "theme",
+                        tauri::WebviewUrl::External(url),
+                    )
+                    .window_features(features)
+                    .title("Type Club Preview")
+                    .inner_size(940.0, 700.0)
+                    .min_inner_size(640.0, 460.0)
+                    .on_navigation(|url| url.as_str() == "about:blank")
+                    .on_document_title_changed(|window, title| {
+                        let _ = window.set_title(&title);
+                    })
+                    .build();
+                    match child {
+                        Ok(window) => NewWindowResponse::Create { window },
+                        Err(_) => NewWindowResponse::Deny,
+                    }
+                })
+                .build()?;
             if let Ok(dir) = app.path().app_local_data_dir() {
                 let history = history::History::load(&dir.join("history.json"));
                 access(&app.state(), |ws| {
                     ws.history = history;
                     Ok(())
                 })?;
-                if let Some(window) = app.get_webview_window("main") {
-                    placement::restore(&window, &dir);
-                }
+                placement::restore(&main, &dir);
             }
             Ok(())
         })
@@ -340,6 +374,7 @@ fn main() {
             rename_item,
             startup_files,
             window_action,
+            set_interface_zoom,
             version
         ])
         .run(tauri::generate_context!())

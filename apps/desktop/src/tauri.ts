@@ -114,8 +114,9 @@ function onWorkspaceChanged(callback: (change: WorkspaceChange) => void) {
 let scale = 1
 function zoom(next: number) {
   scale = Math.min(2, Math.max(0.5, next))
-  document.documentElement.style.zoom = String(scale)
-  return Math.round(scale * 100)
+  const percent = Math.round(scale * 100)
+  void invoke('set_interface_zoom', { percent })
+  return percent
 }
 
 const spellingEnabled = () => settings.spellcheck !== false

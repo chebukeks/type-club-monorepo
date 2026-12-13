@@ -187,6 +187,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
       });
 
       win.document.documentElement.className = document.documentElement.className;
+      win.document.documentElement.dataset.theme = document.documentElement.dataset.theme ?? "";
       win.document.documentElement.style.cssText = document.documentElement.style.cssText;
       win.document.body.className = document.body.className;
       win.document.body.style.margin = "0";
@@ -200,6 +201,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
       const observer = new MutationObserver(() => {
         if (win && !win.closed) {
           win.document.documentElement.className = document.documentElement.className;
+          win.document.documentElement.dataset.theme = document.documentElement.dataset.theme ?? "";
           win.document.documentElement.style.cssText = document.documentElement.style.cssText;
         }
       });
@@ -210,6 +212,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
 
       const handleWindowClose = () => {
         observer.disconnect();
+        if (pipWindowRef.current !== win) return;
         pipWindowRef.current = null;
         setPipWindow(null);
         setIsDetached(false);
