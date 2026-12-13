@@ -5,6 +5,7 @@ import React, { createContext, useContext, useReducer, useCallback, useEffect, u
 import type { AppState, AppAction, FileEntry, ThemeMode, EditorMode, WordLimit, FocusMode, TocLayoutMode, StatsLayoutMode, AppTheme, Tab } from '../types'
 import { articlesApi, getToken } from '../api'
 import { useAuth } from './AuthContext'
+import { useArticleRole, type ArticleRole } from '../hooks/useArticleRole'
 import { Locale, TranslationKey, getTranslation } from '@type-club/editor'
 import { DARK_THEME, LIGHT_THEME, BUILTIN_THEMES, applyThemeToDOM as applyCustomThemeToDOM } from '../utils/themePresets'
 import { suggestFileName } from '../utils/fileUtils'
@@ -417,6 +418,7 @@ function appReducer(state: AppState, action: AppAction): AppState {
 // Контекст
 // ============================================================
 interface EditorContextValue {
+  userRole: ArticleRole | null
   state: AppState
   dispatch: React.Dispatch<AppAction>
   openFile: (filePath: string, fileName: string) => Promise<void>
@@ -499,7 +501,9 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(appReducer, initialState)
   const stateRef = useRef(state)
   stateRef.current = state
-  const userId = useAuth().user?.id
+  const { user } = useAuth()
+  const userId = user?.id
+  const userRole = useArticleRole(state.tabs.find(tab => tab.id === state.activeTabId)?.articleId ?? null, user)
   const previousUserId = useRef(userId)
   useLayoutEffect(() => {
     if (previousUserId.current !== undefined && previousUserId.current !== userId) {
@@ -1637,7 +1641,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <EditorContext.Provider value={{
-      state, dispatch,
+      state, dispatch, userRole,
       openFile, saveActiveFile, openFolder,
       openFileViaDialog, importFileViaDialog, saveActiveFileAs,
       createFile, createFolder, refreshFileTree,

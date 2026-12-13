@@ -1,7 +1,6 @@
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState } from "react";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
-import { Awareness } from "y-protocols/awareness";
 import { getToken } from "../api";
 import { config } from "../config";
 import type { CollaborationConfig } from "@type-club/editor";
@@ -9,121 +8,86 @@ import type { CollaborationConfig } from "@type-club/editor";
 interface CollaborationState {
   config: CollaborationConfig | null;
   connected: boolean;
-  status: 'connected' | 'connecting' | 'disconnected';
+  status: "connected" | "connecting" | "disconnected";
   synced: boolean;
   peers: number;
 }
+
+const idle: CollaborationState = {
+  config: null, connected: false, status: "disconnected", synced: false, peers: 0,
+};
 
 export function useCollaboration(
   articleId: number | null,
   user: { id?: number; nickname: string } | null,
   userRole?: string | null
 ): CollaborationState {
-  const [connected, setConnected] = useState(false);
-  const [status, setStatus] = useState<'connected' | 'connecting' | 'disconnected'>('connecting');
-  const [synced, setSynced] = useState(false);
-  const [peers, setPeers] = useState(0);
-
-  const collabObj = useMemo(() => {
-    if (!articleId) return null;
-
-    const ydoc = new Y.Doc();
-    const yXmlFragment = ydoc.getXmlFragment("content");
-    const awareness = new Awareness(ydoc);
-
-    if (user) {
-      awareness.setLocalStateField("user", {
-        name: user.nickname,
-        userId: user.id,
-        role: userRole,
-        color: "#" + Math.floor(Math.random() * 16777215).toString(16).padStart(6, "0"),
-      });
-    }
-
-    const token = getToken() || "";
-    const wsUrl = config.collabWsUrl;
-    const roomName = `article-${articleId}`;
-    const provider = new WebsocketProvider(
-      wsUrl,
-      roomName,
-      ydoc,
-      {
-        awareness,
-        params: { articleId: String(articleId), token },
-      }
-    );
-
-    let destroyed = false;
-    const destroyAll = () => {
-      if (destroyed) return;
-      destroyed = true;
-      provider.disconnect();
-      ydoc.destroy();
-    };
-
-    const configObj: CollaborationConfig = {
-      yXmlFragment,
-      awareness,
-      destroy: destroyAll,
-    };
-
-    return { configObj, provider, awareness, articleId };
-  }, [articleId]);
+  const token = user && getToken();
+  const [room, setRoom] = useState<(CollaborationState & {
+    articleId: number; token: string;
+  }) | null>(null);
 
   useEffect(() => {
-    if (!collabObj) {
-      setConnected(false);
-      setSynced(false);
-      setPeers(0);
+    if (!articleId || !token) {
+      setRoom(null);
       return;
     }
-
-    const { provider, awareness } = collabObj;
-
-    const onStatus = (event: { status: string }) => {
-      const s = event.status as 'connected' | 'connecting' | 'disconnected';
-      setStatus(s);
-      setConnected(s === "connected");
-    };
-    const onSync = (isSynced: boolean) => {
-      setSynced(isSynced);
+    const doc = new Y.Doc();
+    const provider = new WebsocketProvider(config.collabWsUrl, `article-${articleId}`, doc, {
+      params: { articleId: String(articleId), token },
+      connect: false,
+      // Every session must sync through the server, including tabs on the same machine.
+      disableBc: true,
+    });
+    const { awareness } = provider;
+    let destroyed = false;
+    const update = (patch: Partial<CollaborationState>) => {
+      setRoom(prev => prev?.config === binding ? { ...prev, ...patch } : prev);
     };
     const updatePeers = () => {
-      const states = awareness.getStates();
-      let count = 0;
-      states.forEach((state) => {
-        if (state.user && state.user.name) count++;
-      });
-      setPeers(count);
+      update({ peers: [...awareness.getStates().values()].filter(s => s.user?.name).length });
     };
-
-    provider.on("status", onStatus);
-    provider.on("sync", onSync);
-    awareness.on("change", updatePeers);
-
-    return () => {
-      provider.off("status", onStatus);
-      provider.off("sync", onSync);
-      awareness.off("change", updatePeers);
-      collabObj.configObj.destroy();
+    const binding: CollaborationConfig = {
+      yXmlFragment: doc.getXmlFragment("content"),
+      awareness,
+      destroy() {
+        if (destroyed) return;
+        destroyed = true;
+        awareness.off("change", updatePeers);
+        provider.destroy();
+        doc.destroy();
+      },
     };
-  }, [collabObj]);
-
-  useEffect(() => {
-    if (!user || !collabObj) return;
-    collabObj.awareness.setLocalStateField("user", {
-      name: user.nickname,
-      userId: user.id,
-      role: userRole,
-      color: "#" + Math.floor(Math.random() * 16777215).toString(16).padStart(6, "0"),
+    setRoom({ ...idle, articleId, token, config: binding, status: "connecting" });
+    provider.on("status", ({ status }: { status: CollaborationState["status"] }) => {
+      // y-websocket removes remote states on disconnect but keeps their clocks.
+      // Accept the server's snapshot even if a peer hasn't moved since then.
+      if (status === "disconnected") {
+        for (const id of awareness.meta.keys()) {
+          if (id !== awareness.clientID) awareness.meta.delete(id);
+        }
+      }
+      if (status === "connected") awareness.setLocalState(awareness.getLocalState());
+      update({ status, connected: status === "connected" });
     });
-  }, [user, userRole, collabObj]);
+    provider.on("sync", (synced: boolean) => update({ synced }));
+    awareness.on("change", updatePeers);
+    // StrictMode can dispose a newly mounted effect before it is committed.
+    queueMicrotask(() => { if (!destroyed) provider.connect(); });
+    return binding.destroy;
+  }, [articleId, token]);
 
-  return {
-    config: collabObj ? collabObj.configObj : null,
-    connected,
-    status,
-    synced,
-    peers,
-  };
+  const active = room && room.articleId === articleId && room.token === token ? room : idle;
+  const awareness = active.config?.awareness;
+  useEffect(() => {
+    if (!user || !awareness) return;
+    awareness.setLocalStateField("user", {
+      name: user.nickname, userId: user.id, role: userRole,
+      color: awareness.getLocalState()?.user?.color ??
+        "#" + Math.floor(Math.random() * 16777215).toString(16).padStart(6, "0"),
+    });
+  }, [user?.id, user?.nickname, userRole, awareness]);
+
+  const { config: binding, connected, status, synced, peers } = active;
+  return { config: binding, connected, status, synced, peers };
 }

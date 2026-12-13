@@ -188,7 +188,6 @@ export const articlesApi = {
   update: (id: number, data: { title?: string; content?: string; access_state?: string; slug?: string; publication?: PublicationOptions }) =>
     api.patch<Article>(`/articles/${id}`, data),
   delete: (id: number) => api.delete<void>(`/articles/${id}`),
-  myRole: (articleId: number) => api.get<{ role: string }>(`/articles/${articleId}/my-role`),
   uploadImage: async (articleId: number, file: File | Blob) => {
     const formData = new FormData();
     formData.append("file", file);

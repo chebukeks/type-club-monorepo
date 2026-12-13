@@ -18,7 +18,7 @@ import { useAuth } from '../context/AuthContext'
 import { config } from '../config'
 import { useCollaboration } from '../hooks/useCollaboration'
 import { ChevronRight } from 'lucide-react'
-import { articlesApi, collaborationApi } from '../api'
+import { articlesApi } from '../api'
 import { SearchBar, RawSearchBar, searchPlugin } from './SearchBar'
 import { AddNoteModal } from './AddNoteModal'
 import TableOfContents from './TableOfContents'
@@ -40,7 +40,7 @@ function imageBlobToDataUrl(blob: Blob): Promise<string> {
 
 export function MarkdownEditor() {
   const { overrides } = useShortcuts()
-  const { state, dispatch, setTextZoom, setDocumentZoom, t } = useEditor()
+  const { state, userRole, dispatch, setTextZoom, setDocumentZoom, t } = useEditor()
   const [editorView, setEditorView] = useState<EditorView | null>(null)
   const [rawTextarea, setRawTextarea] = useState<HTMLTextAreaElement | null>(null)
   const [rawSearchMatch, setRawSearchMatch] = useState<{ from: number; to: number } | null>(null)
@@ -137,35 +137,7 @@ export function MarkdownEditor() {
   const content = activeTab?.content || ''
   const articleId = activeTab?.articleId ?? null
 
-  const [rolesMap, setRolesMap] = useState<Record<number, 'author' | 'co_author' | 'editor' | null>>({})
-  const userRole = articleId ? (rolesMap[articleId] ?? null) : null
   const [showAddNoteModal, setShowAddNoteModal] = useState(false)
-
-  useEffect(() => {
-    if (!articleId || !user || rolesMap[articleId] !== undefined) {
-      return
-    }
-    let isCurrent = true
-    articlesApi.get(articleId).then((art) => {
-      if (!isCurrent) return
-      if (art.author_id === user.id) {
-        setRolesMap((prev) => ({ ...prev, [articleId]: 'author' }))
-      } else {
-        collaborationApi.list(articleId)
-          .then((list) => {
-            if (!isCurrent) return
-            const me = list.find((c) => c.user_id === user.id)
-            const role = (me?.role as any) ?? null
-            setRolesMap((prev) => ({ ...prev, [articleId]: role }))
-          })
-          .catch(() => { if (isCurrent) setRolesMap((prev) => ({ ...prev, [articleId]: null })) })
-      }
-    }).catch(() => { if (isCurrent) setRolesMap((prev) => ({ ...prev, [articleId]: null })) })
-
-    return () => {
-      isCurrent = false
-    }
-  }, [articleId, user, rolesMap])
 
   useEffect(() => {
     const handler = () => setShowAddNoteModal(true)

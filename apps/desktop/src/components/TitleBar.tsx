@@ -5,7 +5,6 @@ import { ArrowDownCircle } from 'lucide-react'
 import { RawModeWarningModal, STORAGE_KEY_HIDE_RAW_WARNING } from './RawModeWarningModal'
 import { useEditor } from '../context/EditorContext'
 import { useAuth } from '../context/AuthContext'
-import { articlesApi, collaborationApi } from '../api'
 import { config } from '../config'
 import { Users, Lightbulb, PanelLeftClose, PanelLeftOpen, PanelTopClose, PanelTopOpen } from 'lucide-react'
 import type { EditorMode, UpdateInfo } from '../types'
@@ -130,44 +129,17 @@ export function TitleBar() {
   const [showCollab, setShowCollab] = useState(false)
   const [showRawWarning, setShowRawWarning] = useState(false)
   const [showProfileMenu, setShowProfileMenu] = useState(false)
-  const { state, dispatch, setEditorMode, toggleSidebar, toggleTabBar, t } = useEditor()
+  const { state, userRole, dispatch, setEditorMode, toggleSidebar, toggleTabBar, t } = useEditor()
   const { user, logout } = useAuth()
   const [modeLoading, setModeLoading] = useState(false)
 
   const activeTab = state.tabs.find((t) => t.id === state.activeTabId)
   const articleId = activeTab?.articleId ?? null
   const isOnlineArticle = !!articleId
+  const canPublish = !!user && (!articleId || userRole === 'author')
 
-  const [rolesMap, setRolesMap] = useState<Record<number, 'author' | 'co_author' | 'editor' | null>>({})
-  const userRole = articleId ? (rolesMap[articleId] ?? null) : null
   const suggestionModeActive = articleId != null && (activeTab?.suggestionMode ?? false)
   const isSuggestionActive = articleId != null && (userRole === 'editor' || suggestionModeActive)
-
-  useEffect(() => {
-    if (!articleId || !user || rolesMap[articleId] !== undefined) {
-      return
-    }
-    let isCurrent = true
-    articlesApi.get(articleId).then((art) => {
-      if (!isCurrent) return
-      if (art.author_id === user.id) {
-        setRolesMap((prev) => ({ ...prev, [articleId]: 'author' }))
-      } else {
-        collaborationApi.list(articleId)
-          .then(list => {
-            if (!isCurrent) return
-            const me = list.find((c) => c.user_id === user.id)
-            const role = (me?.role as any) ?? null
-            setRolesMap((prev) => ({ ...prev, [articleId]: role }))
-          })
-          .catch(() => { if (isCurrent) setRolesMap((prev) => ({ ...prev, [articleId]: null })) })
-      }
-    }).catch(() => { if (isCurrent) setRolesMap((prev) => ({ ...prev, [articleId]: null })) })
-
-    return () => {
-      isCurrent = false
-    }
-  }, [articleId, user, rolesMap])
 
   // Слушаем событие от MarkdownEditor, что редактор готов
   useEffect(() => {
@@ -366,7 +338,7 @@ export function TitleBar() {
           )}
 
           {/* Кнопка "Публикация / Поделиться" (для автора или новой статьи) */}
-          {user && (!articleId || userRole === 'author') && (
+          {canPublish && (
             <button
               onClick={() => setShowPublish(true)}
               className={`w-9 h-full flex items-center justify-center transition-colors ${
@@ -479,7 +451,7 @@ export function TitleBar() {
       {/* Модальные окна */}
       <Suspense fallback={null}>
         {showAuth && <AuthModal onClose={() => setShowAuth(false)} />}
-        {showPublish && <PublishModal onClose={() => setShowPublish(false)} />}
+        {showPublish && canPublish && <PublishModal onClose={() => setShowPublish(false)} />}
         {showCollab && articleId && <CollaborationModal articleId={articleId} onClose={() => setShowCollab(false)} />}
         {showSettingsModal && <SettingsModal onClose={() => setShowSettingsModal(false)} />}
         {showUpdateModal && (
