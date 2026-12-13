@@ -222,7 +222,11 @@ mod tests {
                     let result = render(
                         handle.clone(),
                         Source {
-                            html: "<html><body><h1>Type Club PDF</h1><p>Проверка</p><img width='48' src='./тест%201.png'></body></html>"
+                            html: concat!("<html><body><h1>Type Club PDF</h1><p>Проверка</p><img width='48' src='./тест%201.png'>",
+                                "<section style='break-before:page'><table><thead><tr><th>Table</th></tr></thead>",
+                                "<tbody><tr><td>Ячейка</td></tr></tbody></table>",
+                                "<div class='mermaid'>flowchart LR\nA[Start] --> B[Finish]</div>",
+                                "<div class='mermaid'>invalid-diagram-source</div></section></body></html>")
                                 .into(),
                             options: Options {
                                 landscape: true,
@@ -242,12 +246,24 @@ mod tests {
             .unwrap();
         app.run_return(|_, _| {});
         let bytes = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        if std::env::var_os("TYPE_CLUB_KEEP_PRINT_SAMPLE").is_some() {
+            std::fs::write("target/print-sample.pdf", &bytes).unwrap();
+        }
         let text = pdf_extract::extract_text_from_mem(&bytes).unwrap();
         assert!(
             text.contains("Type Club PDF") && text.contains("Проверка") && text.contains('1'),
             "{text}"
         );
         let pdf = pdf_extract::Document::load_mem(&bytes).unwrap();
+        assert_eq!(pdf.get_pages().len(), 2, "{text}");
+        assert!(
+            text.contains("Ячейка")
+                && text.contains("Start")
+                && text.contains("Finish")
+                && !text.contains("flowchart")
+                && text.contains("invalid-diagram-source"),
+            "{text}"
+        );
         assert!(
             pdf.objects.values().any(|obj| obj
                 .as_stream()

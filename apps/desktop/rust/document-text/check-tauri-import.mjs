@@ -36,7 +36,7 @@ function pdf(pages, alphabet = '') {
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica' + (alphabet ? ' /ToUnicode ' + cmapId + ' 0 R' : '') + ' >>',
   ]
   for (const text of pages) {
-    const stream = 'BT /F1 14 Tf 50 700 Td (' + text + ') Tj ET'
+    const stream = 'BT /F1 14 Tf 50 700 Td (' + text.split('\n').join(') Tj 0 -18 Td (') + ') Tj ET'
     objects.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ' + (objects.length + 2) + ' 0 R >>',
       '<< /Length ' + stream.length + ' >>\nstream\n' + stream + '\nendstream')
   }
@@ -71,7 +71,40 @@ async function mathDocument() {
   return zip.generateAsync({ type: 'nodebuffer' })
 }
 
+async function richDocument() {
+  const bold = text => new TextRun({ text, bold: true })
+  return Packer.toBuffer(new Document({ sections: [{ children: [
+    new Paragraph({ children: [bold('Раз'), bold('дел'), new TextRun(' и '),
+      new TextRun({ text: 'пример', italics: true, bold: true })] }),
+    new Paragraph({ children: [new ExternalHyperlink({ link: 'https://example.com/docs',
+      children: [new TextRun('Читать '), bold('дальше')] })] }),
+    new Paragraph({ children: [new TextRun('До'), new TextRun({ text: 'после', break: 1 })] }),
+    new Paragraph({ children: [new TextRun('H'), new TextRun({text: '2', subScript: true}), new TextRun('O')] }),
+  ] }] }))
+}
+
+async function structuredDocument() {
+  const zip = await JSZip.loadAsync(await markdownToDocxBuffer('Placeholder'))
+  const xml = await zip.file('word/document.xml').async('string')
+  const para = text => '<w:p><w:r><w:t>' + text + '</w:t></w:r></w:p>'
+  zip.file('word/document.xml', xml.replace(/<w:p\b[\s\S]*?<\/w:p>/, [
+    para('Начало'),
+    '<w:sdt><w:sdtPr/><w:sdtContent>' + para('Внутри поля') + '</w:sdtContent></w:sdt>',
+    '<w:p><w:del><w:r><w:delText>Старое</w:delText></w:r></w:del><w:ins><w:r><w:t>Новое</w:t></w:r></w:ins></w:p>',
+    '<w:p><w:r><w:t>До</w:t><w:noBreakHyphen/><w:t>после</w:t></w:r></w:p>',
+  ].join('')))
+  return zip.generateAsync({ type: 'nodebuffer' })
+}
+
 const fixtures = new Map([
+  ['wrapped.pdf', pdf(['Intro.\nA multi-\nline example\n1. Item one\n2. Item two', 'Conclusion'])],
+  ['rich.docx', await richDocument()],
+  ['structured.docx', await structuredDocument()],
+  ['nested.docx', await Packer.toBuffer(new Document({sections: [{children: [
+    new Paragraph({text:'Первый',bullet:{level:0}}),
+    new Paragraph({text:'Вложенный',bullet:{level:1}}),
+    new Paragraph({text:'Второй',bullet:{level:0}}),
+  ]}]}))],
   ['text.pdf', pdf(['Type Club PDF'])],
   ['pages.pdf', pdf(['First page', 'Second page'])],
   ['cyrillic.pdf', pdf(['ABCDEF'], 'Привет')],
@@ -99,13 +132,20 @@ try {
   assert.match(expected.get('preview.md'), /\$x\$/)
   assert.equal(expected.get('pages.md'), 'First page\n\nSecond page')
   assert.equal(expected.get('cyrillic.md'), 'Привет')
+  assert.equal(expected.get('wrapped.md'), 'Intro.\n\nA multiline example\n\n1. Item one\n\n2. Item two\n\nConclusion')
+  assert.match(expected.get('structured.md'), /Внутри поля/)
+  assert.match(expected.get('rich.md'), /\*\*Раздел\*\*/)
   const output = execFileSync('cargo', ['test', '--locked', '--manifest-path', 'src-tauri/Cargo.toml',
     'exchange::tests::compare_desktop_imports', '--', '--ignored', '--nocapture'], {
     env: { ...process.env, TYPE_CLUB_IMPORT_FIXTURES: dir }, encoding: 'utf8',
   })
   const results = new Map([...output.matchAll(/IMPORT_RESULT=(.+)/g)].map(m => JSON.parse(m[1])))
+  // Electron's HTML converter merges the inner item into the parent.
+  assert.equal(results.get('nested.md'), '- Первый\n  - Вложенный\n- Второй')
+  expected.delete('nested.md')
+  results.delete('nested.md')
   assert.deepEqual(results, expected)
-  console.log(results.size, 'documents matched after removing pdf-parse page counters')
+  console.log(results.size, 'documents matched after removing pdf-parse page counters, nested list checked separately')
 } finally {
   for (const name of fixtures.keys()) {
     try { unlinkSync(join(dir, name)) } catch (e) { if (e.code !== 'ENOENT') throw e }

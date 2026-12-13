@@ -148,6 +148,32 @@ struct Renderer<'a> {
     remaining_images: usize,
 }
 
+// Word splits text into runs even when a formatting span or link continues.
+// Close only the part of the nesting that changes at each run boundary.
+#[derive(PartialEq)]
+enum Mark {
+    Link(String),
+    Tag(&'static str),
+}
+
+fn transition(out: &mut String, active: &mut Vec<Mark>, next: Vec<Mark>) {
+    let shared = active.iter().zip(&next).take_while(|(a, b)| a == b).count();
+    for mark in active[shared..].iter().rev() {
+        let tag = match mark {
+            Mark::Link(_) => "a",
+            Mark::Tag(tag) => tag,
+        };
+        out.push_str(&format!("</{tag}>"));
+    }
+    for mark in &next[shared..] {
+        match mark {
+            Mark::Link(url) => out.push_str(&format!(r#"<a href="{}">"#, escape(url))),
+            Mark::Tag(tag) => out.push_str(&format!("<{tag}>")),
+        }
+    }
+    *active = next;
+}
+
 impl Renderer<'_> {
     fn image(&mut self, drawing: Node<'_, '_>) -> Response<String> {
         let Some(target) = drawing
@@ -198,8 +224,10 @@ impl Renderer<'_> {
                 && !n.text().unwrap_or("").trim().is_empty()
         });
         let mut out = String::new();
+        let mut active = Vec::new();
         for n in p.descendants().filter(|n| n.is_element()) {
             if n.has_tag_name("oMath") {
+                transition(&mut out, &mut active, vec![]);
                 let math =
                     converter::omml_to_latex(n.document().input_text()[n.range()].to_owned())?;
                 if block {
@@ -213,6 +241,7 @@ impl Renderer<'_> {
                     match item.tag_name().name() {
                         "t" => text.push_str(&escape(item.text().unwrap_or(""))),
                         "tab" => text.push('\t'),
+                        "noBreakHyphen" => text.push('‑'),
                         "br" | "cr" => text.push_str("<br/>"),
                         "drawing" => text.push_str(&self.image(item)?),
                         _ => (),
@@ -221,18 +250,7 @@ impl Renderer<'_> {
                 if text.is_empty() {
                     continue;
                 }
-                if let Some(props) = child(n, "rPr") {
-                    for (key, tag) in [("b", "strong"), ("i", "em"), ("strike", "s")] {
-                        if child(props, key).is_some()
-                            && !matches!(val(props, key), Some("0" | "false" | "off"))
-                        {
-                            text = format!("<{tag}>{text}</{tag}>");
-                        }
-                    }
-                    if self.styles.style(val(props, "rStyle").unwrap_or("")) == "code" {
-                        text = format!("<code>{text}</code>");
-                    }
-                }
+                let mut marks = Vec::new();
                 if let Some(url) = n
                     .parent()
                     .filter(|p| p.has_tag_name("hyperlink"))
@@ -244,32 +262,91 @@ impl Renderer<'_> {
                             || url.starts_with("mailto:")
                     })
                 {
-                    text = format!(r#"<a href="{}">{text}</a>"#, escape(url));
+                    marks.push(Mark::Link(url.clone()));
                 }
+                if let Some(props) = child(n, "rPr") {
+                    if self.styles.style(val(props, "rStyle").unwrap_or("")) == "code" {
+                        marks.push(Mark::Tag("code"));
+                    }
+                    for (key, tag) in [("strike", "s"), ("i", "em"), ("b", "strong")] {
+                        if child(props, key).is_some()
+                            && !matches!(val(props, key), Some("0" | "false" | "off"))
+                        {
+                            marks.push(Mark::Tag(tag));
+                        }
+                    }
+                }
+                transition(&mut out, &mut active, marks);
                 out.push_str(&text);
             }
         }
+        transition(&mut out, &mut active, vec![]);
         Ok(out)
     }
 
     fn body(&mut self, body: Node<'_, '_>) -> Response<String> {
         let mut html = String::new();
-        let mut current = None;
-        for node in body.children().filter(|n| n.is_element()) {
+        let mut levels: Vec<(&str, usize)> = Vec::new();
+        // Walk only block-level content controls, never re-read table cells as body paragraphs.
+        let mut blocks = vec![body.children()];
+        while let Some(children) = blocks.last_mut() {
+            let Some(node) = children.next() else {
+                blocks.pop();
+                continue;
+            };
+            if node.has_tag_name("sdt") {
+                if let Some(content) = child(node, "sdtContent") {
+                    blocks.push(content.children());
+                }
+                continue;
+            }
+            if !node.has_tag_name("p") && !node.has_tag_name("tbl") {
+                continue;
+            }
             let tag = self.styles.paragraph_tag(node);
-            let list = matches!(tag, "ul" | "ol").then_some(tag);
-            if current != list {
-                if let Some(old) = current {
-                    html.push_str(&format!("</{old}>"));
+            if matches!(tag, "ul" | "ol") {
+                let level = child(node, "pPr")
+                    .and_then(|p| child(p, "numPr"))
+                    .and_then(|n| val(n, "ilvl"))
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .unwrap_or(0)
+                    .min(8)
+                    .min(levels.len());
+                // Emit markers directly: the shared HTML converter flattens nested <li> tags.
+                levels.truncate(level + 1);
+                if levels.get(level).is_some_and(|(kind, _)| *kind != tag) {
+                    levels.pop();
+                    if level == 0 {
+                        html.push_str("</p>");
+                    }
                 }
-                if let Some(new) = list {
-                    html.push_str(&format!("<{new}>"));
+                html.push_str(if levels.is_empty() { "<p>" } else { "<br/>" });
+                if levels.len() == level {
+                    levels.push((tag, 0));
                 }
-                current = list;
+                levels[level].1 += 1;
+                // Markdown children start under their parent's text, after the marker.
+                for (kind, count) in &levels[..level] {
+                    let width = if *kind == "ol" {
+                        count.ilog10() as usize + 3
+                    } else {
+                        2
+                    };
+                    html.push_str(&" ".repeat(width));
+                }
+                if tag == "ol" {
+                    html.push_str(&format!("{}. ", levels[level].1));
+                } else {
+                    html.push_str("- ");
+                }
+                html.push_str(self.paragraph(node)?.trim());
+                continue;
+            } else if !levels.is_empty() {
+                html.push_str("</p>");
+                levels.clear();
             }
             if node.has_tag_name("p") {
                 let text = self.paragraph(node)?;
-                let tag = if list.is_some() { "li" } else { tag };
                 if tag == "pre" {
                     html.push_str(&format!("<pre><code>{text}</code></pre>"));
                 } else {
@@ -291,8 +368,8 @@ impl Renderer<'_> {
                 html.push_str("</table>");
             }
         }
-        if let Some(old) = current {
-            html.push_str(&format!("</{old}>"));
+        if !levels.is_empty() {
+            html.push_str("</p>");
         }
         converter::mammoth_html_to_markdown(html)
     }
@@ -310,4 +387,62 @@ pub fn read(data: &[u8]) -> Response<String> {
         remaining_images: LIMIT,
     }
     .body(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    fn document(body: &str) -> Vec<u8> {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        for (path, xml) in [
+            (
+                "word/document.xml",
+                format!("<document><body>{body}</body></document>"),
+            ),
+            (
+                "word/numbering.xml",
+                r#"<numbering>
+              <abstractNum abstractNumId="7"><lvl ilvl="0"><numFmt val="decimal"/></lvl>
+              <lvl ilvl="1"><numFmt val="bullet"/></lvl></abstractNum>
+              <num numId="1"><abstractNumId val="7"/></num></numbering>"#
+                    .into(),
+            ),
+        ] {
+            zip.start_file(path, SimpleFileOptions::default()).unwrap();
+            zip.write_all(xml.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn numbered_parent_resumes_after_nested_bullets() {
+        let item = |level: u8, text: &str| {
+            format!(
+                r#"<p><pPr><numPr><ilvl val="{level}"/><numId val="1"/></numPr></pPr><r><t>{text}</t></r></p>"#
+            )
+        };
+        let body = [
+            item(0, "One"),
+            item(1, "Child"),
+            item(1, "Another"),
+            item(0, "Two"),
+        ]
+        .concat();
+        assert_eq!(
+            read(&document(&body)).unwrap(),
+            "1. One\n   - Child\n   - Another\n2. Two"
+        );
+    }
+
+    #[test]
+    fn joins_runs_inside_content_control_and_closes_formatting() {
+        let data = document(
+            "<sdt><sdtContent><p><r><rPr><b/></rPr><t>Раз</t></r>
+            <r><rPr><b/></rPr><t>дел</t></r><r><noBreakHyphen/><t>А</t></r></p></sdtContent></sdt>",
+        );
+        assert_eq!(read(&data).unwrap(), "**Раздел**‑А");
+    }
 }
