@@ -48,6 +48,19 @@ pub async fn api_request(
             .unwrap_or("")
     };
     let url = endpoint(header("x-tc-url"))?;
+    #[cfg(all(test, windows))]
+    let url = {
+        use tauri::Manager;
+        if let Some(port) = window.try_state::<tests::LoopbackPort>() {
+            let mut local = url;
+            local.set_scheme("http").unwrap();
+            local.set_host(Some("127.0.0.1")).unwrap();
+            local.set_port(Some(port.0)).unwrap();
+            local
+        } else {
+            url
+        }
+    };
     let method = match header("x-tc-method") {
         "GET" => Method::GET,
         "POST" => Method::POST,
@@ -84,35 +97,80 @@ mod tests {
     #[test]
     #[ignore = "requires WebView2, built UI and production API; no credentials"]
     fn anonymous_webview_request() {
+        let result = webview_probe(
+            None,
+            r#"
+            window.addEventListener('DOMContentLoaded', async () => {
+              try {
+                const reply = await window.__TAURI__.core.invoke('api_request',
+                  new Uint8Array(), {headers: {
+                    'x-tc-url': 'https://type-club.ru/api/auth/me',
+                    'x-tc-method': 'GET', 'x-tc-auth': '', 'x-tc-mime': ''
+                  }});
+                document.title = 'probe-' + reply.status;
+              } catch { document.title = 'probe-error'; }
+            });
+        "#,
+        );
+        assert!(
+            matches!(result.as_str(), "probe-401" | "probe-403"),
+            "{result}"
+        );
+    }
+
+    #[cfg(windows)]
+    pub(super) struct LoopbackPort(pub u16);
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "run via rust/online/run.py with a disposable backend"]
+    fn desktop_online_workflow() {
+        let port = std::env::var("TC_TEST_API_PORT").unwrap().parse().unwrap();
+        let script = std::fs::read_to_string(std::env::var_os("TC_TEST_BUNDLE").unwrap()).unwrap();
+        let result = webview_probe(Some(port), &script);
+        assert_eq!(result, "probe-ok");
+    }
+
+    #[cfg(windows)]
+    fn webview_probe(port: Option<u16>, script: &str) -> String {
         use tauri::{WebviewUrl, WebviewWindowBuilder};
         let profile = tempfile::tempdir().unwrap();
         let data_directory = profile.path().to_owned();
         let (sender, receiver) = std::sync::mpsc::channel();
         let mut ctx = tauri::generate_context!();
         ctx.config_mut().app.windows.clear();
-        let app = tauri::Builder::default()
-            .any_thread()
-            .manage(client().unwrap())
+        let script = script.to_owned();
+        let builder = tauri::Builder::default().any_thread();
+        let builder = if let Some(port) = port {
+            let _ = client().unwrap();
+            builder.manage(LoopbackPort(port)).manage(
+                Client::builder()
+                    .no_proxy()
+                    .redirect(Policy::none())
+                    .timeout(Duration::from_secs(8))
+                    .build()
+                    .unwrap(),
+            )
+        } else {
+            builder.manage(client().unwrap())
+        };
+        let app = builder
             .invoke_handler(tauri::generate_handler![api_request])
             .setup(move |app| {
                 let handle = app.handle().clone();
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("print.html".into()))
+                    // Serve a blank test document at the app origin. The PDF
+                    // renderer intentionally disallows WebSocket connections.
+                    .on_web_resource_request(|request, response| {
+                        if request.uri().path() == "/print.html" {
+                            let body = b"<!doctype html><meta charset=utf-8><body></body>";
+                            response.headers_mut().remove("content-length");
+                            *response.body_mut() = std::borrow::Cow::Owned(body.to_vec());
+                        }
+                    })
                     .data_directory(data_directory)
                     .visible(false)
-                    .initialization_script(
-                        r#"
-                        window.addEventListener('DOMContentLoaded', async () => {
-                          try {
-                            const reply = await window.__TAURI__.core.invoke('api_request',
-                              new Uint8Array(), {headers: {
-                                'x-tc-url': 'https://type-club.ru/api/auth/me',
-                                'x-tc-method': 'GET', 'x-tc-auth': '', 'x-tc-mime': ''
-                              }});
-                            document.title = 'probe-' + reply.status;
-                          } catch { document.title = 'probe-error'; }
-                        });
-                    "#,
-                    )
+                    .initialization_script(script)
                     .on_document_title_changed(move |_, title| {
                         if title.starts_with("probe-") {
                             let _ = sender.send(title);
@@ -130,11 +188,7 @@ mod tests {
             .build(ctx)
             .unwrap();
         assert_eq!(app.run_return(|_, _| {}), 0);
-        let result = receiver.try_recv().unwrap();
-        assert!(
-            matches!(result.as_str(), "probe-401" | "probe-403"),
-            "{result}"
-        );
+        receiver.try_recv().unwrap()
     }
 
     #[test]
