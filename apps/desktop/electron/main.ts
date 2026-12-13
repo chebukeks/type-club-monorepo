@@ -1561,12 +1561,6 @@ app.on('window-all-closed', () => {
   }
 })
 
-app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) {
-    createWindow()
-  }
-})
-
 app.whenReady().then(() => {
   if (VITE_DEV_SERVER_URL) {
     protocol.handle(LOCAL_IMAGE_SCHEME, async request => {
@@ -1584,4 +1578,11 @@ app.whenReady().then(() => {
     })
   }
   createWindow()
+
+  // macOS can emit 'activate' before Electron's screen module is ready.
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow()
+    }
+  })
 })
