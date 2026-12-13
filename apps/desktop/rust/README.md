@@ -229,9 +229,14 @@ Office Math преобразуются в LaTeX через `document-text`. Дл
 Нестандартная нумерация, сложная вёрстка, колонтитулы и произвольные стили
 могут потеряться.
 
-При экспорте DOCX Rust очищает Markdown и формирует план документа. Общий
-код `src/utils/docxDocument.ts` оформляет блоки для обычного профиля или ГОСТ.
-Библиотека docx создаёт архив, а Rust записывает его через временный файл.
+В Preview 0.1.9 Rust очищает Markdown, общий с Electron модуль
+`src/utils/docxTokens.ts` разбирает разметку и формулы. Rust строит план,
+оформляет блоки, собирает DOCX и заменяет целевой файл только после успешной
+записи архива во временный файл. Стили, поля и колонтитулы находятся в двух
+пустых документах `src-tauri/templates`. После изменения стилей Electron
+обновите их командой `node rust/docx-plan/templates.mjs` из `apps/desktop`.
+Команда `node rust/docx-plan/check-tauri-export.mjs` сравнивает содержимое
+обоих профилей с Electron без учёта дат в метаданных и порядка записей ZIP.
 Формулы записываются как текст в математических блоках Word. Структура
 сложных формул при повторном экспорте может отличаться от оригинала.
 
@@ -366,6 +371,7 @@ rust-anything build rust/docx-plan
 rust-anything diff rust/docx-plan
 rust-anything gate rust/docx-plan
 node --test rust/docx-plan/export.test.mjs
+node rust/docx-plan/check-tauri-export.mjs
 rust-anything build rust/spell-rules
 rust-anything diff rust/spell-rules
 rust-anything gate rust/spell-rules

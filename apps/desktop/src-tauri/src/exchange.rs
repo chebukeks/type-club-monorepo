@@ -1,5 +1,5 @@
 use crate::Response;
-use base64::{Engine, engine::general_purpose::STANDARD};
+mod docx;
 use rfd::AsyncFileDialog;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -18,8 +18,17 @@ pub async fn clean_export_markdown(markdown: String) -> Response<String> {
 }
 
 #[tauri::command]
-pub async fn plan_docx(tokens: serde_json::Value, gost: bool) -> Response<Vec<serde_json::Value>> {
-    planner::plan_docx(tokens, gost)
+pub async fn export_docx(
+    tokens: serde_json::Value,
+    default_name: PathBuf,
+    gost: bool,
+) -> Response<bool> {
+    let Some(path) = destination(&default_name, "docx").await else {
+        return Ok(false);
+    };
+    tauri::async_runtime::spawn_blocking(move || docx::save(&path, tokens, gost))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 fn import_pdf(data: &[u8]) -> Response<String> {
@@ -109,22 +118,27 @@ pub async fn import_file() -> Response<Option<Imported>> {
 }
 
 fn export(path: &Path, ext: &str, content: &str) -> Response<bool> {
+    use std::io::Write;
+    write_atomic(path, ext, |file| {
+        file.write_all(content.as_bytes())
+            .map_err(|e| e.to_string())
+    })
+}
+
+fn write_atomic(
+    path: &Path,
+    ext: &str,
+    write: impl FnOnce(&mut std::fs::File) -> Response<()>,
+) -> Response<bool> {
     if !path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case(ext))
     {
         return Err(format!("Expected .{ext}"));
     }
-    use std::io::Write;
     let mut temp = tempfile::NamedTempFile::new_in(path.parent().ok_or("Missing directory")?)
         .map_err(|e| e.to_string())?;
-    if ext == "docx" {
-        let bytes = STANDARD.decode(content).map_err(|_| "DOCX_INVALID")?;
-        temp.write_all(&bytes).map_err(|e| e.to_string())?;
-    } else {
-        temp.write_all(content.as_bytes())
-            .map_err(|e| e.to_string())?;
-    }
+    write(temp.as_file_mut())?;
     temp.persist(path).map_err(|e| e.to_string())?;
     Ok(true)
 }
@@ -156,20 +170,23 @@ pub async fn export_file(content: String, default_name: PathBuf, format: String)
     let ext = match format.as_str() {
         "html" => "html",
         "txt" => "txt",
-        "docx" => "docx",
         "json" => "json",
         _ => return Err("Unsupported export format".into()),
     };
+    let Some(path) = destination(&default_name, ext).await else {
+        return Ok(false);
+    };
+    export(&path, ext, &content)
+}
+
+async fn destination(default_name: &Path, ext: &str) -> Option<PathBuf> {
     let name = default_name.with_extension(ext);
-    let Some(selection) = AsyncFileDialog::new()
+    AsyncFileDialog::new()
         .add_filter(ext.to_uppercase(), &[ext])
         .set_file_name(name.file_name().unwrap_or_default().to_string_lossy())
         .save_file()
         .await
-    else {
-        return Ok(false);
-    };
-    export(selection.path(), ext, &content)
+        .map(|selection| selection.path().to_owned())
 }
 
 #[cfg(test)]
@@ -195,7 +212,11 @@ mod tests {
             if path.extension().is_some_and(|ext| ext == "docx") {
                 let bytes = std::fs::read(&path).unwrap();
                 let copy = output.path().join(path.file_name().unwrap());
-                assert!(export(&copy, "docx", &STANDARD.encode(&bytes)).unwrap());
+                assert!(
+                    write_atomic(&copy, "docx", |f| std::io::Write::write_all(f, &bytes)
+                        .map_err(|e| e.to_string()))
+                    .unwrap()
+                );
                 assert_eq!(std::fs::read(copy).unwrap(), bytes);
             }
             let doc = convert(&path).unwrap();
@@ -219,7 +240,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("document.docx");
         std::fs::write(&path, "original").unwrap();
-        assert!(export(&path, "docx", "invalid!").is_err());
+        assert!(docx::save(&path, serde_json::Value::Null, false).is_err());
+        assert!(
+            write_atomic(&path, "docx", |file| {
+                std::io::Write::write_all(file, b"partial").unwrap();
+                Err("write failed".into())
+            })
+            .is_err()
+        );
         assert_eq!(std::fs::read_to_string(path).unwrap(), "original");
     }
     #[test]

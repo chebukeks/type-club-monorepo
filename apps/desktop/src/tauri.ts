@@ -2,7 +2,6 @@ import { buildTree, type ScanEntry } from './utils/workspaceTree'
 import type { IElectronAPI, AppTheme } from './types'
 import { desktopPaths } from './utils/desktopPaths'
 import { mergeThemeImport } from './utils/themePresets'
-import type { Block } from '../electron/docxPlan'
 
 type WorkspaceChange = { tree: boolean; files: string[] }
 declare global {
@@ -255,13 +254,10 @@ const api: IElectronAPI = {
   importFile: () => file('import_file'),
   exportTxt: (content, defaultName) => file('export_file', { content, defaultName, format: 'txt' }),
   exportDocx: async (markdown, defaultName, options = {}) => {
-    const [{ createDocxDocument }, { Packer }] = await Promise.all([import('./utils/docxDocument'), import('docx')])
-    const document = await createDocxDocument(markdown, options, {
-      cleanExportMarkdown: markdown => invoke<string>('clean_export_markdown', { markdown }),
-      planDocx: (tokens, gost) => invoke<Block[]>('plan_docx', { tokens, gost }),
-    })
-    const content = await Packer.toBase64String(document)
-    return file<boolean>('export_file', { content, defaultName, format: 'docx' })
+    const [{ docxTokens }, cleaned] = await Promise.all([
+      import('./utils/docxTokens'), invoke<string>('clean_export_markdown', { markdown }),
+    ])
+    return file<boolean>('export_docx', { tokens: docxTokens(cleaned), defaultName, gost: options.preset === 'gost' })
   },
   exportHtml: (content, defaultName) => file('export_file', { content, defaultName, format: 'html' }),
   exportPdf: (html, defaultName, options = {}) => platform === 'win32'
