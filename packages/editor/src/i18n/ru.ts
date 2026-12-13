@@ -725,7 +725,10 @@ export const ru: Record<TranslationKey, string> = {
   'download.setupExe': 'Установщик (.exe)',
   'download.portableZip': 'Портативная (.zip)',
   'download.appImage': 'AppImage',
-  'download.linuxInstruction': 'После загрузки сделайте файл исполняемым: chmod +x TypeClub*.AppImage и запустите двойным кликом. Работает на Ubuntu, Fedora, Debian и большинстве дистрибутивов Linux.',
+  'download.appImageHelp': 'Как запустить AppImage',
+  'download.linuxInstruction': 'После загрузки выполните chmod +x TypeClub*.AppImage в папке загрузок и откройте файл.',
+  'download.whatsNew': 'Что нового',
+  'download.tuxCredit': 'Пингвин Tux нарисован Ларри Юингом в GIMP.',
   'download.comingSoon': 'Скоро появится',
 
   // Articles & Listings

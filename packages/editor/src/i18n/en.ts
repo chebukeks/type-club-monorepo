@@ -723,7 +723,10 @@ export const en = {
   'download.setupExe': 'Setup (.exe)',
   'download.portableZip': 'Portable (.zip)',
   'download.appImage': 'AppImage',
-  'download.linuxInstruction': 'After downloading, make it executable: chmod +x TypeClub*.AppImage then double-click to run. Works on Ubuntu, Fedora, Debian and most Linux distributions.',
+  'download.appImageHelp': 'How to run an AppImage',
+  'download.linuxInstruction': 'After downloading, run chmod +x TypeClub*.AppImage in the download folder, then open the file.',
+  'download.whatsNew': 'What’s new',
+  'download.tuxCredit': 'Tux artwork by Larry Ewing, created with GIMP.',
   'download.comingSoon': 'Coming soon',
 
   // Articles & Listings

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Download, Monitor, Terminal, Apple, GitBranch, Clock, ExternalLink } from "lucide-react";
+import { ChevronDown, Download, ExternalLink, FileText, GitBranch } from "lucide-react";
 import { useLanguage } from "../context/LanguageContext";
 
 function resolveSourceRepositoryUrl(value: string | undefined): string {
@@ -36,6 +36,8 @@ type ArchitecturePackages = Partial<Record<Architecture, Partial<Record<PackageF
 interface Manifest {
   version: string;
   releaseDate: string;
+  releaseNotes?: string[];
+  releaseNotesByLocale?: Partial<Record<"en" | "ru", string[]>>;
   platforms: {
     windows: PlatformInfo | null;
     linux: (PlatformInfo & { architectures?: ArchitecturePackages }) | null;
@@ -43,165 +45,156 @@ interface Manifest {
   };
 }
 
-function formatSize(bytes: number): string {
-  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + " KB";
-  return (bytes / (1024 * 1024)).toFixed(1) + " MB";
-}
+type DownloadLink = { file: FileInfo | undefined; label: string };
+type DownloadGroup = { title?: string; links: DownloadLink[] };
 
-function DownloadCard({
-  icon,
-  title,
-  children,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="rounded-2xl border border-gray-200 dark:border-gray-700 p-6 flex flex-col">
-      <div className="flex items-center gap-3 mb-4">
-        <div className="text-blue-600">{icon}</div>
-        <h2 className="text-xl font-bold">{title}</h2>
-      </div>
-      <div className="flex-1 space-y-3">{children}</div>
-    </div>
-  );
-}
+function DownloadButton({ file, label, language }: { file: FileInfo; label: string; language: string }) {
+  const isMegabytes = file.size >= 1024 * 1024;
+  const size = new Intl.NumberFormat(language, {
+    style: "unit",
+    unit: isMegabytes ? "megabyte" : "kilobyte",
+    maximumFractionDigits: isMegabytes ? 1 : 0,
+  }).format(file.size / (isMegabytes ? 1024 * 1024 : 1024));
 
-function DownloadButton({ file, label }: { file: FileInfo; label?: string }) {
   return (
     <a
       href={`/downloads/${encodeURIComponent(file.file)}`}
-      className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition-colors"
+      className="group inline-flex min-h-11 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-900 transition-colors hover:border-blue-300 hover:bg-blue-50/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-gray-800 dark:bg-gray-950 dark:text-gray-100 dark:hover:border-blue-700 dark:hover:bg-blue-950/40"
     >
-      <Download size={14} /> {label || file.file}
-      <span className="text-blue-200 text-xs ml-1">
-        ({formatSize(file.size)})
-      </span>
+      <Download size={15} className="shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+      <span>{label}</span>
+      <span className="whitespace-nowrap text-xs font-normal tabular-nums text-gray-600 dark:text-gray-400">{size}</span>
     </a>
   );
 }
 
-function ComingSoon({ detail }: { detail: string }) {
+function PlatformRow({ id, title, groups, emptyLabel, language }: {
+  id: string;
+  title: string;
+  groups: DownloadGroup[];
+  emptyLabel: string;
+  language: string;
+}) {
+  const available = groups.filter(({ links }) => links.some(({ file }) => Boolean(file)));
+
   return (
-    <div className="text-gray-400 dark:text-gray-500 flex items-center gap-2 text-sm">
-      <Clock size={14} />
-      {detail}
-    </div>
+    <section aria-labelledby={id} className="grid gap-4 px-4 py-5 sm:px-6 md:grid-cols-[9rem_minmax(0,1fr)] md:gap-6 md:py-6">
+      <h2 id={id} className="flex items-center gap-2 self-start text-lg font-semibold tracking-tight text-gray-900 dark:text-gray-100">
+        {title}
+        {id === "download-linux" && <img src="/icons/tux.gif" width={21} height={25} className="h-6 w-auto" alt="" />}
+      </h2>
+      {available.length ? (
+        <div className="grid gap-5 sm:grid-cols-2">
+          {available.map(({ title: groupTitle, links }) => (
+            <div key={groupTitle ?? id} className="space-y-2">
+              {groupTitle && <h3 className="text-sm font-medium text-gray-600 dark:text-gray-300">{groupTitle}</h3>}
+              <ul className="flex flex-wrap gap-2">
+                {links.map(({ file, label }) => file && (
+                  <li key={file.file}><DownloadButton file={file} label={label} language={language} /></li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      ) : <p className="text-sm text-gray-600 dark:text-gray-400">{emptyLabel}</p>}
+    </section>
   );
 }
 
-function PackageGroups({ groups, titles, labels }: {
-  groups: ArchitecturePackages;
-  titles: Record<Architecture, string>;
-  labels: Record<PackageFormat, string>;
-}) {
-  return (["x64", "arm64"] as const).map((arch) => {
-    const group = groups[arch];
-    if (!group) return null;
-    return (
-      <div key={arch} className="space-y-2">
-        <h3 className="text-sm font-medium">{titles[arch]}</h3>
-        <div className="flex flex-wrap gap-2">
-          {(Object.keys(labels) as PackageFormat[]).map((format) => {
-            const file = group[format];
-            return file && <DownloadButton key={format} file={file} label={labels[format]} />;
-          })}
-        </div>
-      </div>
-    );
-  });
+function architectureGroup(packages: ArchitecturePackages | undefined, arch: Architecture, title: string, formats: [PackageFormat, string][]): DownloadGroup {
+  return { title, links: formats.map(([format, label]) => ({ file: packages?.[arch]?.[format], label })) };
 }
 
 export default function DownloadPage() {
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   const [manifest, setManifest] = useState<Manifest | null>(null);
   const [error, setError] = useState(false);
+  const windows = manifest?.platforms.windows;
   const linux = manifest?.platforms.linux;
   const macos = manifest?.platforms.macos;
-  const labels = { appimage: t('download.appImage'), deb: 'DEB', rpm: 'RPM', dmg: 'DMG', zip: 'ZIP' };
+  const windowsGroups = [{ title: "x86-64", links: [
+    { file: windows?.installer, label: t("download.setupExe") },
+    { file: windows?.portable, label: t("download.portableZip") },
+  ] }];
+  const linuxFormats: [PackageFormat, string][] = [["appimage", t("download.appImage")], ["deb", "DEB"], ["rpm", "RPM"]];
+  const macFormats: [PackageFormat, string][] = [["dmg", "DMG"], ["zip", "ZIP"]];
+  const linuxGroups = linux?.architectures ? [
+    architectureGroup(linux.architectures, "x64", "x86-64", linuxFormats),
+    architectureGroup(linux.architectures, "arm64", "ARM64", linuxFormats),
+  ] : [{ title: "x86-64", links: [{ file: linux?.appimage, label: t("download.appImage") }] }];
+  const macGroups = macos?.architectures ? [
+    architectureGroup(macos.architectures, "arm64", "Apple Silicon", macFormats),
+    architectureGroup(macos.architectures, "x64", "Intel", macFormats),
+  ] : [{ links: [{ file: macos?.dmg, label: "DMG" }] }];
+  const notes = manifest?.releaseNotesByLocale?.[language] ?? manifest?.releaseNotesByLocale?.en ?? manifest?.releaseNotes;
+  const hasAppImage = linuxGroups.some(({ links }) => links.some(({ file, label }) => file && label === t("download.appImage")));
+  const emptyLabel = t("download.comingSoon");
 
   useEffect(() => {
-    fetch("/downloads/latest.json")
+    const request = new AbortController();
+    fetch("/downloads/latest.json", { signal: request.signal })
       .then((r) => {
         if (!r.ok) throw new Error("not found");
         return r.json();
       })
       .then(setManifest)
-      .catch(() => setError(true));
+      .catch(() => { if (!request.signal.aborted) setError(true); });
+    return () => request.abort();
   }, []);
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-8 md:py-12">
-      <h1 className="text-3xl md:text-4xl font-bold mb-2">{t('download.title')}</h1>
-      {manifest && (
-        <p className="text-gray-500 dark:text-gray-400 mb-8">
-          {t('download.versionDate', { version: manifest.version, date: manifest.releaseDate })}
-        </p>
-      )}
-      {error && (
-        <p className="text-gray-500 dark:text-gray-400 mb-8">
-          {t('download.noRelease')}
-        </p>
-      )}
-
-      <div className="grid gap-6 md:grid-cols-2">
-        {/* Windows */}
-        <DownloadCard icon={<Monitor size={28} />} title={t('download.windows')}>
-          {manifest?.platforms.windows ? (
-            <div className="flex flex-wrap gap-2">
-              {manifest.platforms.windows.installer && (
-                <DownloadButton
-                  file={manifest.platforms.windows.installer}
-                  label={t('download.setupExe')}
-                />
-              )}
-              {manifest.platforms.windows.portable && (
-                <DownloadButton
-                  file={manifest.platforms.windows.portable}
-                  label={t('download.portableZip')}
-                />
-              )}
-            </div>
-          ) : (
-            <ComingSoon detail={t('download.comingSoon')} />
-          )}
-        </DownloadCard>
-
-        {/* Linux */}
-        <DownloadCard icon={<Terminal size={28} />} title={t('download.linux')}>
-          {linux?.architectures || linux?.appimage ? (
-            <div className="space-y-3">
-              {linux.architectures ? (
-                <PackageGroups groups={linux.architectures} titles={{ x64: 'x86-64', arm64: 'ARM64' }} labels={labels} />
-              ) : linux.appimage && <DownloadButton file={linux.appimage} label={labels.appimage} />}
-              <p className="text-xs text-gray-400 dark:text-gray-500">
-                {t('download.linuxInstruction')}
-              </p>
-            </div>
-          ) : (
-            <ComingSoon detail={t('download.comingSoon')} />
-          )}
-        </DownloadCard>
-
-        {/* macOS */}
-        <DownloadCard icon={<Apple size={28} />} title={t('download.macos')}>
-          {macos?.architectures ? (
-            <PackageGroups groups={macos.architectures} titles={{ x64: 'Intel', arm64: 'Apple Silicon' }} labels={labels} />
-          ) : macos?.dmg ? (
-            <DownloadButton file={macos.dmg} label={labels.dmg} />
-          ) : <ComingSoon detail={t('download.comingSoon')} />}
-        </DownloadCard>
-
-        <DownloadCard icon={<GitBranch size={28} />} title={t('download.sourceCode')}>
-          <a
-            href={sourceRepositoryUrl}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition-colors"
-          >
-            {t('download.openRepository')} <ExternalLink size={14} aria-hidden="true" />
-          </a>
-        </DownloadCard>
+    <div className="mx-auto max-w-6xl px-4 py-10 md:py-14">
+      <div className="mb-7 space-y-2">
+        <h1 className="text-3xl font-bold tracking-tight text-gray-900 sm:text-4xl dark:text-gray-100">{t("download.title")}</h1>
+        {manifest && (
+          <p className="text-sm text-gray-600 dark:text-gray-400">
+            {t("download.versionDate", { version: manifest.version, date: manifest.releaseDate })}
+          </p>
+        )}
       </div>
+
+      {manifest ? (
+        <div className="divide-y divide-gray-200 rounded-2xl border border-gray-200 bg-white dark:divide-gray-800 dark:border-gray-800 dark:bg-gray-900">
+          <PlatformRow id="download-windows" title={t("download.windows")} groups={windowsGroups} emptyLabel={emptyLabel} language={language} />
+          <PlatformRow id="download-macos" title={t("download.macos")} groups={macGroups} emptyLabel={emptyLabel} language={language} />
+          <PlatformRow id="download-linux" title={t("download.linux")} groups={linuxGroups} emptyLabel={emptyLabel} language={language} />
+        </div>
+      ) : (
+        <p role="status" className="rounded-2xl border border-gray-200 px-4 py-5 text-sm text-gray-600 sm:px-6 dark:border-gray-800 dark:text-gray-400">
+          {t(error ? "download.noRelease" : "common.loading")}
+        </p>
+      )}
+
+      {hasAppImage && (
+        <details className="group mt-3 text-sm text-gray-600 dark:text-gray-400">
+          <summary className="flex min-h-11 w-fit cursor-pointer list-none items-center gap-1.5 rounded-md px-2 hover:text-blue-600 dark:hover:text-blue-400 [&::-webkit-details-marker]:hidden">
+            <ChevronDown size={15} className="transition-transform group-open:rotate-180" aria-hidden="true" />
+            {t("download.appImageHelp")}
+          </summary>
+          <p className="px-2 pb-2">{t("download.linuxInstruction")}</p>
+        </details>
+      )}
+
+      <div className="mt-3 flex flex-wrap items-start gap-x-5 gap-y-1 border-t border-gray-200 pt-3 text-sm dark:border-gray-800">
+        <a href={sourceRepositoryUrl} className="inline-flex min-h-11 items-center gap-2 rounded-md px-2 font-medium text-gray-700 hover:text-blue-600 dark:text-gray-300 dark:hover:text-blue-400">
+          <GitBranch size={15} aria-hidden="true" />
+          {t("download.sourceCode")}
+          <ExternalLink size={13} aria-hidden="true" />
+        </a>
+        {Boolean(notes?.length) && (
+          <details className="group min-w-0">
+            <summary className="flex min-h-11 w-fit cursor-pointer list-none items-center gap-2 rounded-md px-2 font-medium text-gray-700 hover:text-blue-600 dark:text-gray-300 dark:hover:text-blue-400 [&::-webkit-details-marker]:hidden">
+              <FileText size={15} aria-hidden="true" />
+              {t("download.whatsNew")}
+              <ChevronDown size={15} className="transition-transform group-open:rotate-180" aria-hidden="true" />
+            </summary>
+            <ul className="mb-2 list-disc space-y-1 pl-8 pr-2 text-gray-600 dark:text-gray-400">
+              {notes?.map((note, index) => <li key={index}>{note}</li>)}
+            </ul>
+          </details>
+        )}
+      </div>
+      {manifest && <p className="mt-2 px-2 text-xs text-gray-600 dark:text-gray-400">{t("download.tuxCredit")}</p>}
     </div>
   );
 }
