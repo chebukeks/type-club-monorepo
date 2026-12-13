@@ -2,7 +2,7 @@ use std::{env, fs, path::PathBuf};
 
 fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    for language in ["ru", "en"] {
+    for language in ["ru", "en", "en-suggest"] {
         let input = format!("gen/spelling/{language}.txt");
         println!("cargo:rerun-if-changed={input}");
         let text = fs::read_to_string(input).expect("Run npm run tauri:ui before building Tauri");

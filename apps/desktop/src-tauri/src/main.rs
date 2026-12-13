@@ -374,6 +374,7 @@ fn main() {
             drag_file,
             watch_workspace,
             spelling::check_words,
+            spelling::suggestions::suggest_words,
             exchange::import_file,
             exchange::export_file,
             exchange::clean_export_markdown,

@@ -1,7 +1,6 @@
 import { buildTree, type ScanEntry } from './utils/workspaceTree'
 import type { IElectronAPI, AppTheme } from './types'
 import { desktopPaths } from './utils/desktopPaths'
-import { suggest } from './tauriSuggestions'
 import { mergeThemeImport } from './utils/themePresets'
 import type { Block } from '../electron/docxPlan'
 
@@ -232,7 +231,10 @@ const api: IElectronAPI = {
     return true
   },
   isWordMisspelled: async word => (await checkWords([word])).length > 0,
-  getWordSuggestions: async word => spellingEnabled() ? suggest(word, languages(), customWords()) : [],
+  getWordSuggestions: async word => {
+    if (!spellingEnabled() || !word.trim() || word.length > 64 || !languages().length) return []
+    return invoke<string[]>('suggest_words', { word, languages: languages(), custom: customWords() })
+  },
   checkWords,
   onContextMenuInfo: inactive,
   localImageUrl: url => window.__TAURI__.core.convertFileSrc('image', 'typeclub-image') + '?file=' + encodeURIComponent(url),

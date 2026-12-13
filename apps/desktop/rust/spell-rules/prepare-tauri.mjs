@@ -14,10 +14,18 @@ for (const [lang, dictionary] of Object.entries({ ru, en })) {
   for (const word of MODERN_WORDS) spell.add(word)
   // Expand Hunspell affixes once during the build. Only accept standalone forms.
   const words = Object.keys(spell.data).filter(word => spell.correct(word))
+  const excluded = spell.flags.NOSUGGEST
+  const rules = {
+    letters: spell.flags.TRY,
+    keyboard: spell.flags.KEY,
+    replacements: spell.replacementTable,
+    excluded: excluded ? words.filter(word => spell.data[word].includes(excluded)) : [],
+  }
+  writeFileSync(new URL(lang + '.json', output), JSON.stringify(rules))
   if (lang === 'en') {
+    // SCOWL accepts additional spellings but never proposes replacements.
+    writeFileSync(new URL('en-suggest.txt', output), words.join('\n'))
     for (const word of createRequire(import.meta.url)('an-array-of-english-words')) words.push(word)
   }
   writeFileSync(new URL(lang + '.txt', output), words.join('\n'))
-  // The suggestion worker uses the original dictionaries, without SCOWL.
-  for (const ext of ['aff', 'dic']) writeFileSync(new URL(lang + '.' + ext, output), dictionary[ext])
 }

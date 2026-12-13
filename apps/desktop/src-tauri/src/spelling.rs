@@ -1,6 +1,7 @@
 use fst::Set;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
+pub mod suggestions;
 
 #[allow(dead_code)]
 #[path = "../../rust/spell-rules/src/port.rs"]
