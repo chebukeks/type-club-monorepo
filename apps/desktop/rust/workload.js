@@ -1,7 +1,8 @@
 // Executed in the test window only. Return timings and counts, never document text.
 async ({ root, count, total, spring, large, mode }) => {
   const tabs = () => [...document.querySelectorAll('.workspace-tab')]
-  const editor = () => document.querySelector('.ProseMirror[contenteditable=true]')
+  const editable = '.ProseMirror[contenteditable=true]'
+  const editor = () => document.querySelector(editable + ':not([inert] *)')
   const frame = () => new Promise(resolve => requestAnimationFrame(resolve))
   const paint = async () => { await frame(); await frame() }
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -81,8 +82,19 @@ async ({ root, count, total, spring, large, mode }) => {
     tab.click()
     await until(() => editor() !== previous && ready(), 'switching tabs')
     await paint()
+    const editors = [...document.querySelectorAll(editable)]
+    const inactive = document.querySelector('[data-local-editor=inactive]')
+    if (editors.length !== 2 || editors.filter(node => !node.closest('[inert]')).length !== 1 ||
+        !inactive?.inert || getComputedStyle(inactive).contentVisibility !== 'hidden' ||
+        !tab.hasAttribute('aria-current')) throw Error('Wrong active editor')
     return performance.now() - start
   }
+  const scroller = editor().closest('.overflow-auto')
+  scroller.scrollTop = 850
+  await wait(300)
+  const offset = scroller.scrollTop
+  if (offset < 500) throw Error('Expected scrollable document')
+  const initialEditor = editor()
   for (let i = 0; i < 6; i++) {
     for (const [key, name] of [['large', large], ['spring', spring]]) {
       const duration = await activate(name)
@@ -90,9 +102,17 @@ async ({ root, count, total, spring, large, mode }) => {
       await wait(300)
     }
   }
+  if (editor() !== initialEditor) throw Error('Previous editor was recreated')
+  if (Math.abs(scroller.scrollTop - offset) > 2) {
+    throw Error('Scroll position lost on return: ' + offset + ' -> ' + scroller.scrollTop)
+  }
+  scroller.scrollTop = 0
+  await wait(300)
   const imageTab = tabs().find(el => el.textContent.trim() === 'latex inline.md')
   if (!root && imageTab) {
     window.benchStep('Image')
+    // Visiting a third file must evict the earlier text tab.
+    await activate(large)
     result.image = []
     for (let i = 0; i < 4; i++) {
       const previous = editor()
@@ -103,6 +123,7 @@ async ({ root, count, total, spring, large, mode }) => {
       if (i) result.image.push(performance.now() - start)
       await wait(300)
       await activate(spring)
+      if (editor() === initialEditor) throw Error('More than two editors retained')
       await wait(300)
     }
   }
@@ -127,6 +148,25 @@ async ({ root, count, total, spring, large, mode }) => {
     if (i) result.typing.push(elapsed)
     await wait(80)
   }
+  await wait(2500)
+  window.benchStep('Checking edits and undo')
+  const before = view.textContent
+  const otherText = document.querySelector('[data-local-editor=inactive] .ProseMirror')?.textContent
+  if (!document.execCommand('insertText', false, 'q')) throw Error('Probe edit rejected')
+  await paint()
+  const after = view.textContent
+  if (after.length !== before.length + 1) throw Error('Missing probe edit')
+  await activate(large)
+  if (root && editor().textContent !== otherText) throw Error('Edit affected the wrong tab')
+  await activate(spring)
+  if (editor() !== view || editor().textContent !== after) throw Error('Lost pending edit')
+  view.focus()
+  view.dispatchEvent(new KeyboardEvent('keydown', {
+    key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true,
+  }))
+  await paint()
+  if (view.textContent !== before) throw Error('Undo failed after tab switch')
+  result.tabStateChecked = true
   await wait(2500)
   return result
 }
