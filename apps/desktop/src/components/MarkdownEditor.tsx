@@ -11,7 +11,8 @@ import { toggleMark } from 'prosemirror-commands'
 import { Plugin, TextSelection, NodeSelection, Selection } from 'prosemirror-state'
 import { deleteTable } from 'prosemirror-tables'
 import type { EditorView } from 'prosemirror-view'
-import { EditorCore, injectEditorStyles, schema, tableEditPluginKey, spellcheckService, insertImageNode, PASTE_IMAGE_FILES_EVENT } from '@type-club/editor'
+import { injectEditorStyles, schema, tableEditPluginKey, spellcheckService, insertImageNode, PASTE_IMAGE_FILES_EVENT } from '@type-club/editor'
+import { DesktopEditor } from './DesktopEditor'
 import { ChangeImageSourceModal } from './ChangeImageSourceModal'
 import { useEditor } from '../context/EditorContext'
 import { useAuth } from '../context/AuthContext'
@@ -1371,8 +1372,9 @@ export function MarkdownEditor() {
         />
       )}
 
-      <EditorCore
-        key={state.activeTabId || 'draft'}
+      <DesktopEditor
+        tab={activeTab}
+        tabs={state.tabs}
         content={state.editorMode === 'raw' ? (rawContent ?? content) : content}
         editorMode={state.editorMode}
         onChange={state.editorMode === 'raw' ? handleRawChange : handleChange}
