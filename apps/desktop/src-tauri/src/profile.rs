@@ -151,6 +151,22 @@ pub async fn import_electron_profile(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    #[ignore = "requires an existing Windows Electron profile"]
+    fn installed_profile_is_read_only() {
+        let base = std::env::var_os("APPDATA").unwrap();
+        let base = Path::new(&base);
+        let source = read_profile(base).unwrap();
+        let prefs = preferences(&source);
+        let count = prefs.as_object().unwrap().len();
+        assert!(count > 0);
+        assert!(prefs.get("token").is_none());
+        assert!(prefs.get("recentFiles").is_none());
+        assert!(source == read_profile(base).unwrap());
+        println!("Migratable preferences: {count}");
+    }
+
     #[test]
     fn only_known_preferences_are_returned() {
         let dir = tempfile::tempdir().unwrap();
