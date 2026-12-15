@@ -6,6 +6,7 @@ import { mergeThemeImport } from './utils/themePresets'
 type WorkspaceChange = { tree: boolean; files: string[] }
 declare global {
   interface Window {
+    __TYPECLUB_MIGRATE__?: boolean
     __TAURI__: {
       core: {
         invoke<T>(command: string, args?: Record<string, unknown> | Uint8Array, options?: { headers: Record<string, string> }): Promise<T>
@@ -31,7 +32,7 @@ const messages = {
     PDF_BUSY: 'Дождитесь завершения предыдущего экспорта PDF.',
     PDF_RENDER: 'Не удалось создать PDF в WebView2.',
     THEME_INVALID: 'В файле JSON нет корректной темы Type Club.',
-    UPDATE_FAILED: 'Не удалось проверить обновления Type Club Preview. Канал обновлений может быть недоступен.',
+    UPDATE_FAILED: 'Не удалось проверить обновления Type Club. Канал обновлений может быть недоступен.',
     DOCX_INVALID: 'Не удалось прочитать документ Word. Проверьте формат DOCX.',
     DOCX_LIMIT: 'Размер XML или встроенных изображений в DOCX превышает 32 МиБ.',
   },
@@ -42,7 +43,7 @@ const messages = {
     PDF_BUSY: 'Wait for the previous PDF export to finish.',
     PDF_RENDER: 'WebView2 could not create the PDF.',
     THEME_INVALID: 'The JSON file contains no valid Type Club theme.',
-    UPDATE_FAILED: 'Could not check for Type Club Preview updates. The update channel may be unavailable.',
+    UPDATE_FAILED: 'Could not check for Type Club updates. The update channel may be unavailable.',
     DOCX_INVALID: 'Cannot read this Word document. Check the DOCX format.',
     DOCX_LIMIT: 'The XML or embedded images in this DOCX exceed 32 MiB.',
   },

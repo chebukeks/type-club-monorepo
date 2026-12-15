@@ -10,6 +10,18 @@ use std::{
 };
 use tauri::Manager;
 
+pub fn installer_requested_import(app: &tauri::AppHandle) -> bool {
+    #[cfg(windows)]
+    if crate::updates::stable(app) {
+        return windows_registry::CURRENT_USER
+            .open(crate::updates::STABLE_KEY)
+            .and_then(|k| k.get_string("ImportElectronVersion"))
+            .is_ok_and(|v| v == app.package_info().version.to_string());
+    }
+    let _ = app;
+    false
+}
+
 fn read_profile(base: &Path) -> io::Result<Value> {
     const LIMIT: u64 = 8 * 1024 * 1024;
     for name in ["type-club", "TypeClub"] {

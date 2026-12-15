@@ -21,8 +21,9 @@ LARGE = "Курсовая_полная.md"
 
 def evaluate(profile, settings, pid):
     deadline = time.monotonic() + 40
-    notification = settings["mode"] == "notification"
-    script = Path(__file__).with_name("notification.js" if notification else "workload.js").read_text(encoding="utf-8")
+    mode = settings["mode"]
+    startup = mode in ("notification", "migration")
+    script = Path(__file__).with_name(mode + ".js" if startup else "workload.js").read_text(encoding="utf-8")
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     while time.monotonic() < deadline:
         for port_file in (profile / "DevToolsActivePort", profile / "EBWebView/DevToolsActivePort"):
@@ -40,7 +41,7 @@ def evaluate(profile, settings, pid):
                 ):
                     continue
                 with connect(f"ws://127.0.0.1:{port}/devtools/page/{page['id']}", proxy=None) as ws:
-                    if notification:
+                    if startup:
                         # Inject before TitleBar's first check, only in the isolated Preview.
                         for seq, method, params in [
                             (20, "Page.enable", {}),
@@ -56,7 +57,10 @@ def evaluate(profile, settings, pid):
                                     break
                         while json.loads(ws.recv(timeout=20)).get("method") != "Page.loadEventFired":
                             pass
-                        script = "() => window.testUpdateNotification()"
+                        if mode == "migration":
+                            script = "() => window.testMigration()"
+                        else:
+                            script = "() => window.testUpdateNotification()"
                     ws.send(json.dumps(dict(id=2, method="Runtime.addBinding", params=dict(name="benchStep"))))
                     ws.send(json.dumps(dict(id=1, method="Runtime.evaluate", params=dict(
                         expression=f"({script})({json.dumps(settings)})",
@@ -178,12 +182,12 @@ def main(source, mode):
                 for j in range(50):
                     (sub / f"{j}.md").write_text("# Test")
         for name in reversed(APPS):
-            if mode == "notification" and name != "Preview":
+            if mode in ("notification", "migration") and name != "Preview":
                 continue
             print(name, flush=True)
             shutil.copyfile(source / SPRING, tree / SPRING)
             data = run(name, Path(temp), None if mode == "tabs" else tree,
-                       [tree / SPRING] if mode in ("tree", "grouped", "notification") else notes, mode)
+                       [tree / SPRING] if mode in ("tree", "grouped", "notification", "migration") else notes, mode)
             results[name] = data
             print(name, {k: round(statistics.median(v), 1) if isinstance(v, list) and v else v
                          for k, v in data.items() if k != "checkpoints"}, flush=True)
@@ -193,6 +197,6 @@ def main(source, mode):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("source", type=Path)
-    parser.add_argument("mode", choices=["tabs", "tree", "nested", "grouped", "expanded", "soak", "notification"])
+    parser.add_argument("mode", choices=["tabs", "tree", "nested", "grouped", "expanded", "soak", "notification", "migration"])
     args = parser.parse_args()
     main(args.source, args.mode)

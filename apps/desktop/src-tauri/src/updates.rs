@@ -6,31 +6,49 @@ use tauri::{AppHandle, Emitter, State, Url};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 const CHANNEL: &str = "https://type-club.ru/downloads/preview/";
+const STABLE: &str = "https://type-club.ru/downloads/rust/";
+#[cfg(windows)]
+pub const STABLE_KEY: &str = r"Software\1830f870-ac54-59b7-a1cd-2806c4bc501f";
+
+pub fn stable(app: &AppHandle) -> bool {
+    app.config().identifier == "ru.type-club.desktop.stable"
+}
+
+fn endpoint(app: &AppHandle) -> Url {
+    let base = if stable(app) { STABLE } else { CHANNEL };
+    Url::parse(&format!("{base}latest.json")).unwrap()
+}
+
 #[derive(Default)]
 pub struct Pending {
     offer: Mutex<Option<Update>>,
     verified: Mutex<Option<(Update, Vec<u8>)>>,
 }
 
-fn valid_package(url: &Url, version: &str) -> bool {
-    url.as_str() == format!("{CHANNEL}TypeClubPreview-{version}-x64-setup.exe")
+fn valid_package(url: &Url, version: &str, stable: bool) -> bool {
+    if stable {
+        url.as_str() == format!("https://type-club.ru/downloads/TypeClub-Windows-{version}.exe")
+    } else {
+        url.as_str() == format!("{CHANNEL}TypeClubPreview-{version}-x64-setup.exe")
+    }
 }
 
 #[tauri::command]
 pub async fn check_update(app: AppHandle, state: State<'_, Pending>) -> Response<Value> {
     let updater = app
         .updater_builder()
-        .endpoints(vec![Url::parse(&format!("{CHANNEL}latest.json")).unwrap()])
+        .endpoints(vec![endpoint(&app)])
         .and_then(|b| b.timeout(Duration::from_secs(15)).build())
         .map_err(|e| e.to_string())?;
     let offer = updater.check().await.map_err(|e| e.to_string())?;
-    let current = env!("CARGO_PKG_VERSION");
+    let current = app.package_info().version.to_string();
     let info = match offer.as_ref() {
         None => json!({"currentVersion":current,"latestVersion":current,"updateAvailable":false}),
         Some(update) => {
-            if !valid_package(&update.download_url, &update.version) || update.signature.is_empty()
+            if !valid_package(&update.download_url, &update.version, stable(&app))
+                || update.signature.is_empty()
             {
-                return Err("Invalid Preview package".into());
+                return Err("Invalid update package".into());
             }
             json!({"currentVersion":current,"latestVersion":update.version,"updateAvailable":true,
                 "installType":"installer","downloadUrl":update.download_url.as_str(),
@@ -92,11 +110,15 @@ fn install_scope(dir: &str, user: Option<&str>, machine: Option<&str>) -> Respon
 }
 
 #[cfg(windows)]
-fn running_scope() -> Response<&'static str> {
+fn running_scope(app: &AppHandle) -> Response<&'static str> {
     // Same keys as RestorePreviousInstallLocation in the NSIS template.
     // Never infer privileges from Program Files or a path sent by the renderer.
-    const KEY: &str = r"Software\type-club\Type Club Preview";
-    let location = |hive: &windows_registry::Key| hive.open(KEY).ok()?.get_string("").ok();
+    let (key, value) = if stable(app) {
+        (STABLE_KEY, "InstallLocation")
+    } else {
+        (r"Software\type-club\Type Club Preview", "")
+    };
+    let location = |hive: &windows_registry::Key| hive.open(key).ok()?.get_string(value).ok();
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let dir = dunce::simplified(&exe)
         .parent()
@@ -116,7 +138,7 @@ pub async fn install_update(
     version: String,
 ) -> Response<()> {
     #[cfg(windows)]
-    let scope = running_scope()?;
+    let scope = running_scope(&app)?;
     let (update, bytes) = state
         .verified
         .lock()
@@ -135,11 +157,16 @@ fn scoped_update(app: &AppHandle, manifest: serde_json::Value, scope: &str) -> R
     // Supply /R explicitly so the plugin doesn't replay the original command
     // line or append the scope flag to the restarted application's /ARGS.
     app.updater_builder()
-        .endpoints(vec![Url::parse(&format!("{CHANNEL}latest.json")).unwrap()])
+        .endpoints(vec![endpoint(app)])
         .and_then(|b| {
-            b.restart_after_install(false)
-                .installer_args([scope, "/R"])
-                .build()
+            let b = b.restart_after_install(false);
+            if stable(app) {
+                b.installer_args(["--updated", "--force-run"])
+                    .installer_arg(scope.to_ascii_lowercase())
+                    .build()
+            } else {
+                b.installer_args([scope, "/R"]).build()
+            }
         })
         .and_then(|u| u.restore_update(manifest))
         .map_err(|e| e.to_string())?
@@ -239,7 +266,7 @@ mod tests {
                 .unwrap()
                 .expect("expected newer Preview");
             assert_eq!(offer.version, version);
-            assert!(valid_package(&offer.download_url, version));
+            assert!(valid_package(&offer.download_url, version, false));
             // Only the test redirects the approved package to a local fixture.
             offer.download_url = Url::parse(&format!("{base}/installer")).unwrap();
             let received = offer.download(|_, _| {}, || {}).await.unwrap();
@@ -265,14 +292,18 @@ mod tests {
     #[test]
     fn only_exact_preview_artifact_is_accepted() {
         let good = format!("{CHANNEL}TypeClubPreview-0.2.0-x64-setup.exe");
-        assert!(valid_package(&Url::parse(&good).unwrap(), "0.2.0"));
+        let exe = Url::parse("https://type-club.ru/downloads/TypeClub-Windows-0.2.0.exe").unwrap();
+        assert!(valid_package(&exe, "0.2.0", true));
+        assert!(!valid_package(&exe, "0.2.0", false));
+        assert!(!valid_package(&Url::parse(&good).unwrap(), "0.2.0", true));
+        assert!(valid_package(&Url::parse(&good).unwrap(), "0.2.0", false));
         for bad in [
             good.replace("https:", "http:"),
             good.replace("0.2.0", "0.1.0"),
             good.replace("type-club.ru", "example.com"),
             format!("{CHANNEL}TypeClub-Windows-0.2.0.exe"),
         ] {
-            assert!(!valid_package(&Url::parse(&bad).unwrap(), "0.2.0"));
+            assert!(!valid_package(&Url::parse(&bad).unwrap(), "0.2.0", false));
         }
     }
 }

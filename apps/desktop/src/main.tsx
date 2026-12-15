@@ -15,10 +15,25 @@ window.addEventListener('unhandledrejection', (e) => {
   console.error('[UNHANDLED REJECTION]', e.reason)
 })
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <AuthProvider>
-      <App />
-    </AuthProvider>
-  </React.StrictMode>,
-)
+function render() {
+  ReactDOM.createRoot(document.getElementById('root')!).render(
+    <React.StrictMode>
+      <AuthProvider>
+        <App />
+      </AuthProvider>
+    </React.StrictMode>,
+  )
+}
+
+// Import before the editor persists defaults or reopens the last workspace.
+if (window.__TYPECLUB_MIGRATE__ && window.api.importElectronProfile &&
+    !localStorage.getItem('electron-profile-imported')) {
+  window.api.importElectronProfile(true).then(() => {
+    localStorage.setItem('electron-profile-imported', '1')
+  }).catch(() => {
+    // A missing or unreadable profile must never block startup.
+    console.warn('Electron profile import failed. Retry from Settings.')
+  }).finally(render)
+} else {
+  render()
+}

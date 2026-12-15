@@ -215,8 +215,8 @@ fn drag_file(window: WebviewWindow, state: Session<'_>, file_path: PathBuf) -> R
 }
 
 #[tauri::command]
-fn version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
+fn version(app: tauri::AppHandle) -> String {
+    app.package_info().version.to_string()
 }
 
 #[tauri::command]
@@ -282,7 +282,11 @@ fn main() {
         .setup(|app| {
             use tauri::{WebviewWindowBuilder, webview::NewWindowResponse};
             let handle = app.handle().clone();
-            let main = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+            let mut builder = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?;
+            if profile::installer_requested_import(&handle) {
+                builder = builder.initialization_script("window.__TYPECLUB_MIGRATE__ = true");
+            }
+            let main = builder
                 .visible(false)
                 .on_new_window(move |url, features| {
                     if url.as_str() != "about:blank" {
@@ -295,7 +299,7 @@ fn main() {
                         tauri::WebviewUrl::External(url),
                     )
                     .window_features(features)
-                    .title("Type Club Preview")
+                    .title(&handle.package_info().name)
                     .inner_size(940.0, 700.0)
                     .min_inner_size(640.0, 460.0)
                     .on_navigation(|url| url.as_str() == "about:blank")
