@@ -163,6 +163,13 @@ def main(source, mode):
     folder = Path(tempfile.mkdtemp(dir=bench["TARGET"], prefix="load-"))
     print(folder.name, flush=True)
     results = {}
+    if mode == "burst":
+        # Use the real parent workspace read-only. Never create test files in it.
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
+            data = run("Preview", Path(temp), source.parent, [source / SPRING], mode)
+            print(data, flush=True)
+            (folder / "results.json").write_text(json.dumps(data, indent=2))
+        return
     with tempfile.TemporaryDirectory(dir=folder, ignore_cleanup_errors=True) as temp:
         tree = Path(temp) / "notes"
         tree.mkdir()
@@ -197,6 +204,6 @@ def main(source, mode):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("source", type=Path)
-    parser.add_argument("mode", choices=["tabs", "tree", "nested", "grouped", "expanded", "soak", "notification", "migration"])
+    parser.add_argument("mode", choices=["tabs", "tree", "nested", "grouped", "expanded", "soak", "notification", "migration", "burst"])
     args = parser.parse_args()
     main(args.source, args.mode)

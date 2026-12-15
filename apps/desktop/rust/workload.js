@@ -19,6 +19,46 @@ async ({ root, count, total, spring, large, mode }) => {
   await paint()
   await wait(1500)
   const result = { tabs: tabs().length, scan: [], spring: [], large: [], typing: [] }
+  if (mode === 'burst') {
+    const api = window.api
+    const counters = { readDir: 0, readFile: 0, watchWorkspace: 0 }
+    let pending = 0
+    for (const key of Object.keys(counters)) {
+      const call = api[key]
+      api[key] = async (...args) => {
+        counters[key]++
+        pending++
+        try { return await call(...args) } finally { pending-- }
+      }
+    }
+    const rows = () => [...document.querySelectorAll('[data-sidebar-file] button[title]')]
+    const path = b => b.closest('[data-sidebar-file]').dataset.sidebarFile
+    const sample = rows().find(b => path(b).endsWith(spring))
+    if (!sample) throw Error('Sample directory not visible')
+    const prefix = path(sample).slice(0, -spring.length)
+    const targets = rows().map(path).filter(p => p.startsWith(prefix) && !p.endsWith(spring)).slice(0, 12)
+    if (targets.length < 8) throw Error('Not enough visible samples')
+    const start = performance.now()
+    for (const target of targets) {
+      rows().find(b => path(b) === target).click()
+      await wait(55)
+    }
+    await until(() => tabs().length === targets.length + 1 && !pending, 'burst open')
+    await paint()
+    const opened = performance.now()
+    const openCounts = { ...counters }
+    window.benchStep(JSON.stringify(openCounts))
+    while (tabs().length > 1) {
+      const before = tabs().length
+      tabs().at(-1).dispatchEvent(new MouseEvent('mousedown', { button: 1, bubbles: true }))
+      await until(() => tabs().length < before, 'middle click')
+      await wait(55)
+    }
+    await until(() => !pending, 'drain')
+    await paint()
+    return { opened: targets.length, openMs: Math.round(opened - start),
+      closeMs: Math.round(performance.now() - opened), openCounts, counters }
+  }
   const files = entries => entries.reduce((n, e) => n + (e.isDirectory ? files(e.children) : 1), 0)
   for (let i = 0; root && i < 6; i++) {
     const start = performance.now()
