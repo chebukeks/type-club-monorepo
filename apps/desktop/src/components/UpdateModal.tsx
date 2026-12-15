@@ -105,6 +105,11 @@ export function UpdateModal({
     }
     try {
       const result = await window.api.installUpdate(downloadedFilePath, info.installType);
+      if (result.error === "UNKNOWN_INSTALL_SCOPE") {
+        throw new Error(language === "ru"
+          ? "Не удалось определить каталог установки. Запустите обновление из установленной копии приложения."
+          : "Could not identify the installation folder. Start the update from the installed app.");
+      }
       if (!result.success) throw new Error(result.error || t("update.failed"));
     } catch (err: any) {
       setStatus("error");

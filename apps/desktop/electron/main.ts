@@ -6,6 +6,8 @@ import http from 'node:http'
 import https from 'node:https'
 import crypto from 'node:crypto'
 import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { runningInstallerArgs, windowsPackage } from './windowsUpdate'
 import os from 'node:os'
 import Store from 'electron-store'
 import { importFileFromPath } from './importers'
@@ -1163,7 +1165,7 @@ ipcMain.handle('dialog:confirmExit', async (_event, fileNames: string[]): Promis
 // ============================================================
 // IPC-хэндлеры для автообновления приложения (OWASP ASVS V10.3 & A08:2021 Compliant)
 // ============================================================
-const verifiedUpdateFiles = new Set<string>()
+const verifiedUpdateFiles = new Map<string, string>()
 
 function validateUpdateUrl(urlStr: string): URL {
   let parsed: URL
@@ -1272,10 +1274,8 @@ ipcMain.handle('app:check-update', async (_event, siteUrl: string) => {
     const installType = detectInstallType()
 
     let fileInfo = null
-    if (installType === 'portable') {
-      fileInfo = manifestData.platforms?.windows?.portable || manifestData.platforms?.windows?.installer
-    } else if (installType === 'installer') {
-      fileInfo = manifestData.platforms?.windows?.installer || manifestData.platforms?.windows?.portable
+    if (installType === 'portable' || installType === 'installer') {
+      fileInfo = windowsPackage(manifestData.platforms?.windows, installType)
     } else if (installType === 'appimage') {
       const linux = manifestData.platforms?.linux
       fileInfo = linux?.architectures
@@ -1319,6 +1319,13 @@ ipcMain.handle('app:download-update', async (_event, downloadUrl: string, rawFil
   const tempDir = path.resolve(path.join(app.getPath('temp'), 'typeclub-update'))
   await fs.promises.mkdir(tempDir, { recursive: true })
   const targetFile = path.resolve(path.join(tempDir, fileName))
+  verifiedUpdateFiles.delete(targetFile)
+  if (process.platform === 'win32') {
+    const kind = detectInstallType() === 'installer' ? 'installer' : 'portable'
+    if (!windowsPackage({ [kind]: { file: fileName, sha256: expectedSha256 } }, kind)) {
+      throw new Error('Invalid Windows update package')
+    }
+  }
 
   // OWASP ASVS V10.3.4 & A01: Path Confinement
   if (!targetFile.startsWith(tempDir)) {
@@ -1393,7 +1400,7 @@ ipcMain.handle('app:download-update', async (_event, downloadUrl: string, rawFil
               }
             }
 
-            verifiedUpdateFiles.add(targetFile)
+            verifiedUpdateFiles.set(targetFile, actualSha256)
             resolve({ success: true, filePath: targetFile, sha256: actualSha256 })
           })
         })
@@ -1413,6 +1420,9 @@ ipcMain.handle('app:download-update', async (_event, downloadUrl: string, rawFil
 })
 
 ipcMain.handle('app:install-update', async (_event, filePath: string, installType: string) => {
+  if (process.platform === 'win32' && installType !== detectInstallType()) {
+    return { success: false, error: 'UNKNOWN_INSTALL_SCOPE' }
+  }
   const resolvedPath = path.resolve(filePath)
   const tempDir = path.resolve(path.join(app.getPath('temp'), 'typeclub-update'))
 
@@ -1518,10 +1528,17 @@ del "%~f0"
   }
 
   if (installType === 'installer' && process.platform === 'win32') {
-    const child = spawn(resolvedPath, ['--updated'], {
+    const args = await runningInstallerArgs().catch(() => null)
+    if (!args) return { success: false, error: 'UNKNOWN_INSTALL_SCOPE' }
+    const hash = crypto.createHash('sha256')
+    for await (const chunk of fs.createReadStream(resolvedPath)) hash.update(chunk)
+    if (hash.digest('hex') !== verifiedUpdateFiles.get(resolvedPath)) throw new Error('Update file changed')
+    const child = spawn(resolvedPath, args, {
       detached: true,
       stdio: 'ignore',
     })
+    await once(child, 'spawn')
+    verifiedUpdateFiles.delete(resolvedPath)
     child.unref()
     allowClose = true
     app.quit()
