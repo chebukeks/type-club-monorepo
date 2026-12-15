@@ -125,10 +125,15 @@ async fn write_file(
 
 #[tauri::command]
 async fn read_dir(state: Session<'_>, dir_path: PathBuf) -> Response<Vec<Entry>> {
-    access(&state, |ws| {
+    let root = access(&state, |ws| {
         ws.reopen(&dir_path, true);
-        ws.list(&dir_path)
-    })
+        ws.root(&dir_path)
+    })?;
+    // Do not block reads, writes or watcher updates behind a recursive walk.
+    tauri::async_runtime::spawn_blocking(move || files::scan(&root))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -163,19 +168,16 @@ async fn rename_item(
 fn watch_workspace(
     window: WebviewWindow,
     state: Session<'_>,
-    active: State<'_, Mutex<Option<notify::RecommendedWatcher>>>,
+    active: State<'_, Mutex<Option<watch::Subscription>>>,
     folder: Option<PathBuf>,
     files: Vec<PathBuf>,
 ) -> Response<()> {
     let mut current = active.lock().map_err(|e| e.to_string())?;
-    let next = access(&state, |ws| {
-        watch::subscribe(ws, folder, files, move |change| {
+    access(&state, |ws| {
+        watch::update(&mut current, ws, folder, files, move |change| {
             let _ = window.emit_to("main", "workspace-change", change);
         })
-    });
-    *current = None;
-    *current = next?;
-    Ok(())
+    })
 }
 
 #[tauri::command]
@@ -331,7 +333,7 @@ fn main() {
             Ok(())
         })
         .manage(printing::Jobs::default())
-        .manage(Mutex::new(None::<notify::RecommendedWatcher>))
+        .manage(Mutex::new(None::<watch::Subscription>))
         .on_window_event(|window, event| {
             if window.label() != "main" {
                 return;

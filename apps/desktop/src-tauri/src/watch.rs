@@ -3,6 +3,7 @@ use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher, event
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
 
 #[derive(Default, Debug, Clone, Serialize)]
 pub struct Change {
@@ -80,12 +81,19 @@ impl Targets {
     }
 }
 
-pub fn subscribe(
+pub struct Subscription {
+    _watcher: RecommendedWatcher,
+    dirs: HashSet<PathBuf>,
+    targets: Arc<RwLock<Targets>>,
+}
+
+pub fn update(
+    current: &mut Option<Subscription>,
     ws: &Workspace,
     folder: Option<PathBuf>,
     files: Vec<PathBuf>,
     send: impl Fn(Change) + Send + 'static,
-) -> std::io::Result<Option<RecommendedWatcher>> {
+) -> std::io::Result<()> {
     // A folder may disappear while an unrelated document remains open.
     let existing = |result: std::io::Result<PathBuf>| match result {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -108,14 +116,27 @@ pub fn subscribe(
         .map(PathBuf::from)
         .collect();
     if root.is_none() && dirs.is_empty() {
-        return Ok(None);
+        *current = None;
+        return Ok(());
     }
-    let targets = Targets {
+    // Inside the same recursive root, changing tabs only changes the filter.
+    if let Some(active) = current.as_ref()
+        && active.dirs == dirs
+        && let Ok(mut targets) = active.targets.write()
+        && targets.root == root
+    {
+        targets.files = files;
+        return Ok(());
+    }
+    let targets = Arc::new(RwLock::new(Targets {
         root: root.clone(),
         files,
-    };
+    }));
+    let filter = targets.clone();
     let mut watcher = notify::recommended_watcher(move |event| {
+        let Ok(targets) = filter.read() else { return };
         let change = targets.filter(event);
+        drop(targets);
         if change.tree || !change.files.is_empty() {
             send(change);
         }
@@ -126,18 +147,55 @@ pub fn subscribe(
             .watch(&root, RecursiveMode::Recursive)
             .map_err(std::io::Error::other)?;
     }
-    for dir in dirs {
+    for dir in &dirs {
         watcher
-            .watch(&dir, RecursiveMode::NonRecursive)
+            .watch(dir, RecursiveMode::NonRecursive)
             .map_err(std::io::Error::other)?;
     }
-    Ok(Some(watcher))
+    *current = Some(Subscription {
+        _watcher: watcher,
+        dirs,
+        targets,
+    });
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::{fs, sync::mpsc, time::Duration};
+
+    fn subscribe(
+        ws: &Workspace,
+        folder: Option<PathBuf>,
+        files: Vec<PathBuf>,
+        send: impl Fn(Change) + Send + 'static,
+    ) -> std::io::Result<Option<Subscription>> {
+        let mut current = None;
+        update(&mut current, ws, folder, files, send)?;
+        Ok(current)
+    }
+
+    #[test]
+    fn changes_the_filter_without_restarting_the_folder_watch() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_owned();
+        let file = root.join("note.md");
+        fs::write(&file, "old").unwrap();
+        let mut ws = Workspace::default();
+        ws.select_folder(&root).unwrap();
+        let mut active = subscribe(&ws, Some(root.clone()), vec![], |_| {}).unwrap();
+        let filter = active.as_ref().unwrap().targets.clone();
+        for paths in [vec![file.clone()], vec![]] {
+            update(&mut active, &ws, Some(root.clone()), paths.clone(), |_| {}).unwrap();
+            assert!(Arc::ptr_eq(&filter, &active.as_ref().unwrap().targets));
+            let event = Event::new(EventKind::Modify(ModifyKind::Any))
+                .add_path(file.canonicalize().unwrap());
+            assert_eq!(filter.read().unwrap().filter(Ok(event)).files, paths);
+        }
+        update(&mut active, &ws, None, vec![], |_| {}).unwrap();
+        assert!(active.is_none());
+    }
 
     #[test]
     fn edits_refresh_only_the_document_and_hidden_creations_are_ignored() {

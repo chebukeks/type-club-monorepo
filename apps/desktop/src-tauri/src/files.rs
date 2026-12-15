@@ -11,6 +11,7 @@ pub(crate) mod rules;
 use rules::visible;
 #[path = "../../rust/workspace-scan/src/tree.rs"]
 mod tree;
+pub(crate) use tree::scan;
 
 #[derive(Serialize)]
 pub struct Entry {
@@ -184,6 +185,7 @@ impl Workspace {
         Ok(root)
     }
 
+    #[cfg(test)]
     pub fn list(&self, path: &Path) -> io::Result<Vec<Entry>> {
         tree::scan(&self.root(path)?)
     }
@@ -268,6 +270,30 @@ mod tests {
         fs::remove_file(&file).unwrap();
         assert!(!ws.write(&file, "lost", Some("external")).unwrap());
         assert!(!file.exists());
+    }
+
+    #[test]
+    fn wide_tree_keeps_parent_ids_across_empty_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..96 {
+            let folder = dir.path().join(format!("folder-{i}"));
+            fs::create_dir(&folder).unwrap();
+            if i % 3 != 0 {
+                fs::create_dir(folder.join("nested")).unwrap();
+                fs::write(folder.join("nested").join(format!("{i}.md")), "").unwrap();
+            }
+        }
+        let entries = scan(dir.path()).unwrap();
+        assert_eq!(entries.len(), 96 + 2 * 64);
+        for file in entries.iter().filter(|e| !e.directory) {
+            let nested = &entries[file.parent as usize - 1];
+            assert_eq!(nested.name, "nested");
+            let folder = &entries[nested.parent as usize - 1];
+            assert_eq!(
+                folder.name,
+                format!("folder-{}", file.name.trim_end_matches(".md"))
+            );
+        }
     }
 
     #[test]
