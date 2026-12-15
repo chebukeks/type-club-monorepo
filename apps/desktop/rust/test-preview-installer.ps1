@@ -1,6 +1,7 @@
 # Run with PowerShell 7 after creating two signed Preview releases.
 param(
     [Parameter(Mandatory)][version]$From,
+    [switch]$Legacy,
     [ValidateSet('CurrentUser','AllUsers')][string]$Scope = 'CurrentUser',
     [string]$MakeNsis = "$env:LOCALAPPDATA\tauri\NSIS-3.13\makensis.exe"
 )
@@ -31,6 +32,10 @@ $classes = '\Software\Classes'
 $command = "$hive$classes\$prog\shell\open\command"
 $binary = "$installed\type-club-tauri.exe"
 $template = Get-Content "$templateDir\installer.nsi" -Raw
+# Record the passive restart target without touching the real application profile.
+$restart = 'nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" "$LaunchArgs"'
+if (!$template.Contains($restart)) { throw 'Unexpected restart command' }
+$template = $template.Replace($restart, 'WriteINIStr "$EXEDIR\restart.ini" "test" "command" "$INSTDIR\${MAINBINARYNAME}.exe"')
 $hooks = Get-Content "$root/markdown.nsh" -Raw
 if (!$template.Contains('!define INSTALLMODE "both"') -or !$template.Contains('!define VERSION "' + $to + '"')) {
     throw 'Rebuild the current dual-scope NSIS bundle first.'
@@ -66,7 +71,17 @@ foreach ($version in @($From.ToString(),$to)) {
 }
 
 function Invoke-TestPackage([string]$File, [string]$Options) {
-    $process = Start-Process -FilePath $File -ArgumentList $Options -WindowStyle Hidden -PassThru -Wait
+    if ($File -eq "$installed\uninstall.exe") {
+        # Run the uninstaller outside its target and wait for its own exit code.
+        Copy-Item -LiteralPath $File -Destination "$work\remove-test.exe"
+        $File = "$work\remove-test.exe"
+        $Options += " _?=$installed"
+    }
+    $process = Start-Process -FilePath $File -ArgumentList $Options -WindowStyle Hidden -PassThru
+    if (!$process.WaitForExit(60000)) {
+        $process.Kill()
+        throw "Timed out waiting for $File, check for unexpected installer pages"
+    }
     if ($process.ExitCode) { throw "$File exited with $($process.ExitCode)" }
 }
 
@@ -106,12 +121,17 @@ $note = "$work\sample.md"
 try {
     Invoke-TestPackage "$work\$From.exe" "/S /NS /$Scope /D=$installed"
     Assert-Registration $From
-    # No /D or explicit scope: updates need to locate the existing install.
-    Invoke-TestPackage "$work\$to.exe" '/S /NS /UPDATE'
+    # Older clients omit the scope. Neither client supplies /D on update.
+    $options = if ($Legacy) { '/P /UPDATE /R /ARGS' } else { "/P /UPDATE /$Scope /R" }
+    Invoke-TestPackage "$work\$to.exe" $options
     Assert-Registration $to
+    if ("command=$binary" -notin (Get-Content "$work\restart.ini")) { throw 'Wrong restart target' }
+    Write-Output "Verified passive update and restart target ($options)"
 } finally {
     if (Test-Path "$installed\uninstall.exe") {
         Invoke-TestPackage "$installed\uninstall.exe" "/S /$Scope"
+        $deadline = [datetime]::UtcNow.AddSeconds(15)
+        while ((Test-Path $installed) -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
     }
     foreach ($key in @("$hive\Software\type-club\$name","HKCU:\Software\type-club\$name") | Select-Object -Unique) {
         if ((Test-Path $key) -and (Get-Item $key).SubKeyCount -eq 0) { Remove-Item -LiteralPath $key }

@@ -14,6 +14,17 @@ LangString ScopeAll ${LANG_ENGLISH} "All users of this computer (requires admini
 LangString ScopeAll ${LANG_RUSSIAN} "Все пользователи компьютера (нужны права администратора)"
 
 Function SelectScopeLanguage
+  ; /P is the updater's progress-only mode. MUI's language selector runs
+  ; before page callbacks, so SkipIfPassive alone cannot suppress it.
+  ${If} $UpdateMode = 1
+  ${OrIf} $PassiveMode = 1
+    ReadRegStr $0 HKCU "${MANUPRODUCTKEY}" "Installer Language"
+    ${If} $0 == ${LANG_RUSSIAN}
+    ${OrIf} $0 == ${LANG_ENGLISH}
+      StrCpy $LANGUAGE $0
+    ${EndIf}
+    Return
+  ${EndIf}
   ${GetOptions} $CMDLINE "/ScopeRU" $0
   ${IfNot} ${Errors}
     StrCpy $LANGUAGE ${LANG_RUSSIAN}
@@ -77,8 +88,12 @@ Function InitScope
     ${If} ${Errors}
       ReadRegStr $0 HKCU "${UNINSTKEY}" "CurrentUser"
       ReadRegStr $1 HKLM "${UNINSTKEY}" "AllUsers"
-      ${If} $0 == ""
+      ${If} $0 == "1"
       ${AndIf} $1 == "1"
+        ; A legacy updater cannot tell us which of two copies launched it.
+        SetErrorLevel 1
+        Abort
+      ${ElseIf} $1 == "1"
         StrCpy $MachineScope 1
       ${EndIf}
     ${EndIf}
@@ -89,6 +104,17 @@ Function InitScope
   !insertmacro MULTIUSER_INIT
   ${If} $MachineScope = 1
     Call MultiUser.InstallMode.AllUsers
+  ${ElseIf} $UpdateMode = 1
+    Call MultiUser.InstallMode.CurrentUser
+  ${EndIf}
+  ${If} $UpdateMode = 1
+    ; Never fall back to a fresh installation if the selected copy vanished.
+    ReadRegStr $0 SHCTX "${MANUPRODUCTKEY}" ""
+    ${If} $0 == ""
+    ${OrIf} $0 != $INSTDIR
+      SetErrorLevel 1
+      Abort
+    ${EndIf}
   ${EndIf}
 FunctionEnd
 

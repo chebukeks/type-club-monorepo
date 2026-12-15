@@ -81,20 +81,91 @@ pub async fn download_update(
     Ok(version)
 }
 
+#[cfg(windows)]
+fn install_scope(dir: &str, user: Option<&str>, machine: Option<&str>) -> Response<&'static str> {
+    let matches = |value: &str| !dir.is_empty() && value.eq_ignore_ascii_case(dir);
+    match (user.is_some_and(matches), machine.is_some_and(matches)) {
+        (true, false) => Ok("/CurrentUser"),
+        (false, true) => Ok("/AllUsers"),
+        _ => Err("UNKNOWN_INSTALL_SCOPE".into()),
+    }
+}
+
+#[cfg(windows)]
+fn running_scope() -> Response<&'static str> {
+    // Same keys as RestorePreviousInstallLocation in the NSIS template.
+    // Never infer privileges from Program Files or a path sent by the renderer.
+    const KEY: &str = r"Software\type-club\Type Club Preview";
+    let location = |hive: &windows_registry::Key| hive.open(KEY).ok()?.get_string("").ok();
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let dir = dunce::simplified(&exe)
+        .parent()
+        .and_then(|p| p.to_str())
+        .ok_or("UNKNOWN_INSTALL_SCOPE")?;
+    install_scope(
+        dir,
+        location(windows_registry::CURRENT_USER).as_deref(),
+        location(windows_registry::LOCAL_MACHINE).as_deref(),
+    )
+}
+
 #[tauri::command]
-pub async fn install_update(state: State<'_, Pending>, version: String) -> Response<()> {
+pub async fn install_update(
+    app: AppHandle,
+    state: State<'_, Pending>,
+    version: String,
+) -> Response<()> {
+    #[cfg(windows)]
+    let scope = running_scope()?;
     let (update, bytes) = state
         .verified
         .lock()
         .unwrap()
         .take_if(|(u, _)| u.version == version)
         .ok_or("Missing verified update")?;
+    #[cfg(windows)]
+    let update = scoped_update(&app, update.raw_json, scope)?;
+    #[cfg(not(windows))]
+    let _ = app;
     update.install(bytes).map_err(|e| e.to_string())
+}
+
+#[cfg(windows)]
+fn scoped_update(app: &AppHandle, manifest: serde_json::Value, scope: &str) -> Response<Update> {
+    // Supply /R explicitly so the plugin doesn't replay the original command
+    // line or append the scope flag to the restarted application's /ARGS.
+    app.updater_builder()
+        .endpoints(vec![Url::parse(&format!("{CHANNEL}latest.json")).unwrap()])
+        .and_then(|b| {
+            b.restart_after_install(false)
+                .installer_args([scope, "/R"])
+                .build()
+        })
+        .and_then(|u| u.restore_update(manifest))
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Update expired".into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn update_targets_the_running_copy_even_if_both_are_installed() {
+        let user = Some(r"D:\User Apps\Preview");
+        let machine = Some(r"E:\All Apps\Preview");
+        assert_eq!(
+            install_scope(r"d:\User Apps\Preview", user, machine).unwrap(),
+            "/CurrentUser"
+        );
+        assert_eq!(
+            install_scope(r"E:\All Apps\Preview", user, machine).unwrap(),
+            "/AllUsers"
+        );
+        assert!(install_scope(r"D:\Other", user, machine).is_err());
+        assert!(install_scope(r"D:\User Apps\Preview", user, user).is_err());
+    }
 
     #[cfg(all(windows, debug_assertions))]
     #[test]
@@ -174,6 +245,13 @@ mod tests {
             let received = offer.download(|_, _| {}, || {}).await.unwrap();
             assert_eq!(received.len(), bytes.len());
             assert!(received == bytes);
+            #[cfg(windows)]
+            for scope in ["/CurrentUser", "/AllUsers"] {
+                scoped_update(app.handle(), offer.raw_json.clone(), scope)
+                    .unwrap()
+                    .verify(&received)
+                    .unwrap();
+            }
             offer.download_url = Url::parse(&format!("{base}/altered")).unwrap();
             let failure = offer.download(|_, _| {}, || {}).await.unwrap_err();
             assert!(

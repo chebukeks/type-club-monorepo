@@ -204,7 +204,11 @@ const api: IElectronAPI = {
     success: true, filePath: await invoke<string>('download_update', { version }),
   }),
   installUpdate: async version => {
-    await invoke('install_update', { version })
+    try { await invoke('install_update', { version }) }
+    catch (error) {
+      if (error === 'UNKNOWN_INSTALL_SCOPE') return { success: false, error: 'UNKNOWN_INSTALL_SCOPE' }
+      throw error
+    }
     return { success: true }
   },
   getSpellcheck: async () => spellingEnabled(),

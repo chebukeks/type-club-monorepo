@@ -1,10 +1,11 @@
 {
   "productName": "Type Club Preview",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "identifier": "ru.type-club.desktop.preview",
   "build": { "frontendDist": "../dist-tauri" },
   "plugins": {
     "updater": {
+      "windows": { "installMode": "passive" },
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDBBOTA0QzVEREE4NTIzNjUKUldSbEk0WGFYVXlRQ2l2MjZlWUVDQ1V3SDZCUFA4ZmY3S1VGSjVWMWhUdzlDNVV6ejB4OWo2b2MK",
       "requireSignedVersion": true
     }
