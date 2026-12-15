@@ -1,0 +1,46 @@
+// Package a Rust EXE under the existing Windows identity. No Electron runtime.
+const { build, Platform, Arch } = require('electron-builder')
+const { readFileSync, readdirSync, mkdirSync, writeFileSync } = require('node:fs')
+const path = require('node:path')
+const JSON5 = require('json5')
+const [version, tag, fixture] = process.argv.slice(2)
+if (!/^\d+\.\d+\.\d+$/.test(version) || (tag && !/^[a-f0-9]{12}$/.test(tag))) throw Error('Invalid version or tag')
+const root = path.resolve(__dirname, '..')
+process.chdir(root)
+const base = JSON5.parse(readFileSync('electron-builder.json5', 'utf8'))
+const dir = path.resolve('src-tauri/target/release/transition', version)
+const out = tag ? path.join(dir, 'test-' + tag) : dir
+const old = tag && fixture === 'old'
+const productName = tag ? 'ClubTest' + tag : base.productName
+const appId = tag ? 'ru.type-club.test.' + tag : base.appId
+const stage = path.join(out, old ? 'old-app' : 'app')
+const include = path.join(out, 'transition.nsh')
+mkdirSync(out, { recursive: true })
+if (!old) {
+  const files = readdirSync(stage).sort()
+  if (files.join('|') !== productName + '.exe|WebView2Loader.dll' ||
+      readFileSync(path.join(dir, 'version.txt'), 'utf8') !== version) throw Error('Unexpected Rust payload')
+  writeFileSync(include, (tag ? '!define TRANSITION_TEST\n' : '') + readFileSync('rust/transition.nsh', 'utf8'))
+}
+// Use an explicit config file. Merging with the desktop config would append
+// the production Markdown association to test installers as well.
+const config = path.join(out, 'builder.json')
+writeFileSync(config, JSON.stringify({
+    extends: null,
+    appId, productName,
+    extraMetadata: { version: old ? '0.9.22' : version },
+    directories: { output: out },
+    fileAssociations: tag ? [] : base.fileAssociations.map(({ ext, name, role }) => ({ ext, name, role })),
+    win: { signAndEditExecutable: false, artifactName: base.win.artifactName },
+    nsis: {
+      ...base.nsis, differentialPackage: false, packElevateHelper: false,
+      ...(!old && { include }),
+      ...(tag && { createDesktopShortcut: false, createStartMenuShortcut: false }),
+    },
+}))
+build({
+  targets: Platform.WINDOWS.createTarget(['nsis'], Arch.x64),
+  prepackaged: stage,
+  publish: 'never',
+  config,
+}).catch(e => { console.error(e.message); process.exitCode = 1 })

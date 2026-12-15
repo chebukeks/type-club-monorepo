@@ -6,7 +6,12 @@ import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../src-tauri/', import.meta.url))
 const config = JSON.parse(readFileSync(join(root, 'tauri.conf.json'), 'utf8'))
-const dir = join(root, 'target/release/preview')
+const transition = process.argv[2] === '--transition'
+if (transition) {
+  assert.match(process.argv[3], /^\d+\.\d+\.\d+$/)
+  config.version = process.argv[3]
+}
+const dir = join(root, 'target/release', transition ? 'transition/' + config.version : 'preview')
 const manifest = JSON.parse(readFileSync(join(dir, 'latest.json'), 'utf8'))
 const decode = value => Buffer.from(value, 'base64')
 const pub = decode(decode(config.plugins.updater.pubkey).toString().split('\n')[1])
@@ -17,14 +22,19 @@ const key = {
 
 function check(version) {
   assert.match(version, /^\d+\.\d+\.\d+$/)
-  const name = `TypeClubPreview-${version}-x64-setup.exe`
+  const name = transition ? `TypeClub-Windows-${version}.exe` : `TypeClubPreview-${version}-x64-setup.exe`
   const path = join(dir, name)
   const bytes = readFileSync(path)
   const encoded = readFileSync(path + '.sig', 'utf8').trim()
   if (version === config.version) {
     const platform = manifest.platforms['windows-x86_64']
     assert.equal(manifest.version, version)
-    assert.equal(platform.url, 'https://type-club.ru/downloads/preview/' + name)
+    assert.equal(platform.url, 'https://type-club.ru/downloads/' + (transition ? '' : 'preview/') + name)
+    if (transition) {
+      assert.deepEqual(JSON.parse(readFileSync(join(dir, 'electron-installer.json'), 'utf8')), {
+        file: name, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'),
+      })
+    }
     assert.equal(platform.signature, encoded)
     assert.equal(manifest.size, bytes.length)
   }
@@ -43,4 +53,4 @@ function check(version) {
   console.log('Verified', name)
 }
 
-for (const version of new Set([...process.argv.slice(2), config.version])) check(version)
+for (const version of new Set([...process.argv.slice(transition ? 4 : 2), config.version])) check(version)
