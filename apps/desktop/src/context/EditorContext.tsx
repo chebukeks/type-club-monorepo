@@ -927,15 +927,33 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
   }, [state.folderPath])
 
   // --- Обновить дерево файлов ---
-  const treeRead = useRef(0)
+  // A noisy filesystem can change again before a large scan completes.
+  // Keep one scan in flight and one trailing refresh for the current root.
+  const treeRead = useRef<{ folderPath: string, again: boolean, done: Promise<void> }>()
   const refreshFileTree = useCallback(async () => {
     const { folderPath } = stateRef.current
     if (!folderPath) return
-    const read = ++treeRead.current
+    if (treeRead.current?.folderPath === folderPath) {
+      treeRead.current.again = true
+      return treeRead.current.done
+    }
+    const read = { folderPath, again: false, done: Promise.resolve() }
+    treeRead.current = read
+    read.done = (async () => {
+      do {
+        read.again = false
+        try {
+          const fileTree = await window.api.readDir(folderPath)
+          if (treeRead.current !== read || stateRef.current.folderPath !== folderPath) return
+          dispatch({ type: 'REFRESH_FILE_TREE', payload: { folderPath, fileTree } })
+        } catch { /* The folder may have been removed. */ }
+      } while (read.again && treeRead.current === read && stateRef.current.folderPath === folderPath)
+    })()
     try {
-      const fileTree = await window.api.readDir(folderPath)
-      if (read === treeRead.current) dispatch({ type: 'REFRESH_FILE_TREE', payload: { folderPath, fileTree } })
-    } catch (err) { /* ignore */ }
+      await read.done
+    } finally {
+      if (treeRead.current === read) treeRead.current = undefined
+    }
   }, [])
 
   // --- Найти тему по ID ---
@@ -1153,16 +1171,22 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
   }, [refreshFileTree, reloadLocalTab])
 
   useEffect(() => {
+    // Opening and closing tabs only changes watch targets. The folder and
+    // the newly opened document have already been read by their open actions.
+    void window.api.watchWorkspace(state.folderPath, JSON.parse(watchedFiles)).catch(() => {})
+  }, [state.folderPath, watchedFiles])
+
+  useEffect(() => {
     const syncFromDisk = () => {
-      const files: string[] = JSON.parse(watchedFiles)
-      void window.api.watchWorkspace(state.folderPath, files).catch(() => {})
+      const { folderPath, tabs } = stateRef.current
+      const files = tabs.filter(tab => isLocalTab(tab) && tab.filePath !== '__draft__').map(tab => tab.filePath)
+      void window.api.watchWorkspace(folderPath, files).catch(() => {})
       void refreshFileTree()
-      for (const tab of stateRef.current.tabs) void reloadLocalTab(tab)
+      for (const tab of tabs) void reloadLocalTab(tab)
     }
-    syncFromDisk()
     window.addEventListener('focus', syncFromDisk)
     return () => window.removeEventListener('focus', syncFromDisk)
-  }, [state.folderPath, watchedFiles, refreshFileTree, reloadLocalTab])
+  }, [refreshFileTree, reloadLocalTab])
 
   useEffect(() => () => {
     void window.api.watchWorkspace(null, []).catch(() => {})
