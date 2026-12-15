@@ -95,6 +95,32 @@ async ({ root, count, total, spring, large, mode }) => {
   const offset = scroller.scrollTop
   if (offset < 500) throw Error('Expected scrollable document')
   const initialEditor = editor()
+  if (mode === 'soak') {
+    for (let i = 0; i <= 100; i++) {
+      if (i % 20 === 0) {
+        await wait(1000)
+        await new Promise(resolve => {
+          window.resumeBenchmark = resolve
+          window.benchStep('Cycle ' + i)
+        })
+        delete window.resumeBenchmark
+      }
+      if (i === 100) break
+      await activate(large)
+      await activate(spring)
+      if (i % 2 === 1) {
+        tabs().find(el => el.textContent.trim() === large).querySelector('button').click()
+        await until(() => tabs().length === count - 1, 'close tab')
+        const row = [...document.querySelectorAll('[data-sidebar-file]')]
+          .find(el => el.dataset.sidebarFile.endsWith(large))
+        row.querySelector('button').click()
+        await until(() => tabs().length === count && ready(), 'reopen tab')
+        await paint()
+        await activate(spring)
+      }
+    }
+    return { tabs: tabs().length, cycles: 100 }
+  }
   for (let i = 0; i < 6; i++) {
     for (const [key, name] of [['large', large], ['spring', spring]]) {
       const duration = await activate(name)

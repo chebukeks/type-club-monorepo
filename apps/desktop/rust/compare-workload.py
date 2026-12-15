@@ -19,7 +19,7 @@ SPRING = "spring-tests-explanation-v2.md"
 LARGE = "Курсовая_полная.md"
 
 
-def evaluate(profile, settings):
+def evaluate(profile, settings, pid):
     deadline = time.monotonic() + 40
     script = Path(__file__).with_name("workload.js").read_text(encoding="utf-8")
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -43,10 +43,25 @@ def evaluate(profile, settings):
                     ws.send(json.dumps(dict(id=1, method="Runtime.evaluate", params=dict(
                         expression=f"({script})({json.dumps(settings)})",
                         awaitPromise=True, returnByValue=True))))
+                    checkpoints = []
                     while True:
                         message = json.loads(ws.recv(timeout=45))
                         if message.get("method") == "Runtime.bindingCalled":
-                            print(message["params"]["payload"], flush=True)
+                            step = message["params"]["payload"]
+                            print(step, flush=True)
+                            if settings["mode"] == "soak" and step.startswith("Cycle "):
+                                for i, method in enumerate(["HeapProfiler.collectGarbage", "Runtime.getHeapUsage",
+                                                            "Memory.getDOMCounters"], 10):
+                                    ws.send(json.dumps(dict(id=i, method=method)))
+                                    while (reply := json.loads(ws.recv(timeout=30))).get("id") != i:
+                                        pass
+                                    if i == 11:
+                                        heap = round(reply["result"]["usedSize"] / 2**20, 1)
+                                sample = dict(bench["memory"](pid), heapMiB=heap, **reply["result"])
+                                checkpoints.append(sample)
+                                print(sample, flush=True)
+                                ws.send(json.dumps(dict(id=13, method="Runtime.evaluate",
+                                                        params=dict(expression="window.resumeBenchmark()"))))
                         if message.get("id") != 1:
                             continue
                         if "error" in message:
@@ -54,7 +69,10 @@ def evaluate(profile, settings):
                         result = message["result"]
                         if "exceptionDetails" in result:
                             raise RuntimeError(result["exceptionDetails"]["exception"]["description"])
-                        return result["result"]["value"]
+                        data = result["result"]["value"]
+                        if checkpoints:
+                            data["checkpoints"] = checkpoints
+                        return data
         time.sleep(.1)
     raise TimeoutError("Test renderer unavailable")
 
@@ -87,7 +105,7 @@ def run(name, folder, tree, notes, mode):
             time.sleep(2)
             data = evaluate(profile, dict(root=str(tree) if tree else None, count=len(notes), mode=mode,
                                           total=2000 + len(list(notes[0].parent.glob("*.md"))),
-                                          spring=SPRING, large=LARGE))
+                                          spring=SPRING, large=LARGE), app.pid)
             samples = []
             for _ in range(5):
                 samples.append(bench["memory"](app.pid))
@@ -135,7 +153,7 @@ def main(source, mode):
         if tree / LARGE not in notes:
             raise ValueError("Missing large sample")
         if mode != "tabs":
-            parent = tree / "group" if mode in ("nested", "grouped") else tree
+            parent = tree / "group" if mode in ("nested", "grouped", "soak") else tree
             for i in range(40):
                 sub = parent / str(i)
                 sub.mkdir(parents=True)
@@ -148,13 +166,13 @@ def main(source, mode):
                        [tree / SPRING] if mode in ("tree", "grouped") else notes, mode)
             results[name] = data
             print(name, {k: round(statistics.median(v), 1) if isinstance(v, list) and v else v
-                         for k, v in data.items()}, flush=True)
+                         for k, v in data.items() if k != "checkpoints"}, flush=True)
             (folder / "results.json").write_text(json.dumps(results, indent=2))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("source", type=Path)
-    parser.add_argument("mode", choices=["tabs", "tree", "nested", "grouped", "expanded"])
+    parser.add_argument("mode", choices=["tabs", "tree", "nested", "grouped", "expanded", "soak"])
     args = parser.parse_args()
     main(args.source, args.mode)

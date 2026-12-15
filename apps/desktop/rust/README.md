@@ -409,7 +409,15 @@ python rust/compare-workload.py $examples grouped
 python rust/compare-workload.py $examples tree
 python rust/compare-workload.py $examples nested
 python rust/compare-workload.py $examples expanded
+python rust/compare-workload.py $examples soak
 ```
+
+В режиме `soak` клиент 100 раз переключается между двумя большими файлами,
+каждый второй цикл закрывает и заново открывает вкладку. После принудительной
+сборки мусора на циклах 20–100 в Electron 0.9.21 оставалось 23 775 DOM-узлов
+и 951 обработчик, в Preview 0.1.11 — 24 570 и 960. За тот же интервал куча JS
+выросла с 21,9 до 22,6 МиБ и с 30,3 до 31,1 МиБ соответственно. Этот прогон
+проверяет накопление объектов при смене вкладок, многочасовую работу не покрывает.
 
 Для воспроизведения нужны `spring-tests-explanation-v2.md` и `Курсовая_полная.md`.
 Сценарий `tabs` открывает все 20 заметок без рабочей папки. Он переключает
