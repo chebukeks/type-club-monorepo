@@ -11,6 +11,7 @@ function getSpellcheckDecorations(doc: PMNode, uncachedWords?: Set<string>): Dec
   }
 
   const decorations: Decoration[] = []
+  const statuses = new Map<string, boolean | undefined>()
   const wordRegex = /[\p{L}\p{N}'_-]+/gu
 
   doc.descendants((node, pos) => {
@@ -34,7 +35,8 @@ function getSpellcheckDecorations(doc: PMNode, uncachedWords?: Set<string>): Dec
         const clean = rawWord.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/u, '')
         if (!clean || clean.length <= 1) continue
 
-        const cachedStatus = spellcheckService.isWordMisspelledCached(clean)
+        if (!statuses.has(clean)) statuses.set(clean, spellcheckService.isWordMisspelledCached(clean))
+        const cachedStatus = statuses.get(clean)
         if (cachedStatus === true) {
           const wordStartInMatch = rawWord.indexOf(clean)
           const start = pos + match.index + (wordStartInMatch >= 0 ? wordStartInMatch : 0)
@@ -60,10 +62,13 @@ export const spellcheckPlugin = new Plugin({
   key: spellcheckPluginKey,
   state: {
     init(_, instance) {
+      if (spellcheckService.getProvider()?.initialDelayMs) return DecorationSet.empty
       return getSpellcheckDecorations(instance.doc)
     },
     apply(tr, oldDecorations, _oldState, newState) {
-      if (tr.getMeta('spellcheckRefresh')) {
+      const refresh = tr.getMeta('spellcheckRefresh')
+      if (refresh instanceof DecorationSet) return refresh
+      if (refresh) {
         return getSpellcheckDecorations(newState.doc)
       }
       return oldDecorations.map(tr.mapping, newState.doc)
@@ -76,16 +81,20 @@ export const spellcheckPlugin = new Plugin({
   },
   view(editorView) {
     let debounceTimer: ReturnType<typeof setTimeout> | null = null
+    let revision = 0
 
     const scheduleCheck = (delay: number) => {
+      const request = ++revision
       if (debounceTimer) clearTimeout(debounceTimer)
-      if (!spellcheckService.getProvider()) return
+      if (!spellcheckService.getProvider() || !spellcheckService.getEnabled()) return
       debounceTimer = setTimeout(async () => {
+        const doc = editorView.state.doc
         const uncachedWords = new Set<string>()
-        getSpellcheckDecorations(editorView.state.doc, uncachedWords)
-        await spellcheckService.checkWords([...uncachedWords])
-        if (!editorView.isDestroyed) {
-          editorView.dispatch(editorView.state.tr.setMeta('spellcheckRefresh', true))
+        const cached = getSpellcheckDecorations(doc, uncachedWords)
+        if (uncachedWords.size) await spellcheckService.checkWords([...uncachedWords])
+        if (request === revision && !editorView.isDestroyed && editorView.state.doc === doc) {
+          // A warm dictionary already produced the final decorations in one pass.
+          editorView.dispatch(editorView.state.tr.setMeta('spellcheckRefresh', uncachedWords.size ? true : cached))
         }
       }, delay)
     }
@@ -97,7 +106,7 @@ export const spellcheckPlugin = new Plugin({
       }
     })
 
-    scheduleCheck(40)
+    scheduleCheck(spellcheckService.getProvider()?.initialDelayMs ?? 40)
 
     return {
       update(view, prevState) {
@@ -106,6 +115,7 @@ export const spellcheckPlugin = new Plugin({
         }
       },
       destroy() {
+        revision++
         if (debounceTimer) clearTimeout(debounceTimer)
         unsubscribe()
       },

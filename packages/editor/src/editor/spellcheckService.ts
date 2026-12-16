@@ -1,4 +1,6 @@
 export interface SpellcheckProvider {
+  /** Wait for rapid document navigation to settle before the initial scan. */
+  initialDelayMs?: number
   isWordMisspelled?: (word: string) => boolean | Promise<boolean>
   getWordSuggestions?: (word: string) => string[] | Promise<string[]>
   checkWords?: (words: string[]) => string[] | Promise<string[]>

@@ -59,6 +59,7 @@ export function MarkdownEditor() {
   useEffect(() => {
     if (window.api?.isWordMisspelled) {
       spellcheckService.setProvider({
+        initialDelayMs: 200,
         isWordMisspelled: (word) => window.api.isWordMisspelled(word),
         getWordSuggestions: (word) => window.api.getWordSuggestions(word),
         checkWords: (words) => window.api.checkWords(words),
