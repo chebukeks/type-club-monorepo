@@ -424,6 +424,7 @@ interface EditorContextValue {
   dispatch: React.Dispatch<AppAction>
   openFile: (filePath: string, fileName: string) => Promise<void>
   saveActiveFile: () => Promise<void>
+  hasUnsavedChanges: () => boolean
   openFolder: () => Promise<void>
   openFileViaDialog: () => Promise<void>
   importFileViaDialog: () => Promise<void>
@@ -1671,6 +1672,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
     <EditorContext.Provider value={{
       state, dispatch, userRole,
       openFile, saveActiveFile, openFolder,
+      hasUnsavedChanges: () => flushEditor().tabs.some(tab => tab.isModified),
       openFileViaDialog, importFileViaDialog, saveActiveFileAs,
       createFile, createFolder, refreshFileTree,
       startCreating, setActiveExplorerPath,

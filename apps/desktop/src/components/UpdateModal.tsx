@@ -31,7 +31,7 @@ export function UpdateModal({
   onRefreshUpdateInfo,
   onClose,
 }: UpdateModalProps) {
-  const { state: { language, tabs }, t } = useEditor();
+  const { state: { language }, hasUnsavedChanges, t } = useEditor();
   const [info, setInfo] = useState<UpdateInfo | null>(initialUpdateInfo);
   const releaseNotes = selectReleaseNotes(language, info?.releaseNotesByLocale, info?.releaseNotes);
   const [status, setStatus] = useState<"idle" | "checking" | "downloading" | "ready" | "error">(
@@ -99,7 +99,7 @@ export function UpdateModal({
 
   const handleApplyUpdate = async () => {
     if (!downloadedFilePath || !info?.installType) return;
-    if (tabs.some(tab => tab.isModified)) {
+    if (hasUnsavedChanges()) {
       window.alert(language === "ru" ? "Сохраните изменения перед установкой обновления." : "Save your changes before installing the update.");
       return;
     }
