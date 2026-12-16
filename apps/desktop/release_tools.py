@@ -15,6 +15,7 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parents[2]
 REPOSITORY = "chebukeks/type-club-monorepo"
 MANIFEST = "latest.json"
+RUST_FIRST = (0, 9, 27)
 VERSION = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)", re.ASCII)
 
 
@@ -156,6 +157,25 @@ def download(tag, name, destination):
                     "--connect-timeout", "15", "--max-time", "600", "--output", str(destination), url], check=True)
 
 
+def rust_manifest(manifest, installer, signature):
+    version = manifest["version"]
+    if signature.stat().st_size > 8192:
+        raise ValueError("Invalid installer signature size")
+    subprocess.run(["node", str(ROOT / "apps/desktop/rust/verify-preview.mjs"), "--installer",
+                    version, str(installer), str(signature)], check=True)
+    entry = manifest["platforms"]["windows"]["installer"]
+    return {
+        "version": version,
+        "pub_date": manifest["releaseDate"] + "T00:00:00Z",
+        "notes": "\n".join(manifest["releaseNotes"]),
+        "size": entry["size"],
+        "platforms": {"windows-x86_64": {
+            "url": "https://type-club.ru/downloads/" + entry["file"],
+            "signature": signature.read_text(encoding="ascii").strip(),
+        }},
+    }
+
+
 def sync(tag, destination, local_assets=None):
     # The production server is Linux. Lock the whole transaction across invocations.
     import fcntl
@@ -163,10 +183,12 @@ def sync(tag, destination, local_assets=None):
     version = release_version(tag)
     destination.mkdir(parents=True, exist_ok=True)
     current_path = destination / MANIFEST
+    rust_path = destination / "rust" / MANIFEST
     with (destination / ".release.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if current_path.exists() and version_number(read_json(current_path)["version"]) > version_number(version):
-            raise ValueError(f"Refusing to replace a newer site release with {tag}")
+        for channel in (current_path, rust_path):
+            if channel.exists() and version_number(read_json(channel)["version"]) > version_number(version):
+                raise ValueError(f"Refusing to replace a newer site release with {tag}")
 
         with TemporaryDirectory(prefix=".release-", dir=destination) as temporary:
             staging = Path(temporary)
@@ -175,7 +197,8 @@ def sync(tag, destination, local_assets=None):
                 download(tag, MANIFEST, manifest_path)
             else:
                 manifest_path.write_bytes((local_assets / MANIFEST).read_bytes())
-            files = validate_manifest(read_json(manifest_path), version)
+            manifest = read_json(manifest_path)
+            files = validate_manifest(manifest, version)
 
             for name, entry in files.items():
                 published = destination / name
@@ -192,11 +215,28 @@ def sync(tag, destination, local_assets=None):
                 if inspect_package(staged) != entry:
                     raise ValueError(f"Size or checksum mismatch for {name}")
 
+            rust_staged = staging / "rust.json"
+            if version_number(version) >= RUST_FIRST:
+                exe = manifest["platforms"]["windows"]["installer"]["file"]
+                signature = staging / (exe + ".sig")
+                if local_assets is None:
+                    download(tag, signature.name, signature)
+                else:
+                    shutil.copyfile(local_assets / signature.name, signature)
+                installer = staging / exe if (staging / exe).exists() else destination / exe
+                write_json(rust_staged, rust_manifest(manifest, installer, signature))
+                rust_path.parent.mkdir(exist_ok=True)
+
             for name in files:
                 staged = staging / name
                 if staged.exists():
                     staged.chmod(0o644)
                     staged.replace(destination / name)
+            # Switch feeds only after every package is available. If interrupted
+            # between renames, both feeds still point at complete releases.
+            if rust_staged.exists():
+                rust_staged.chmod(0o644)
+                rust_staged.replace(rust_path)
             manifest_path.chmod(0o644)
             manifest_path.replace(current_path)
     print(f"Published {tag} to {destination}")

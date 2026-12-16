@@ -33,7 +33,7 @@ jobs:
         run: |
           version=$(node -p "require('./apps/desktop/package.json').version")
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [[ "$REF_TYPE" == 'tag' || "$VERIFY_RELEASE" == 'true' ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == 'push' || "$VERIFY_RELEASE" == 'true' ]]; then
             tag="v$version"
             if [[ "$REF_TYPE" == 'tag' && "$REF_NAME" != "$tag" ]]; then
               echo "Expected tag $tag, got $REF_NAME" >&2
@@ -47,6 +47,7 @@ jobs:
         run: |
           python3 -m unittest discover -s apps/desktop -p test_release_tools.py
           bash -n apps/desktop/deploy-release.sh
+          bash -n apps/desktop/sign-release.sh
 
   build:
     needs: validate
@@ -97,9 +98,27 @@ jobs:
       - run: npm exec -w apps/desktop -- tsc
       - run: npm exec -w apps/desktop -- vite build
 
-      - name: Package Windows
+      - name: Package portable Electron ZIP and installed Rust client
         if: matrix.target == 'win'
-        run: npm exec -w apps/desktop -- electron-builder --win --x64 --publish never
+        working-directory: apps/desktop
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-gnu
+        run: |
+          npm exec -- electron-builder --win zip --x64 --publish never
+          if ($LASTEXITCODE) { exit 1 }
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --force-non-host
+          if ($LASTEXITCODE) { exit 1 }
+          if (!(Get-Command gcc -ErrorAction SilentlyContinue)) {
+            choco install mingw --yes --no-progress
+            if ($LASTEXITCODE) { exit 1 }
+          }
+          if ((gcc -dumpmachine) -notmatch '^x86_64-w64-mingw32') { throw 'Expected MinGW x64' }
+          ./rust/build-transition.ps1 -Version $env:VERSION
+          node rust/package-transition.cjs $env:VERSION
+          if ($LASTEXITCODE) { exit 1 }
+          $name = "TypeClub-Windows-$env:VERSION.exe"
+          Copy-Item "src-tauri/target/release/transition/$env:VERSION/$name" "release/$env:VERSION/$name"
 
       - name: Package macOS
         if: matrix.target == 'mac'
@@ -165,7 +184,7 @@ jobs:
         run: python3 apps/desktop/release_tools.py prepare "$RELEASE_TAG" release-assets release-assets/latest.json release-notes.md
 
       - name: Upload release manifest for a verification run
-        if: github.ref_type != 'tag'
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7
         with:
           name: release-manifest
@@ -173,18 +192,28 @@ jobs:
             release-assets/latest.json
             release-notes.md
 
-      - name: Verify mirroring the release on Linux
-        if: github.ref_type != 'tag'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Install pinned Tauri signer before loading credentials
+        run: npm install --prefix "$RUNNER_TEMP/signer" --ignore-scripts --no-audit --no-fund @tauri-apps/cli@2.13.0
+
+      - name: Test signing and site mirror with a temporary key
+        if: github.event_name == 'workflow_dispatch'
         env:
           RELEASE_TAG: ${{ needs.validate.outputs.tag }}
-        run: |
-          mirror=$(mktemp -d)
-          trap 'rm -rf -- "$mirror"' EXIT
-          python3 apps/desktop/release_tools.py sync "$RELEASE_TAG" "$mirror" --assets release-assets
-          cmp release-assets/latest.json "$mirror/latest.json"
+        run: bash apps/desktop/sign-release.sh verify "$RELEASE_TAG" release-assets
+
+      - name: Sign Windows installer and verify site mirror
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: bash apps/desktop/sign-release.sh release "$RELEASE_TAG" release-assets
 
       - name: Publish GitHub Release
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.validate.outputs.tag }}

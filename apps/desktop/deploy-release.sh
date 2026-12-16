@@ -42,7 +42,7 @@ case "$mode" in
         fi
 
         manifest_url="https://github.com/chebukeks/type-club-monorepo/releases/download/$tag/latest.json"
-        deadline=$((SECONDS + 1800))
+        deadline=$((SECONDS + 3600))
         until curl --head --fail --silent --location --max-time 15 "$manifest_url" >/dev/null; do
             if (( SECONDS >= deadline )); then
                 echo "Release $tag is not available from this server. Check GitHub Actions and retry with sync." >&2
@@ -62,3 +62,8 @@ python3 "$script_dir/release_tools.py" sync "$tag" "$downloads_dir"
 curl --fail --silent --show-error --max-time 15 "${site_url%/}/downloads/latest.json" |
     python3 -c 'import json, sys; sys.exit(json.load(sys.stdin)["version"] != sys.argv[1])' "${tag#v}"
 echo "Verified $tag at ${site_url%/}/download"
+if [[ -f "$downloads_dir/rust/latest.json" ]]; then
+    curl --fail --silent --show-error --max-time 15 "${site_url%/}/downloads/rust/latest.json" |
+        cmp - "$downloads_dir/rust/latest.json"
+    echo "Verified signed Windows feed for $tag"
+fi
