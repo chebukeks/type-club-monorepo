@@ -2,6 +2,7 @@
  * EditorContext.tsx — Централизованное управление состоянием приложения.
  */
 import React, { createContext, useContext, useReducer, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { flushSync } from 'react-dom'
 import type { AppState, AppAction, FileEntry, ThemeMode, EditorMode, WordLimit, FocusMode, TocLayoutMode, StatsLayoutMode, AppTheme, Tab } from '../types'
 import { articlesApi, getToken } from '../api'
 import { useAuth } from './AuthContext'
@@ -501,6 +502,12 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(appReducer, initialState)
   const stateRef = useRef(state)
   stateRef.current = state
+  // Both editor modes buffer input. Commit pending updates before deciding
+  // whether the current document needs saving, even within the same click.
+  const flushEditor = useCallback(() => {
+    flushSync(() => { window.dispatchEvent(new Event('editor-flush-sync')) })
+    return stateRef.current
+  }, [])
   const { user } = useAuth()
   const userId = user?.id
   const userRole = useArticleRole(state.tabs.find(tab => tab.id === state.activeTabId)?.articleId ?? null, user)
@@ -739,7 +746,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
   const saveOnlineArticle = useCallback(async (tabId: string) => {
     const session = getToken()
     if (!session) return
-    const tab = state.tabs.find(t => t.id === tabId)
+    const tab = stateRef.current.tabs.find(t => t.id === tabId)
     if (!tab) return
     try {
       if (tab.articleId) {
@@ -760,14 +767,12 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
       }
       dispatch({ type: 'MARK_SAVED', payload: { tabId: tab.id } })
     } catch (err) { console.error('Ошибка сохранения статьи:', err) }
-  }, [state.tabs])
+  }, [])
 
   // --- Сохранить как... ---
   const saveTabAs = useCallback(async (tabId: string | null) => {
-    try {
-      window.dispatchEvent(new CustomEvent('editor-flush-sync'))
-    } catch { /* ignore */ }
-    const activeTab = state.tabs.find((t) => t.id === tabId)
+    const current = flushEditor()
+    const activeTab = current.tabs.find((t) => t.id === (tabId ?? current.activeTabId))
     const contentToSave = activeTab?.content || ''
     try {
       if (activeTab?.articleId && !(await articlesApi.get(activeTab.articleId)).can_download) {
@@ -807,7 +812,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       console.error('Ошибка сохранения файла как:', err)
     }
-  }, [state.tabs, state.folderPath, state.language])
+  }, [flushEditor, state.folderPath, state.language])
 
   const saveActiveFileAs = useCallback(async () => { await saveTabAs(state.activeTabId) }, [saveTabAs, state.activeTabId])
 
@@ -824,10 +829,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
 
   // --- Сохранить ---
   const saveCurrentTab = useCallback(async (automatic: boolean) => {
-    try {
-      window.dispatchEvent(new CustomEvent('editor-flush-sync'))
-    } catch { /* ignore */ }
-    const current = stateRef.current
+    const current = flushEditor()
     const activeTab = current.tabs.find((t) => t.id === current.activeTabId)
     if (!activeTab || activeTab.filePath === '__draft__') {
       if (!automatic) await saveActiveFileAs()
@@ -842,7 +844,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       console.error('Ошибка сохранения файла:', err)
     }
-  }, [saveOnlineArticle, saveActiveFileAs, saveLocalTab])
+  }, [flushEditor, saveOnlineArticle, saveActiveFileAs, saveLocalTab])
   const saveActiveFile = useCallback(() => saveCurrentTab(false), [saveCurrentTab])
 
   // --- Открыть папку ---
@@ -1430,7 +1432,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
   // --- Диалог при закрытии окна (#16) ---
   useEffect(() => {
     const unsubscribe = window.api.onBeforeClose(async () => {
-      const currentState = stateRef.current
+      const currentState = flushEditor()
       const modifiedTabs = currentState.tabs.filter(t => t.isModified)
       if (modifiedTabs.length === 0) {
         window.api.confirmClose()
@@ -1461,11 +1463,13 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
       // 'cancel' — ничего не делаем, окно не закроется
     })
     return unsubscribe
-  }, [confirmExit, saveTabAs, saveLocalTab])
+  }, [flushEditor, confirmExit, saveTabAs, saveLocalTab])
 
   // --- Закрытие вкладки с проверкой несохранённых изменений ---
   const closeTab = useCallback(async (tabId: string) => {
-    const tab = state.tabs.find(t => t.id === tabId)
+    const current = stateRef.current.activeTabId === tabId ? flushEditor() : stateRef.current
+    const tab = current.tabs.find(t => t.id === tabId)
+    if (!tab) return
     if (tab?.articleId) {
       dispatch({ type: 'CLOSE_TAB', payload: { tabId } })
       return
@@ -1490,7 +1494,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
     } else {
       dispatch({ type: 'CLOSE_TAB', payload: { tabId } })
     }
-  }, [state.tabs, confirmExit, saveTabAs, saveLocalTab])
+  }, [flushEditor, confirmExit, saveTabAs, saveLocalTab])
 
   // ============================================================
   // Online articles
