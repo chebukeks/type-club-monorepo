@@ -19,6 +19,19 @@ SPRING = "spring-tests-explanation-v2.md"
 LARGE = "Курсовая_полная.md"
 
 
+def cpu_times(pid):
+    psutil = bench["psutil"]
+    app = psutil.Process(pid)
+    sample = {}
+    for process in [app, *app.children(recursive=True)]:
+        try:
+            times = process.cpu_times()
+            sample[(process.pid, process.create_time())] = times.user + times.system
+        except psutil.NoSuchProcess:
+            continue
+    return sample
+
+
 def evaluate(profile, settings, pid):
     deadline = time.monotonic() + 40
     mode = settings["mode"]
@@ -66,11 +79,14 @@ def evaluate(profile, settings, pid):
                         expression=f"({script})({json.dumps(settings)})",
                         awaitPromise=True, returnByValue=True))))
                     checkpoints = []
+                    cpu = {}
                     while True:
                         message = json.loads(ws.recv(timeout=45))
                         if message.get("method") == "Runtime.bindingCalled":
                             step = message["params"]["payload"]
                             print(step, flush=True)
+                            if mode == "burst" and step in ("start", "opened", "closed"):
+                                cpu[step] = cpu_times(pid)
                             if settings["mode"] == "soak" and step.startswith("Cycle "):
                                 for i, method in enumerate(["HeapProfiler.collectGarbage", "Runtime.getHeapUsage",
                                                             "Memory.getDOMCounters"], 10):
@@ -92,6 +108,10 @@ def evaluate(profile, settings, pid):
                         if "exceptionDetails" in result:
                             raise RuntimeError(result["exceptionDetails"]["exception"]["description"])
                         data = result["result"]["value"]
+                        if mode == "burst":
+                            for name, start, end in [("open", "start", "opened"), ("close", "opened", "closed")]:
+                                data[name + "CpuMs"] = round(1000 * sum(
+                                    cpu[end][key] - cpu[start][key] for key in cpu[start].keys() & cpu[end].keys()))
                         if checkpoints:
                             data["checkpoints"] = checkpoints
                         return data
@@ -163,6 +183,15 @@ def main(source, mode):
     folder = Path(tempfile.mkdtemp(dir=bench["TARGET"], prefix="load-"))
     print(folder.name, flush=True)
     results = {}
+    if mode in ("quickclose", "quickclose-raw"):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
+            sample = Path(temp) / "pending.md"
+            sample.write_text("Test paragraph. " * 100, encoding="utf-8")
+            data = run("Preview", Path(temp), None, [sample], mode)
+            if "pendingedit" not in sample.read_text(encoding="utf-8"):
+                raise RuntimeError("Last edit was lost")
+            print(data, flush=True)
+        return
     if mode == "burst":
         # Use the real parent workspace read-only. Never create test files in it.
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
@@ -204,6 +233,7 @@ def main(source, mode):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("source", type=Path)
-    parser.add_argument("mode", choices=["tabs", "tree", "nested", "grouped", "expanded", "soak", "notification", "migration", "burst"])
+    parser.add_argument("mode", choices=["tabs", "tree", "nested", "grouped", "expanded", "soak",
+                                         "notification", "migration", "burst", "quickclose", "quickclose-raw"])
     args = parser.parse_args()
     main(args.source, args.mode)

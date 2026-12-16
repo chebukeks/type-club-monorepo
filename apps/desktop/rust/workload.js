@@ -19,6 +19,35 @@ async ({ root, count, total, spring, large, mode }) => {
   await paint()
   await wait(1500)
   const result = { tabs: tabs().length, scan: [], spring: [], large: [], typing: [] }
+  if (mode === 'quickclose' || mode === 'quickclose-raw') {
+    const raw = mode === 'quickclose-raw'
+    const textarea = () => document.querySelector('textarea.resize-none')
+    if (raw) {
+      ;[...document.querySelectorAll('button')].find(b => b.innerText === 'Raw').click()
+      await until(() => textarea()?.value.length > 1000, 'raw editor')
+      await paint()
+    }
+    const view = raw ? textarea() : editor()
+    view.focus()
+    if (raw) view.setSelectionRange(0, 0)
+    else getSelection().collapse(view.querySelector('p').firstChild, 0)
+    if (!document.execCommand('insertText', false, 'pendingedit')) throw Error('Input rejected')
+    await wait(10)
+    const close = () => tabs()[0].dispatchEvent(new MouseEvent('mousedown', { button: 1, bubbles: true }))
+    const dialog = () => document.querySelector('[role=dialog][aria-modal=true]')
+    close()
+    await until(() => dialog() || !tabs().length, 'close confirmation')
+    if (!dialog()) throw Error('Tab closed before confirming pending input')
+    dialog().querySelector('button').click()
+    await until(() => !dialog(), 'cancel')
+    const text = raw ? textarea()?.value : editor()?.textContent
+    if (!text?.includes('pendingedit')) throw Error('Cancel lost the edit')
+    close()
+    await until(dialog, 'confirm again')
+    ;[...dialog().querySelectorAll('button')].at(-1).click()
+    await until(() => !tabs().length, 'save and close')
+    return { confirmed: true, cancelled: true, saved: true }
+  }
   if (mode === 'burst') {
     const api = window.api
     const counters = { readDir: 0, readFile: 0, watchWorkspace: 0 }
@@ -38,25 +67,35 @@ async ({ root, count, total, spring, large, mode }) => {
     const prefix = path(sample).slice(0, -spring.length)
     const targets = rows().map(path).filter(p => p.startsWith(prefix) && !p.endsWith(spring)).slice(0, 12)
     if (targets.length < 8) throw Error('Not enough visible samples')
+    const openLatency = [], closeLatency = []
+    const openings = []
+    window.benchStep('start')
     const start = performance.now()
-    for (const target of targets) {
+    for (const [index, target] of targets.entries()) {
+      const clicked = performance.now()
       rows().find(b => path(b) === target).click()
+      openings.push(until(() => tabs().length >= index + 2, 'tab appeared')
+        .then(() => openLatency.push(Math.round(performance.now() - clicked))))
       await wait(55)
     }
+    await Promise.all(openings)
     await until(() => tabs().length === targets.length + 1 && !pending, 'burst open')
     await paint()
     const opened = performance.now()
     const openCounts = { ...counters }
-    window.benchStep(JSON.stringify(openCounts))
+    window.benchStep('opened')
     while (tabs().length > 1) {
       const before = tabs().length
+      const clicked = performance.now()
       tabs().at(-1).dispatchEvent(new MouseEvent('mousedown', { button: 1, bubbles: true }))
       await until(() => tabs().length < before, 'middle click')
+      closeLatency.push(Math.round(performance.now() - clicked))
       await wait(55)
     }
     await until(() => !pending, 'drain')
     await paint()
-    return { opened: targets.length, openMs: Math.round(opened - start),
+    window.benchStep('closed')
+    return { opened: targets.length, openLatency, closeLatency, openMs: Math.round(opened - start),
       closeMs: Math.round(performance.now() - opened), openCounts, counters }
   }
   const files = entries => entries.reduce((n, e) => n + (e.isDirectory ? files(e.children) : 1), 0)
