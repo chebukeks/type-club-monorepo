@@ -19,7 +19,7 @@ mkdirSync(out, { recursive: true })
 if (!old) {
   const files = readdirSync(stage).sort()
   if (files.join('|') !== productName + '.exe|WebView2Loader.dll' ||
-      readFileSync(path.join(dir, 'version.txt'), 'utf8') !== version) throw Error('Unexpected Rust payload')
+      readFileSync(path.join(tag && fixture === 'upgrade' ? out : dir, 'version.txt'), 'utf8') !== version) throw Error('Unexpected Rust payload')
   writeFileSync(include, (tag ? '!define TRANSITION_TEST\n' : '') + readFileSync('rust/transition.nsh', 'utf8'))
 }
 // Use an explicit config file. Merging with the desktop config would append

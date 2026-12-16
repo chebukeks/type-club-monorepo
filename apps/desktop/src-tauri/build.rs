@@ -1,6 +1,7 @@
 use std::{env, fs, path::PathBuf};
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(update_e2e)");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     for language in ["ru", "en", "en-suggest"] {
         let input = format!("gen/spelling/{language}.txt");

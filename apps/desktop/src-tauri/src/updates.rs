@@ -6,17 +6,41 @@ use tauri::{AppHandle, Emitter, State, Url};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 const CHANNEL: &str = "https://type-club.ru/downloads/preview/";
-const STABLE: &str = "https://type-club.ru/downloads/rust/";
+// Only the isolated installer test is compiled with --cfg update_e2e.
+// Neither the server nor the installation identity is configurable at runtime.
+#[cfg(not(update_e2e))]
+mod distribution {
+    pub const ID: &str = "ru.type-club.desktop.stable";
+    pub const DOWNLOADS: &str = "https://type-club.ru/downloads/";
+    #[cfg(windows)]
+    pub const KEY: &str = r"Software\1830f870-ac54-59b7-a1cd-2806c4bc501f";
+}
+
+#[cfg(update_e2e)]
+mod distribution {
+    pub const ID: &str = env!("TYPECLUB_TEST_ID");
+    pub const DOWNLOADS: &str = concat!(
+        "http://127.0.0.1:",
+        env!("TYPECLUB_TEST_PORT"),
+        "/downloads/"
+    );
+    pub const KEY: &str = concat!(r"Software\", env!("TYPECLUB_TEST_GUID"));
+}
+
 #[cfg(windows)]
-pub const STABLE_KEY: &str = r"Software\1830f870-ac54-59b7-a1cd-2806c4bc501f";
+pub use distribution::KEY as STABLE_KEY;
 
 pub fn stable(app: &AppHandle) -> bool {
-    app.config().identifier == "ru.type-club.desktop.stable"
+    app.config().identifier == distribution::ID
 }
 
 fn endpoint(app: &AppHandle) -> Url {
-    let base = if stable(app) { STABLE } else { CHANNEL };
-    Url::parse(&format!("{base}latest.json")).unwrap()
+    let url = if stable(app) {
+        format!("{}rust/latest.json", distribution::DOWNLOADS)
+    } else {
+        format!("{CHANNEL}latest.json")
+    };
+    Url::parse(&url).unwrap()
 }
 
 #[derive(Default)]
@@ -27,7 +51,7 @@ pub struct Pending {
 
 fn valid_package(url: &Url, version: &str, stable: bool) -> bool {
     if stable {
-        url.as_str() == format!("https://type-club.ru/downloads/TypeClub-Windows-{version}.exe")
+        url.as_str() == format!("{}TypeClub-Windows-{version}.exe", distribution::DOWNLOADS)
     } else {
         url.as_str() == format!("{CHANNEL}TypeClubPreview-{version}-x64-setup.exe")
     }
