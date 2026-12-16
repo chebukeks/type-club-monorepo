@@ -223,7 +223,7 @@ describe('Keyboard clipboard input', () => {
 
   it('uses the reported text range when only the DOM change reports a URL', () => {
     const view = editor('Label')
-    assert.equal(plugin.props.handleTextInput!(view, 1, 6, url, () => view.state.tr), true)
+    assert.equal(plugin.props.handleTextInput!.call(plugin, view, 1, 6, url, () => view.state.tr), true)
     assert.equal(view.state.doc.textContent, 'Label')
     assert.equal(view.state.doc.firstChild!.firstChild!.marks[0].attrs.href, url)
   })
