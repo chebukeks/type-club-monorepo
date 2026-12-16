@@ -69,7 +69,9 @@ jobs:
             name: linux-arm64
             target: linux
             arch: arm64
-          - runner: macos-15
+          # Native ARM runners can time out before checkout. A repository
+          # variable can restore native builds without changing the target.
+          - runner: ${{ vars.MACOS_ARM64_RUNNER || 'macos-15-intel' }}
             name: macos-arm64
             target: mac
             arch: arm64
@@ -120,6 +122,10 @@ jobs:
           $name = "TypeClub-Windows-$env:VERSION.exe"
           Copy-Item "src-tauri/target/release/transition/$env:VERSION/$name" "release/$env:VERSION/$name"
 
+      - name: Install target dependencies for Apple Silicon after building the UI
+        if: matrix.target == 'mac' && matrix.arch == 'arm64' && runner.arch == 'X64'
+        run: npm ci --cpu=arm64 --ignore-scripts --registry=https://registry.npmjs.org/
+
       - name: Package macOS
         if: matrix.target == 'mac'
         env:
@@ -138,6 +144,20 @@ jobs:
             unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
             npm exec -w apps/desktop -- electron-builder --mac --${{ matrix.arch }} --publish never
           fi
+
+      - name: Verify Apple Silicon executable and native modules
+        if: matrix.target == 'mac' && matrix.arch == 'arm64'
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          app="apps/desktop/release/$VERSION/mac-arm64/TypeClub.app/Contents"
+          lipo "$app/MacOS/TypeClub" -verify_arch arm64
+          lipo "$app/Frameworks/Electron Framework.framework/Electron Framework" -verify_arch arm64
+          modules="$app/Resources/app.asar.unpacked"
+          test -n "$(find "$modules" -name 'skia.darwin-arm64.node' -print)"
+          while IFS= read -r -d '' module; do
+            lipo "$module" -verify_arch arm64
+          done < <(find "$modules" -type f -name '*.node' -print0)
 
       - name: Package Linux
         if: matrix.target == 'linux'
