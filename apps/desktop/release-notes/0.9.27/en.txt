@@ -1,0 +1,5 @@
+The Windows x64 installer now ships the Rust and WebView2 app. The portable edition still uses Electron.
+Updating from the in-app notification preserves the installation folder, preferences and recent documents. Sign in again after migration.
+When installing from the website, you can choose whether to import your Electron preferences.
+Improved responsiveness when browsing large folders and rapidly opening and closing tabs.
+Before restarting for an update, the editor checks for unsaved changes, including text you just typed.
