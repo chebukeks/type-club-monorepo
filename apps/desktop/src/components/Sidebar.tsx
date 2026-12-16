@@ -1,6 +1,6 @@
 import { SidebarRows } from './SidebarRows'
 import { folderOpen, sidebarRows } from '../utils/sidebarRows'
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { memo, useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useEditor } from '../context/EditorContext'
 import { config } from '../config'
 import { useAuth } from '../context/AuthContext'
@@ -73,6 +73,7 @@ export function Sidebar({ width }: { width: number }) {
     refreshFileTree,
     setShowEmptyFolders,
     startRenaming,
+    renameItem,
     deleteItem,
     showInExplorer,
     moveItem,
@@ -295,14 +296,14 @@ export function Sidebar({ width }: { width: number }) {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [selectedFilePath, copyFile])
 
-  const handleContextMenu = (e: React.MouseEvent, path: string, type: 'file' | 'folder', name: string) => {
+  const handleContextMenu = useCallback((e: React.MouseEvent, path: string, type: 'file' | 'folder', name: string) => {
     e.preventDefault()
     e.stopPropagation()
     if (type === 'file') {
       setSelectedFilePath(path)
     }
     setContextMenu({ x: e.clientX, y: e.clientY, path, type, name })
-  }
+  }, [])
 
   const normalizePath = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
 
@@ -328,6 +329,21 @@ export function Sidebar({ width }: { width: number }) {
   }
 
   const activeTab = state.tabs.find((t) => t.id === state.activeTabId)
+  const onFileClick = useCallback((filePath: string, fileName: string) => {
+    setSelectedFilePath(filePath)
+    void openFile(filePath, fileName)
+  }, [openFile])
+  // Keep the editor context out of each row. Only the active file needs its outline.
+  const rowProps = (entry: FileEntry) => ({
+    entry, dispatch, createFile, createFolder, setActiveExplorerPath, renameItem, moveItem,
+    onFileClick, onContextMenu: handleContextMenu, toggleFolderExpanded, expandedFolders,
+    isActiveFile: !entry.isDirectory && entry.path === activeTab?.filePath,
+    isFolderActive: entry.isDirectory && entry.path === state.activeExplorerPath,
+    activeToc: entry.path === activeTab?.filePath && state.tocLayoutMode === 'separate'
+      ? state.activeToc : undefined,
+    creating: state.creating?.targetPath === entry.path ? state.creating : null,
+    isRenaming: state.renaming?.path === entry.path,
+  })
   const onlineUsername = user?.nickname || 'username'
   return (
     <div style={{ width: `${width}px`, minWidth: '140px', maxWidth: '500px' }} className="workspace-sidebar flex flex-col h-full flex-shrink-0 select-none">
@@ -773,20 +789,7 @@ export function Sidebar({ width }: { width: number }) {
                                 reorderPinnedLocalPaths(next)
                               }}
                             >
-                              <FileTreeItem
-                                entry={entry}
-                                depth={0}
-                                isPinned={true}
-                                onFileClick={(filePath, fileName) => {
-                                  setSelectedFilePath(filePath)
-                                  openFile(filePath, fileName)
-                                }}
-                                onContextMenu={handleContextMenu}
-                                activeFilePath={activeTab?.filePath || null}
-                                activeToc={state.activeToc || []}
-                                expandedFolders={expandedFolders}
-                                toggleFolderExpanded={toggleFolderExpanded}
-                              />
+                              <FileTreeItem {...rowProps(entry)} depth={0} isPinned />
                             </div>
                           )
                         })}
@@ -809,20 +812,7 @@ export function Sidebar({ width }: { width: number }) {
                   keep={[activeTab?.filePath, state.creating?.targetPath, state.renaming?.path]}
                 >
                   {({ entry, depth }) => (
-                    <FileTreeItem
-                      key={entry.path}
-                      entry={entry}
-                      depth={depth}
-                      onFileClick={(filePath, fileName) => {
-                        setSelectedFilePath(filePath)
-                        openFile(filePath, fileName)
-                      }}
-                      onContextMenu={handleContextMenu}
-                      activeFilePath={activeTab?.filePath || null}
-                      activeToc={state.activeToc || []}
-                      expandedFolders={expandedFolders}
-                      toggleFolderExpanded={toggleFolderExpanded}
-                    />
+                    <FileTreeItem key={entry.path} {...rowProps(entry)} depth={depth} />
                   )}
                 </SidebarRows>
               </div>
@@ -1381,24 +1371,27 @@ function InlineCreateInput({ type, depth, onSubmit, onCancel }: {
   )
 }
 
-function FileTreeItem({ entry, depth, onFileClick, onContextMenu, activeFilePath, activeToc, expandedFolders, toggleFolderExpanded, isPinned = false }: {
+const FileTreeItem = memo(function FileTreeItem({
+  entry, depth, onFileClick, onContextMenu, isActiveFile, activeToc = [], expandedFolders,
+  toggleFolderExpanded, isPinned = false, isFolderActive, creating, isRenaming,
+  dispatch, createFile, createFolder, setActiveExplorerPath, renameItem, moveItem,
+}: Pick<ReturnType<typeof useEditor>, 'dispatch' | 'createFile' | 'createFolder' | 'setActiveExplorerPath' | 'renameItem' | 'moveItem'> & {
   entry: FileEntry; depth: number;
   onFileClick: (filePath: string, fileName: string) => void;
   onContextMenu: (e: React.MouseEvent, path: string, type: 'file' | 'folder', name: string) => void;
-  activeFilePath: string | null;
-  activeToc: TocItem[];
+  isActiveFile: boolean;
+  isFolderActive: boolean;
+  isRenaming: boolean;
+  creating: ReturnType<typeof useEditor>['state']['creating'];
+  activeToc?: TocItem[];
   expandedFolders: Record<string, boolean>;
   toggleFolderExpanded: (path: string, defaultOpen: boolean) => void;
   isPinned?: boolean;
 }) {
-  const { state, dispatch, createFile, createFolder, setActiveExplorerPath, renameItem, moveItem } = useEditor()
   const defaultOpen = depth < 1
   const isOpen = folderOpen(entry.path, depth, expandedFolders)
   const [isTocOpen, setIsTocOpen] = useState(true)
   const [isDragOver, setIsDragOver] = useState(false)
-
-  const isActiveFile = !entry.isDirectory && entry.path === activeFilePath
-  const isFolderActive = entry.isDirectory && entry.path === state.activeExplorerPath
 
   const handleDragStart = (e: React.DragEvent) => {
     if (!entry.isDirectory) {
@@ -1445,12 +1438,10 @@ function FileTreeItem({ entry, depth, onFileClick, onContextMenu, activeFilePath
   }
 
   useEffect(() => {
-    if (state.creating?.targetPath === entry.path && !isOpen) {
+    if (creating && !isOpen) {
       toggleFolderExpanded(entry.path, defaultOpen)
     }
-  }, [state.creating?.targetPath, entry.path, isOpen, toggleFolderExpanded, defaultOpen])
-
-  const isRenaming = state.renaming?.path === entry.path
+  }, [creating, entry.path, isOpen, toggleFolderExpanded, defaultOpen])
 
   if (entry.isDirectory) {
     return (
@@ -1494,12 +1485,12 @@ function FileTreeItem({ entry, depth, onFileClick, onContextMenu, activeFilePath
         )}
         {isOpen && (
           <div>
-            {state.creating?.targetPath === entry.path && (
+            {creating && (
               <InlineCreateInput
-                type={state.creating.type}
+                type={creating.type}
                 depth={depth}
                 onSubmit={(name) => {
-                  if (state.creating?.type === 'file') createFile(name, entry.path)
+                  if (creating.type === 'file') createFile(name, entry.path)
                   else createFolder(name, entry.path)
                 }}
                 onCancel={() => dispatch({ type: 'STOP_CREATING' })}
@@ -1532,8 +1523,8 @@ function FileTreeItem({ entry, depth, onFileClick, onContextMenu, activeFilePath
           onDrop={!isPinned ? handleDrop : undefined}
           className={`w-full flex items-center gap-1.5 text-[13px] rounded transition-colors group ${
             isDragOver ? 'bg-[var(--accent)] text-white' : isActiveFile ? 'bg-[var(--bg-hover)] text-[var(--text-primary)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)]'
-          }`} style={{ height: 30, paddingLeft: `${depth * 12 + (isActiveFile && state.tocLayoutMode === 'separate' && activeToc.length > 0 ? 8 : 26)}px`, paddingRight: '8px' }}>
-          {isActiveFile && state.tocLayoutMode === 'separate' && activeToc.length > 0 && (
+          }`} style={{ height: 30, paddingLeft: `${depth * 12 + (isActiveFile && activeToc.length > 0 ? 8 : 26)}px`, paddingRight: '8px' }}>
+          {isActiveFile && activeToc.length > 0 && (
             <button onClick={() => setIsTocOpen(!isTocOpen)} className={`p-1 rounded ${isDragOver ? 'hover:bg-white/20' : 'hover:bg-[var(--border-default)]'}`}>
               <svg width="10" height="10" viewBox="0 0 12 12" className={`transition-transform flex-shrink-0 ${isDragOver ? 'text-white' : 'text-[var(--text-dim)]'} ${isTocOpen ? 'rotate-90' : ''}`} fill="currentColor">
                 <path d="M4 2l4 4-4 4z" />
@@ -1555,7 +1546,7 @@ function FileTreeItem({ entry, depth, onFileClick, onContextMenu, activeFilePath
         </button>
       </div>
       )}
-      {isActiveFile && state.tocLayoutMode === 'separate' && activeToc.length > 0 && (
+      {isActiveFile && activeToc.length > 0 && (
         <div className={`grid transition-all duration-200 ease-out ${isTocOpen ? 'grid-rows-[1fr] opacity-100 mt-0.5' : 'grid-rows-[0fr] opacity-0'}`}>
           <div className="overflow-hidden">
             {activeToc.map((toc) => (
@@ -1578,4 +1569,4 @@ function FileTreeItem({ entry, depth, onFileClick, onContextMenu, activeFilePath
       )}
     </div>
   )
-}
+})
