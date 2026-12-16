@@ -21,6 +21,7 @@ import win32api
 import win32con
 import win32gui
 import win32security
+from win32com.shell import shell
 from websockets.sync.client import connect
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -152,6 +153,10 @@ def elevated(pid):
 
 
 def click_update(profile, electron):
+    # WebView2 can expose the initial navigation before the editor mounts.
+    # Connect only after the actual renderer has started checking for updates.
+    manifest = "/downloads/latest.json" if electron else "/downloads/rust/latest.json"
+    wait_for(lambda: manifest in requests, "initial update check")
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def page():
@@ -278,8 +283,11 @@ def exercise(old, new, electron=False, machine=False):
         remove = dest / ("Uninstall " + product + ".exe")
         if remove.exists() and registration(hive) == str(dest):
             if machine:
-                subprocess.run([remove, "/S", scope], timeout=180, check=True)
-                wait_for(lambda: not dest.exists(), "machine uninstall")
+                # Elevate the uninstaller directly. Otherwise its outer NSIS
+                # process holds the install directory open during removal.
+                shell.ShellExecuteEx(lpVerb="runas", lpFile=str(remove),
+                                     lpParameters="/S " + scope, lpDirectory=str(work))
+                wait_for(lambda: not dest.exists() and not registration(hive), "machine uninstall", 180)
             else:
                 shutil.copyfile(remove, work / "remove.exe")
                 subprocess.run(f'"{work / "remove.exe"}" /S /currentuser _?={dest}', timeout=90, check=True)
