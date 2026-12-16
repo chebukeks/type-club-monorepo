@@ -127,7 +127,10 @@ pub async fn import_electron_profile(
         return Err("invalid caller".into());
     }
     let paths = window.app_handle().path();
+    #[cfg(not(update_e2e))]
     let base = paths.config_dir().map_err(|e| e.to_string())?;
+    #[cfg(update_e2e)]
+    let base = std::path::PathBuf::from(env!("TYPECLUB_TEST_PROFILE"));
     let (settings, history) = tauri::async_runtime::spawn_blocking(move || {
         let source = read_profile(&base).map_err(|e| {
             if e.kind() == io::ErrorKind::NotFound {

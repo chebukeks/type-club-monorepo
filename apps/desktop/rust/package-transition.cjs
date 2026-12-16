@@ -10,7 +10,8 @@ process.chdir(root)
 const base = JSON5.parse(readFileSync('electron-builder.json5', 'utf8'))
 const dir = path.resolve('src-tauri/target/release/transition', version)
 const out = tag ? path.join(dir, 'test-' + tag) : dir
-const old = tag && fixture === 'old'
+const electron = tag && fixture === 'electron'
+const old = tag && (fixture === 'old' || electron)
 const productName = tag ? 'ClubTest' + tag : base.productName
 const appId = tag ? 'ru.type-club.test.' + tag : base.appId
 const stage = path.join(out, old ? 'old-app' : 'app')
@@ -20,7 +21,8 @@ if (!old) {
   const files = readdirSync(stage).sort()
   if (files.join('|') !== productName + '.exe|WebView2Loader.dll' ||
       readFileSync(path.join(tag && fixture === 'upgrade' ? out : dir, 'version.txt'), 'utf8') !== version) throw Error('Unexpected Rust payload')
-  writeFileSync(include, (tag ? '!define TRANSITION_TEST\n' : '') + readFileSync('rust/transition.nsh', 'utf8'))
+  const mockRestart = tag && fixture !== 'upgrade'
+  writeFileSync(include, (mockRestart ? '!define TRANSITION_TEST\n' : '') + readFileSync('rust/transition.nsh', 'utf8'))
 }
 // Use an explicit config file. Merging with the desktop config would append
 // the production Markdown association to test installers as well.
@@ -28,7 +30,8 @@ const config = path.join(out, 'builder.json')
 writeFileSync(config, JSON.stringify({
     extends: null,
     appId, productName,
-    extraMetadata: { version: old ? '0.9.22' : version },
+    extraMetadata: { version: electron ? '0.9.21' : old ? '0.9.22' : version },
+    ...(electron && { compression: 'store' }),
     directories: { output: out },
     fileAssociations: tag ? [] : base.fileAssociations.map(({ ext, name, role }) => ({ ext, name, role })),
     win: { signAndEditExecutable: false, artifactName: base.win.artifactName },
