@@ -29,6 +29,7 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "resources": { "../public/file_icon/file-md.ico": "file-md.ico" },
     "icon": ["../build/icon.ico", "../build/icons/icon.png"],
     "windows": {
       "nsis": {

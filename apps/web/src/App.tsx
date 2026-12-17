@@ -1,4 +1,7 @@
-import { Routes, Route, Navigate, useSearchParams } from "react-router-dom";
+import { PublicProject } from '@type-club/editor'
+import { useLanguage } from './context/LanguageContext'
+import { api } from './api'
+import { useParams, Routes, Route, Navigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "./context/AuthContext";
 import Layout from "./components/Layout";
 import Landing from "./pages/Landing";
@@ -17,6 +20,12 @@ import ForgotPassword from "./pages/ForgotPassword";
 import ResetPassword from "./pages/ResetPassword";
 import JoinPage from "./pages/JoinPage";
 import QrLogin from "./pages/QrLogin";
+
+function ProjectPage() {
+  const { id } = useParams()
+  const { t } = useLanguage()
+  return <PublicProject key={id} id={Number(id)} api={api} t={t} />
+}
 
 function Protected({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -51,6 +60,7 @@ export default function App() {
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
         <Route path="/settings" element={<Protected><Settings /></Protected>} />
+        <Route path="/projects/:id" element={<ProjectPage />} />
         <Route path="/articles" element={<Articles />} />
         <Route path="/my-articles" element={<Protected><MyArticles /></Protected>} />
         <Route path="/editor" element={<Protected><Editor /></Protected>} />

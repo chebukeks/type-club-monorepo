@@ -46,4 +46,5 @@ Type Club is an npm workspaces monorepo:
 - **Localization**: UI text across web, desktop, and editor is localized (Russian and English). Keep both translation tables updated when adding user-facing strings.
 - **Mobile & Touch UX**: When adding buttons to toolbars or overlays over the ProseMirror editor, always attach `onPointerDown={(e) => e.preventDefault()}` so that tapping controls does not cause ProseMirror to blur or dismiss the mobile virtual keyboard. For viewport keyboard tracking, rely on `window.visualViewport`.
 - **Role-Based Article Permissions**: Only users with the author role (`userRole === "author" || isNew || !userRole`) can publish articles. Co-authors and editors (advisors) cannot publish.
+- **In-app help**: When adding a non-obvious feature, update the relevant Help guide and its Russian and English translations. Check that the steps match the actual controls in both themes.
 - **Git Hygiene**: Keep commits focused and atomic with descriptive commit messages.

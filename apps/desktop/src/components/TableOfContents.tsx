@@ -24,6 +24,10 @@ export default function TableOfContents({
   const { t, state } = useEditor();
   const [open, setOpen] = useState(false);
   const [activePos, setActivePos] = useState<number | null>(null);
+  useEffect(() => {
+    const current = toc.find(item => item.active)
+    if (current) setActivePos(current.pos)
+  }, [toc])
   const [mounted, setMounted] = useState(false);
 
   const hasToc = tocLayoutMode === "combined" && toc && toc.length > 0;
@@ -40,7 +44,7 @@ export default function TableOfContents({
 
   useEffect(() => {
     if (hasToc && activePos === null) {
-      setActivePos(toc[0].pos);
+      setActivePos((toc.find(item => item.active) ?? toc[0]).pos);
     } else if (showSuggestions && activePos === null) {
       setActivePos(suggestions[0].pos);
     }

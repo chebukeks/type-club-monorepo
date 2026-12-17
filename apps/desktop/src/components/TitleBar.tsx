@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState, useEffect, useRef, useCallback } from 'react'
 import { MenuBar } from './MenuBar'
 import { SettingsPopup } from './SettingsPopup'
-import { ArrowDownCircle } from 'lucide-react'
+import { ArrowDownCircle, Code, Eye, Pencil } from 'lucide-react'
 import { RawModeWarningModal, STORAGE_KEY_HIDE_RAW_WARNING } from './RawModeWarningModal'
 import { useEditor } from '../context/EditorContext'
 import { useAuth } from '../context/AuthContext'
@@ -235,7 +235,7 @@ export function TitleBar() {
         {/* Абсолютно центрированный переключатель режимов (скрыт в режиме советчика) */}
         {!isSuggestionActive && (
           <div
-            className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 flex items-center pointer-events-none"
+            className="title-modes absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 flex items-center pointer-events-none"
           >
             <div
               className="flex items-center rounded-lg bg-[var(--bg-surface)] select-none pointer-events-auto"
@@ -244,6 +244,9 @@ export function TitleBar() {
               {modes.map((m) => (
                 <button
                   key={m.key}
+                  title={m.label}
+                  aria-label={m.label}
+                  aria-pressed={state.editorMode === m.key}
                   onClick={() => handleModeClick(m.key)}
                   className={`text-[12px] font-medium rounded-md transition-all border ${
                     state.editorMode === m.key
@@ -252,7 +255,10 @@ export function TitleBar() {
                   }`}
                   style={{ padding: '3px 10px' }}
                 >
-                  {m.label}
+                  <span className="max-[1000px]:hidden">{m.label}</span>
+                  <span className="min-[1000px]:hidden">
+                    {m.key === 'raw' ? <Code size={14} /> : m.key === 'preview' ? <Eye size={14} /> : <Pencil size={14} />}
+                  </span>
                 </button>
               ))}
             </div>

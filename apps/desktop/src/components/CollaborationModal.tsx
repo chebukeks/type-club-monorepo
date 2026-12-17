@@ -108,14 +108,14 @@ export function CollaborationModal({ articleId, onClose }: Props) {
       style={{ padding: '6px 10px' }}
     >
       <span className="font-medium">{c.nickname}{!c.accepted && <span className="ml-2 text-[var(--text-dim)]">{t('collab.pending')}</span>}</span>
-      <button
+      {c.source === 'project' ? <small>{t('project.projects')}</small> : <button
         onClick={() => handleRemove(c.user_id)}
         className="rounded-md hover:bg-red-500/10 text-[var(--text-dim)] hover:text-red-500 transition-colors"
         style={{ padding: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
         title={t('common.delete')}
       >
         <Trash2 size={14} />
-      </button>
+      </button>}
     </div>
   ));
 

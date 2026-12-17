@@ -168,6 +168,7 @@ export interface Article {
   comment_count: number;
   liked_by_user: boolean;
   created_at: string;
+  published_at?: string | null;
   updated_at: string;
   author_nickname?: string;
 }
@@ -182,6 +183,7 @@ export interface ArticleListItem {
   like_count: number;
   comment_count: number;
   created_at: string;
+  published_at?: string | null;
   updated_at: string;
   my_roles?: string[] | null;
 }
@@ -239,6 +241,7 @@ export const articlesApi = {
 // ── Comments ──
 
 export interface Comment {
+  reply_to?: import('@type-club/editor').Reply;
   id: number;
   article_id: number;
   user_id: number;
@@ -251,8 +254,9 @@ export interface Comment {
 export const commentsApi = {
   list: (articleId: number, sort: "newest" | "oldest" = "newest", page = 1, size = 20) =>
     getPaged<Comment>(`/articles/${articleId}/comments?sort=${sort}&page=${page}&size=${size}`),
-  create: (articleId: number, content: string) =>
-    api.post<Comment>(`/articles/${articleId}/comments`, { content }),
+  focus: (articleId: number, id: number) => api.get<Comment[]>(`/articles/${articleId}/comments?focus_id=${id}`),
+  create: (articleId: number, content: string, reply_to_id?: number) =>
+    api.post<Comment>(`/articles/${articleId}/comments`, { content, reply_to_id }),
   update: (commentId: number, content: string) =>
     api.patch<Comment>(`/comments/${commentId}`, { content }),
   delete: (commentId: number) => api.delete<void>(`/comments/${commentId}`),
@@ -299,8 +303,8 @@ export const usersApi = {
   search: (q: string, limit = 10) =>
     api.get<UserSuggestion[]>(`/users?q=${encodeURIComponent(q)}&limit=${limit}`),
   getProfile: (nickname: string) => api.get<UserProfile>(`/users/${nickname}`),
-  getProfileArticles: (nickname: string, page = 1, size = 20) =>
-    getPaged<ArticleListItem>(`/users/${nickname}/articles?page=${page}&size=${size}`),
+  getProfileArticles: (nickname: string, page = 1, size = 20, publicOnly = false) =>
+    getPaged<ArticleListItem>(`/users/${nickname}/articles?page=${page}&size=${size}&public_only=${publicOnly}`),
   uploadAvatar: async (file: File) => {
     const formData = new FormData();
     formData.append("file", file);
@@ -316,7 +320,7 @@ export interface Collaborator {
   user_id: number;
   nickname: string;
   role: "editor" | "co_author";
-  source: "invite" | "link";
+  source: "invite" | "link" | "project";
   invited_at: string;
   accepted: boolean;
 }
@@ -437,8 +441,10 @@ export function formatNotificationItem(
   let message = n.message;
   let link = n.link;
 
-  if (n.type === "comment") {
-    title = t("notifications.comment", { user, article });
+  if (n.type === "project_reply") {
+    title = t("notifications.projectReply", { user });
+  } else if (n.type === "comment" || n.type === "comment_reply") {
+    title = t(n.type === "comment" ? "notifications.comment" : "notifications.commentReply", { user, article });
     message = snippet || t("notifications.newComment");
     if (!link) {
       if (n.article_author_nickname && n.article_slug) {

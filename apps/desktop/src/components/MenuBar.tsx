@@ -1,7 +1,9 @@
 import { lazy, Suspense, useState, useRef, useEffect } from 'react'
+import { createPortal } from 'react-dom'
+import { GuidePanel } from './GuidePanel'
 import { ChevronRight } from 'lucide-react'
 import { runShortcut, useShortcuts } from '../context/ShortcutContext'
-import { formatBinding, getBinding } from '../utils/shortcuts'
+import { formatBinding, getBinding, shortcuts } from '../utils/shortcuts'
 import { useEditor } from '../context/EditorContext'
 import { Locale } from '@type-club/editor'
 import type { Tab, ThemeMode, FocusMode } from '../types'
@@ -69,6 +71,9 @@ function AnimatedMenu({
   )
 }
 
+const topics = ['files', 'modes', 'markdown', 'keys', 'code', 'tables', 'math', 'online', 'projects', 'collab', 'messages', 'publish', 'view', 'settings'] as const
+const tourKey = 'typeclub.tour.offered'
+
 export function MenuBar() {
   const { overrides } = useShortcuts()
   const {
@@ -83,6 +88,21 @@ export function MenuBar() {
   } = useEditor()
   const { activeTabId, tabs, folderPath, theme, language, focusMode } = state
   const [openMenu, setOpenMenu] = useState<string | null>(null)
+  const [guide, setGuide] = useState<number | null>(() => localStorage.getItem(tourKey) ? null : -1)
+  const [tour, setTour] = useState(false)
+  const topic = topics[guide ?? 0]
+  const showGuide = (index: number | null, full = false) => {
+    localStorage.setItem(tourKey, '1')
+    setGuide(index)
+    setTour(full)
+    setOpenMenu(null)
+  }
+  useEffect(() => {
+    if (guide == null) return
+    const dismiss = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented && !(event.target as Element)?.closest?.('.ProseMirror, textarea, input, dialog')) showGuide(null) }
+    window.addEventListener('keydown', dismiss)
+    return () => window.removeEventListener('keydown', dismiss)
+  }, [guide])
   const [showExportModal, setShowExportModal] = useState(false)
   const [submenu, setSubmenu] = useState<string | null>(null)
   const [recentFiles, setRecentFiles] = useState<string[]>([])
@@ -212,7 +232,7 @@ export function MenuBar() {
   const sep = <div className="border-t border-[var(--border-default)] my-1.5 mx-2 opacity-80" />
 
   const menuBtnCls = (name: string) =>
-    `rounded transition-colors ${openMenu === name ? 'bg-[var(--bg-active)] text-white' : 'hover:bg-[var(--bg-active)]'}`
+    `title-menu-button rounded transition-colors ${openMenu === name ? 'bg-[var(--bg-active)] text-[var(--text-primary)]' : 'hover:bg-[var(--bg-active)]'}`
 
   return (
     <div
@@ -498,6 +518,37 @@ export function MenuBar() {
           </div>
         </AnimatedMenu>
       </div>
+      <div className="relative">
+        <button onClick={() => toggleMenu('help')} className={menuBtnCls('help')} style={{ padding: '2px 12px' }}>{t('guide.help')}</button>
+        <AnimatedMenu isOpen={openMenu === 'help'} className="absolute top-full left-0 mt-1 min-w-[240px] w-max max-h-[calc(100dvh-64px)] overflow-y-auto py-1 bg-[var(--bg-elevated)] backdrop-blur-xl border border-[var(--border-strong)] rounded-xl shadow-2xl z-50">
+          <button className={itemCls(true)} onClick={() => showGuide(0, true)}><span>{t('guide.tour')}</span></button>
+          {sep}
+          {topics.map((item, index) => <div key={item}>
+            {['markdown', 'online', 'view'].includes(item) && sep}
+            <button className={itemCls(true)} onClick={() => showGuide(index)}><span>{t(`guide.${item}`)}</span></button>
+          </div>)}
+        </AnimatedMenu>
+      </div>
+      {guide !== null && createPortal(
+        <GuidePanel title={topic ? t(`guide.${topic}`) : 'Type Club'} hint={t('guide.drag')}
+          closeTitle={t('common.close')} close={() => showGuide(null)}
+          step={tour ? guide + 1 : 0} count={topics.length}>
+          <p>{topic ? t(`guide.${topic}Text`) : t('guide.welcome')}</p>
+          {topic === 'keys' && <dl className="guide-keys">
+            {(['save', 'search', 'bold', 'italic', 'inlineCode', 'undo', 'redo'] as const).map(id => {
+              const binding = formatBinding(getBinding(overrides, id))
+              return binding && <div key={id}><dt>{t(id === 'search' ? 'guide.search' : shortcuts[id][1])}</dt><dd><kbd>{binding}</kbd></dd></div>
+            })}
+          </dl>}
+          <footer>
+            {tour && guide > 0 && <button onClick={() => showGuide(guide - 1, true)}>{t('common.back')}</button>}
+            {guide === -1 && <button onClick={() => showGuide(null)}>{t('common.close')}</button>}
+            <button className="guide-next" onClick={() => guide === -1 || (tour && guide < topics.length - 1)
+              ? showGuide(guide + 1, true) : showGuide(null)}>
+              {t(guide === -1 ? 'guide.start' : !tour ? 'common.close' : guide === topics.length - 1 ? 'guide.skip' : 'guide.next')}
+            </button>
+          </footer>
+        </GuidePanel>, document.body)}
       {showExportModal && (
         <Suspense fallback={null}>
           <ExportModal onClose={() => setShowExportModal(false)} />

@@ -1,3 +1,4 @@
+import { handleSendKey } from '@type-club/editor'
 import React, { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { MessageCircleMore, X } from "lucide-react";
@@ -45,9 +46,8 @@ export function AddNoteModal({ isOpen, onClose, onSubmit }: AddNoteModalProps) {
     if (e.key === "Escape") {
       e.preventDefault();
       onClose();
-    } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey || !e.shiftKey)) {
-      e.preventDefault();
-      handleSubmit();
+    } else {
+      handleSendKey(e.nativeEvent, handleSubmit);
     }
   };
 
@@ -60,37 +60,41 @@ export function AddNoteModal({ isOpen, onClose, onSubmit }: AddNoteModalProps) {
     >
       <div
         className="modal-panel"
-        style={{ maxWidth: "440px" }}
+        style={{ maxWidth: "448px", padding: 20 }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="modal-header">
+        <div className="modal-header" style={{ marginBottom: 16 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <MessageCircleMore size={18} style={{ color: "#f59e0b" }} />
+            <div className="rounded-xl bg-amber-500/10 text-amber-500" style={{ padding: 8 }}>
+              <MessageCircleMore size={18} />
+            </div>
             <h3 className="modal-title">{t('suggestion.addNoteTitle')}</h3>
           </div>
-          <button onClick={onClose} className="modal-close">
+          <button onPointerDown={e => e.preventDefault()} onClick={onClose} className="modal-close" aria-label={t('common.close')}>
             <X size={18} />
           </button>
         </div>
 
-        <div style={{ padding: "20px" }}>
+        <div>
           <textarea
             ref={textareaRef}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={t('suggestion.addNotePlaceholder')}
-            rows={3}
+            rows={6}
             className="modal-input"
-            style={{ width: "100%", resize: "none", marginBottom: "16px" }}
+            style={{ display: "block", width: "100%", padding: 12, borderRadius: 12, fontSize: 14, lineHeight: "20px", resize: "vertical", marginBottom: 16 }}
           />
 
           <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
-            <button className="btn-secondary" onClick={onClose}>
+            <button className="btn-secondary" onPointerDown={e => e.preventDefault()} onClick={onClose}>
               {t('common.cancel')}
             </button>
             <button
               className="btn-primary"
+              style={{ width: "auto" }}
+              onPointerDown={e => e.preventDefault()}
               onClick={handleSubmit}
               disabled={!text.trim()}
             >

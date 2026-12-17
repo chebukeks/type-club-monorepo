@@ -676,13 +676,37 @@ function wrapSelection(open: string, close: string): Command {
 }
 
 /** Клавиши для оборачивания выделения (#38) */
+export function formatSelection(kind: 'code' | 'math'): Command {
+  return (state, dispatch) => {
+    const { selection, schema } = state
+    if (!(selection instanceof TextSelection) || selection.empty ||
+        !selection.$from.sameParent(selection.$to) || selection.$from.parent.type.spec.code ||
+        selection.$from.parent.type.name === 'math_inline') return false
+    const { from, to } = selection
+    let safe = true
+    state.doc.nodesBetween(from, to, node => {
+      if (node.isInline && (!node.isText || node.marks.some(m => m.type.name.startsWith('suggestion_')))) safe = false
+    })
+    if (!safe) return false
+    const tr = state.tr
+    if (kind === 'code') {
+      tr.addMark(from, to, schema.marks.code.create())
+    } else {
+      tr.replaceWith(from, to, schema.nodes.math_inline.create(null, schema.text(state.doc.textBetween(from, to))))
+    }
+    dispatch?.(tr.setSelection(TextSelection.create(tr.doc, kind === 'math' ? to + 2 : to)).removeStoredMark(schema.marks.code).scrollIntoView())
+    return true
+  }
+}
+
 const bracketKeymap = keymap({
   '(': chainCommands(pairInCode('('), wrapSelection('(', ')')),
   '[': chainCommands(pairInCode('['), wrapSelection('[', ']')),
   '{': chainCommands(pairInCode('{'), wrapSelection('{', '}')),
   '"': chainCommands(pairInCode('"'), wrapSelection('"', '"')),
   "'": chainCommands(pairInCode("'"), wrapSelection("'", "'")),
-  '`': pairInCode('`'),
+  '$': formatSelection('math'),
+  '`': chainCommands(pairInCode('`'), formatSelection('code')),
   ')': pairInCode(')'),
   ']': pairInCode(']'),
   '}': pairInCode('}'),

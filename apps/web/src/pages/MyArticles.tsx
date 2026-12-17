@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Projects } from '@type-club/editor'
+import { useAuth } from '../context/AuthContext'
+import { api } from '../api'
+import { Link, useNavigate } from "react-router-dom";
 import { articlesApi, ArticleListItem } from "../api";
 import { useLanguage } from "../context/LanguageContext";
 import Pagination from "../components/Pagination";
@@ -27,6 +30,8 @@ function nextFilter<T extends string>(options: readonly T[], selected: T[], togg
 }
 
 export default function MyArticles() {
+  const { user } = useAuth()
+  const navigate = useNavigate()
   const { t } = useLanguage();
   const [articles, setArticles] = useState<ArticleListItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -115,8 +120,15 @@ export default function MyArticles() {
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-8">
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="text-3xl font-bold">{t('myArticles.title')}</h1>
+      <div className="flex flex-wrap gap-3 items-center justify-between mb-6">
+        <h1 className="text-3xl font-bold mr-auto">{t('myArticles.title')}</h1>
+        {user && <Projects chat={Number(searchParams.get('chat')) || undefined} message={Number(searchParams.get('message')) || undefined}
+          dismissChat={() => {
+            const params = new URLSearchParams(searchParams)
+            params.delete('chat')
+            params.delete('message')
+            navigate({ search: params.toString() }, { replace: true })
+          }} siteUrl={window.location.origin} api={api} t={t} userId={user.id} open={id => navigate('/editor/' + id)} />}
         <Link to="/editor" className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700">
           {t('myArticles.newArticle')}
         </Link>

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { handleSendKey, ReplyPreview, type Reply } from '@type-club/editor'
+import { Link, useLocation } from "react-router-dom";
 import { commentsApi, Comment } from "../api";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
-import { Send, Trash2, Pencil, Check, X } from "lucide-react";
+import { Reply as ReplyIcon, Send, Trash2, Pencil, Check, X } from "lucide-react";
 
 interface Props {
   articleId: number;
@@ -24,6 +25,19 @@ export default function CommentSection({ articleId }: Props) {
   const [error, setError] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editContent, setEditContent] = useState("");
+  const [reply, setReply] = useState<Reply>()
+  const composer = useRef<HTMLTextAreaElement>(null)
+  const { hash, key } = useLocation()
+  const focusId = Number(hash.match(/^#comment-(\d+)$/)?.[1]) || undefined
+  const [focused, setFocused] = useState<Comment>()
+  useEffect(() => {
+    let active = true
+    setFocused(undefined)
+    if (focusId) commentsApi.focus(articleId, focusId).then(([item]) => {
+      if (active) setFocused(item)
+    }).catch(() => {})
+    return () => { active = false }
+  }, [articleId, focusId, key])
   const listRef = useRef<HTMLDivElement>(null);
 
   const fetchComments = useCallback(async () => {
@@ -42,13 +56,22 @@ export default function CommentSection({ articleId }: Props) {
     fetchComments();
   }, [fetchComments]);
 
+  useEffect(() => {
+    if (loading) return
+    if (hash === '#comments') listRef.current?.scrollIntoView()
+    else if (focused && focused.id === focusId) {
+      document.getElementById('comment-' + focusId)?.scrollIntoView({ block: 'center' })
+    }
+  }, [loading, focused, focusId, hash])
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!content.trim() || submitting) return;
     setSubmitting(true);
     setError("");
     try {
-      const comment = await commentsApi.create(articleId, content.trim());
+      const comment = await commentsApi.create(articleId, content.trim(), reply?.id);
+      setReply(undefined)
       setContent("");
       if (sort === "newest") {
         setComments((prev) => [comment, ...prev]);
@@ -67,7 +90,10 @@ export default function CommentSection({ articleId }: Props) {
     if (!confirm(t('comments.deleteConfirm'))) return;
     try {
       await commentsApi.delete(commentId);
-      setComments((prev) => prev.filter((c) => c.id !== commentId));
+      if (reply?.id === commentId) setReply(undefined)
+      if (focused?.id === commentId) setFocused(undefined)
+      setComments(prev => prev.filter(c => c.id !== commentId).map(c =>
+        c.reply_to?.id === commentId ? { ...c, reply_to: undefined } : c))
       setTotal((tot) => tot - 1);
     } catch {
     }
@@ -87,7 +113,9 @@ export default function CommentSection({ articleId }: Props) {
     if (!editContent.trim()) return;
     try {
       const updated = await commentsApi.update(commentId, editContent.trim());
-      setComments((prev) => prev.map((c) => (c.id === commentId ? updated : c)));
+      if (focused?.id === commentId) setFocused(updated)
+      setComments(prev => prev.map(c => c.id === commentId ? updated :
+        c.reply_to?.id === commentId ? { ...c, reply_to: { ...c.reply_to, text: updated.content } } : c))
       setEditingId(null);
     } catch {
     }
@@ -136,7 +164,15 @@ export default function CommentSection({ articleId }: Props) {
 
       {user ? (
         <form onSubmit={handleSubmit} className="mb-6">
+          {reply && <ReplyPreview t={t} reply={reply} cancel={() => { setReply(undefined); composer.current?.focus() }}/>}
           <textarea
+            ref={composer}
+            title={t('chat.keys')}
+            readOnly={submitting}
+            onKeyDown={e => {
+              const form = e.currentTarget.form
+              handleSendKey(e.nativeEvent, () => form?.requestSubmit())
+            }}
             value={content}
             onChange={(e) => setContent(e.target.value)}
             placeholder={t('comments.writePlaceholder')}
@@ -153,7 +189,7 @@ export default function CommentSection({ articleId }: Props) {
               className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:opacity-50 transition-colors"
             >
               <Send size={14} />
-              {submitting ? t('comments.posting') : t('comments.post')}
+              {t(submitting ? 'comments.posting' : reply ? 'chat.reply' : 'comments.post')}
             </button>
           </div>
         </form>
@@ -165,15 +201,15 @@ export default function CommentSection({ articleId }: Props) {
 
       {loading ? (
         <div className="text-center py-10 text-gray-400 text-sm">{t('comments.loading')}</div>
-      ) : comments.length === 0 ? (
+      ) : !focused && comments.length === 0 ? (
         <div className="text-center py-10 text-gray-400 text-sm">{t('comments.empty')}</div>
       ) : (
         <div className="space-y-4">
-          {comments.map((comment) => {
+          {(focused && !comments.some(c => c.id === focused.id) ? [focused, ...comments] : comments).map((comment) => {
             const isAuthor = user?.id === comment.user_id;
             const isModerator = user?.role === "moderator";
             return (
-              <div key={comment.id} className="p-4 rounded-xl bg-gray-50 dark:bg-gray-900">
+              <div key={comment.id} id={'comment-' + comment.id} className="p-4 rounded-xl bg-gray-50 dark:bg-gray-900 target:ring-2 target:ring-blue-500">
                 <div className="flex items-center gap-2 mb-2">
                   <Link
                     to={`/${comment.author_nickname}`}
@@ -186,9 +222,11 @@ export default function CommentSection({ articleId }: Props) {
                     <span className="text-xs text-gray-400 italic">{t('comments.edited')}</span>
                   )}
                 </div>
+                {comment.reply_to && <ReplyPreview reply={comment.reply_to} t={t}/>}
                 {editingId === comment.id ? (
                   <div>
                     <textarea
+                      onKeyDown={e => handleSendKey(e.nativeEvent, () => void saveEdit(comment.id))}
                       value={editContent}
                       onChange={(e) => setEditContent(e.target.value)}
                       maxLength={5000}
@@ -214,8 +252,15 @@ export default function CommentSection({ articleId }: Props) {
                 ) : (
                   <p className="text-sm whitespace-pre-wrap break-words">{comment.content}</p>
                 )}
-                {(isAuthor || isModerator) && editingId !== comment.id && (
+                {user && editingId !== comment.id && (
                   <div className="flex items-center gap-2 mt-2">
+                    <button disabled={submitting} onClick={() => {
+                      setReply({ id: comment.id, nickname: comment.author_nickname, text: comment.content })
+                      composer.current?.focus({ preventScroll: true })
+                      composer.current?.scrollIntoView({ block: 'center' })
+                    }} className="flex items-center gap-1 text-xs text-gray-500 hover:text-blue-600">
+                      <ReplyIcon size={13}/> {t('chat.reply')}
+                    </button>
                     {isAuthor && (
                       <button
                         onClick={() => startEdit(comment)}
@@ -224,12 +269,12 @@ export default function CommentSection({ articleId }: Props) {
                         <Pencil size={12} /> {t('myArticles.edit')}
                       </button>
                     )}
-                    <button
+                    {(isAuthor || isModerator) && <button
                       onClick={() => handleDelete(comment.id)}
                       className="flex items-center gap-1 text-xs text-gray-400 hover:text-red-600 transition-colors"
                     >
                       <Trash2 size={12} /> {t('common.delete')}
-                    </button>
+                    </button>}
                   </div>
                 )}
               </div>

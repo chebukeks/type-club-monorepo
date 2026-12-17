@@ -36,6 +36,7 @@ def _article_to_list_item(article: Article, my_roles: list[str] | None = None) -
         comment_count=len(article.comments),
         created_at=article.created_at,
         updated_at=article.updated_at,
+        published_at=article.published_at,
         my_roles=my_roles,
     )
 
@@ -113,6 +114,7 @@ async def get_profile_articles(
     nickname: str,
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
+    public_only: bool = False,
     current_user: User | None = Depends(get_optional_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -128,7 +130,7 @@ async def get_profile_articles(
 
     offset = (page - 1) * size
     conditions = [Article.author_id == user.id]
-    if not is_owner:
+    if public_only or not is_owner:
         conditions.append(Article.access_state == "public")
 
     total = (
@@ -140,7 +142,7 @@ async def get_profile_articles(
     result = await session.execute(
         select(Article)
         .where(*conditions)
-        .order_by(Article.updated_at.desc())
+        .order_by(func.coalesce(Article.published_at, Article.updated_at).desc(), Article.id.desc())
         .offset(offset)
         .limit(size)
     )

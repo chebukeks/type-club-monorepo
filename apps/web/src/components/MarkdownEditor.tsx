@@ -1,3 +1,4 @@
+import { ContextPopup, clearInlineAction } from '@type-club/editor'
 import { useState, useRef, useMemo, useEffect } from "react";
 import { MessageCircleMore, Copy, Link2, HardDriveDownload, CloudUpload, Trash2, X, RefreshCw } from "lucide-react";
 import { ChangeImageSourceModal } from "./ChangeImageSourceModal";
@@ -454,13 +455,9 @@ export function MarkdownEditor({
 
   const ctxMenuStyle = useMemo((): React.CSSProperties | null => {
     if (!ctxMenu) return null;
-    const menuHeight = ctxSubmenu === "table" ? 300 : ctxSubmenu === "code" ? 260 : ctxTable !== null ? 180 : 400;
-    const vh = window.innerHeight;
-    const fitsBelow = ctxMenu.y + menuHeight <= vh - 10;
     return {
-      top: fitsBelow ? ctxMenu.y : undefined,
-      bottom: fitsBelow ? undefined : vh - ctxMenu.y,
-      left: Math.min(ctxMenu.x, window.innerWidth - 270),
+      top: ctxMenu.y,
+      left: ctxMenu.x,
       minWidth: ctxSubmenu === "table" ? "260px" : ctxSubmenu === "code" ? "250px" : "230px",
     };
   }, [ctxMenu, ctxSubmenu, ctxTable]);
@@ -680,6 +677,15 @@ export function MarkdownEditor({
     }))
   ], [t]);
 
+  // Resolve the target before the popup covers the click coordinates.
+  const clearFormat = useMemo(() => clearInlineAction(editorView, ctxMenu), [editorView, ctxMenu])
+  const clearItem = !isSuggestionActive && clearFormat && (
+    <button className={btnClass} style={{ padding: '6px 12px' }} onPointerDown={event => event.preventDefault()}
+      onClick={() => { clearFormat(); closeCtxMenu() }}>
+      <span>{t('editor.menu.clearInline')}</span>
+    </button>
+  )
+
   return (
     <div
       className="flex-1 flex flex-col overflow-auto bg-[var(--bg-base)] scroll-pt-20"
@@ -833,12 +839,13 @@ export function MarkdownEditor({
       )}
 
       {ctxMenu && ctxTable !== null && (
-        <div
+        <ContextPopup
           className="fixed bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg shadow-xl z-50 py-1 flex flex-col text-xs"
-          style={ctxMenuStyle!}
+          style={ctxMenuStyle ?? undefined}
           onContextMenu={(e) => e.preventDefault()}
           onClick={(e) => e.stopPropagation()}
         >
+          {clearItem}
           <button className={btnClass} style={{ padding: '6px 12px' }} onClick={handleTableCopy}>
             <span>{t('editor.table.copy')}</span>
           </button>
@@ -855,16 +862,17 @@ export function MarkdownEditor({
               </button>
             </>
           )}
-        </div>
+        </ContextPopup>
       )}
 
       {ctxMenu && !ctxSubmenu && ctxTable === null && (
-        <div
+        <ContextPopup
           className="fixed bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg shadow-xl z-50 py-1 flex flex-col text-xs"
-          style={ctxMenuStyle!}
+          style={ctxMenuStyle ?? undefined}
           onContextMenu={(e) => e.preventDefault()}
           onClick={(e) => e.stopPropagation()}
         >
+          {clearItem}
           <button className={btnClass} style={{ padding: '6px 12px' }} onClick={() => handleClipboard("copy")}>
             <span>{t('editor.menu.copy')}</span>
             <span className="text-[10px] text-gray-400">Ctrl+C</span>
@@ -924,13 +932,13 @@ export function MarkdownEditor({
               </button>
             </>
           )}
-        </div>
+        </ContextPopup>
       )}
 
       {ctxMenu && ctxSubmenu === "table" && (
-        <div
+        <ContextPopup
           className="fixed bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg shadow-xl z-50 py-1 flex flex-col text-xs"
-          style={ctxMenuStyle!}
+          style={ctxMenuStyle ?? undefined}
           onContextMenu={(e) => e.preventDefault()}
           onClick={(e) => e.stopPropagation()}
         >
@@ -954,13 +962,13 @@ export function MarkdownEditor({
               onClick={insertTable}
             >{t('common.create')}</button>
           </div>
-        </div>
+        </ContextPopup>
       )}
 
       {ctxMenu && ctxSubmenu === "code" && (
-        <div
+        <ContextPopup
           className="fixed bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg shadow-xl z-50 py-1 flex flex-col text-xs"
-          style={ctxMenuStyle!}
+          style={ctxMenuStyle ?? undefined}
           onContextMenu={(e) => e.preventDefault()}
           onClick={(e) => e.stopPropagation()}
         >
@@ -1008,7 +1016,7 @@ export function MarkdownEditor({
               >{t('editor.noLanguage')}</button>
             )}
           </div>
-        </div>
+        </ContextPopup>
       )}
 
       {codeLangPicker && (
@@ -1120,7 +1128,7 @@ export function MarkdownEditor({
           </div>
 
           {/* Desktop Popover Menu */}
-          <div
+          <ContextPopup
             className="hidden sm:flex fixed z-50 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl flex-col backdrop-blur-xl py-1"
             style={{
               top: imageContextMenu.y,
@@ -1207,7 +1215,7 @@ export function MarkdownEditor({
               <Trash2 className="w-3.5 h-3.5 text-red-500 shrink-0" />
               <span>{t('toolbar.deleteImage')}</span>
             </button>
-          </div>
+          </ContextPopup>
         </>
       )}
 

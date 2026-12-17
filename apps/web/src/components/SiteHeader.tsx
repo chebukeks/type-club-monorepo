@@ -1,7 +1,7 @@
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
-import { PenTool, BookOpen, User, LogOut, LogIn, Menu, X, Bell, MessageSquare, Users, Download } from "lucide-react";
+import { PenTool, BookOpen, User, LogOut, LogIn, Menu, X, Bell, Check, MessageSquare, Users, Download } from "lucide-react";
 import { useState, useEffect, useRef, useCallback } from "react";
 import ThemeSwitcher from "./ThemeSwitcher";
 import { notificationsApi, NotificationItem, formatNotificationItem } from "../api";
@@ -66,9 +66,11 @@ export default function SiteHeader({ onLogoClick }: SiteHeaderProps) {
     }
   };
 
-  const handleItemClick = async (item: NotificationItem) => {
+  const pendingReads = useRef(new Set<number>());
+  const markRead = async (item: NotificationItem) => {
     const isRead = item.is_read ?? item.read ?? false;
-    if (!isRead) {
+    if (!isRead && !pendingReads.current.has(item.id)) {
+      pendingReads.current.add(item.id);
       try {
         await notificationsApi.markRead(item.id);
         setNotifications((prev) =>
@@ -78,7 +80,14 @@ export default function SiteHeader({ onLogoClick }: SiteHeaderProps) {
       } catch {
         // silent
       }
+      finally {
+        pendingReads.current.delete(item.id);
+      }
     }
+  };
+
+  const handleItemClick = async (item: NotificationItem) => {
+    await markRead(item);
     setNotifOpen(false);
     const formatted = formatNotificationItem(item, t);
     if (formatted.link || item.link) {
@@ -191,7 +200,7 @@ export default function SiteHeader({ onLogoClick }: SiteHeaderProps) {
                                 }`}
                               >
                                 <div className="mt-0.5 shrink-0">
-                                  {n.type === "comment" ? (
+                                  {["comment", "comment_reply", "project_reply"].includes(n.type) ? (
                                     <MessageSquare size={16} className="text-blue-500" />
                                   ) : n.type === "collab_invite" ? (
                                     <Users size={16} className="text-emerald-500" />
@@ -218,6 +227,13 @@ export default function SiteHeader({ onLogoClick }: SiteHeaderProps) {
                                     {message}
                                   </p>
                                 </div>
+                                {!isRead && (
+                                  <button type="button" title={t('notifications.markRead')} aria-label={t('notifications.markRead')}
+                                    onClick={event => { event.stopPropagation(); void markRead(n) }}
+                                    className="self-center shrink-0 rounded-lg p-2 text-gray-500 dark:text-gray-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors">
+                                    <Check size={16} />
+                                  </button>
+                                )}
                               </div>
                             );
                           })

@@ -1,3 +1,4 @@
+import { ContextPopup, clearInlineAction } from '@type-club/editor'
 import { editorShortcutCommands } from '@type-club/editor'
 import { runShortcut, useShortcuts } from '../context/ShortcutContext'
 import { eventShortcut, formatBinding, getBinding, shortcuts, type ShortcutId } from '../utils/shortcuts'
@@ -1135,13 +1136,9 @@ export function MarkdownEditor() {
   const lastMenuStyleRef = useRef<React.CSSProperties | null>(null)
   const ctxMenuStyle = useMemo((): React.CSSProperties | null => {
     if (!ctxMenu) return lastMenuStyleRef.current
-    const menuHeight = ctxSubmenu === 'table' ? 300 : ctxSubmenu === 'code' ? 260 : 400
-    const vh = window.innerHeight
-    const fitsBelow = ctxMenu.y + menuHeight <= vh - 10
     const st: React.CSSProperties = {
-      top: fitsBelow ? ctxMenu.y : undefined,
-      bottom: fitsBelow ? undefined : vh - ctxMenu.y,
-      left: Math.min(ctxMenu.x, window.innerWidth - 270),
+      top: ctxMenu.y,
+      left: ctxMenu.x,
       minWidth: ctxSubmenu === 'table' ? '260px' : ctxSubmenu === 'code' ? '250px' : '230px',
     }
     lastMenuStyleRef.current = st
@@ -1329,6 +1326,15 @@ export function MarkdownEditor() {
     lastActiveTabForScrollRef.current = activeTabId
   }, [activeTabId, flushScroll])
 
+  // Resolve the target before the popup covers the click coordinates.
+  const clearFormat = useMemo(() => clearInlineAction(editorView, ctxMenu), [editorView, ctxMenu])
+  const clearItem = !isSuggestionActive && clearFormat && (
+    <button className="menu-item enabled" style={{ padding: '6px 12px' }} onPointerDown={event => event.preventDefault()}
+      onClick={() => { clearFormat(); closeCtxMenu() }}>
+      <span>{t('editor.menu.clearInline')}</span>
+    </button>
+  )
+
   useEffect(() => {
     return () => {
       if (scrollTimeoutRef.current) clearTimeout(scrollTimeoutRef.current)
@@ -1414,16 +1420,17 @@ export function MarkdownEditor() {
 
       {/* Контекстные меню */}
       {ctxMenuMounted && ctxTable !== null && (
-        <div
+        <ContextPopup
           ref={ctxMenuRef}
           className={`fixed bg-[var(--bg-elevated)] backdrop-blur-xl border border-[var(--border-strong)] rounded-lg shadow-xl z-50 py-0.5 flex flex-col text-[12px] text-[var(--text-secondary)] ${
             ctxMenu ? 'animate-in fade-in zoom-in-95 duration-100 ease-out' : 'animate-out fade-out zoom-out-95 duration-100 ease-in fill-mode-forwards'
           }`}
-          style={ctxMenuStyle!}
+          style={ctxMenuStyle ?? undefined}
           onContextMenu={(e) => e.preventDefault()}
           onClick={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
         >
+          {clearItem}
           {ctxMenuItem(t('editor.table.copy'), undefined, handleTableCopy)}
           {!isSuggestionActive && (
             <>
@@ -1432,16 +1439,16 @@ export function MarkdownEditor() {
               {ctxMenuItem(t('editor.table.delete'), undefined, handleTableDelete)}
             </>
           )}
-        </div>
+        </ContextPopup>
       )}
 
       {ctxMenuMounted && !ctxSubmenu && ctxTable === null && (
-        <div
+        <ContextPopup
           ref={ctxMenuRef}
           className={`fixed bg-[var(--bg-elevated)] backdrop-blur-xl border border-[var(--border-strong)] rounded-lg shadow-xl z-50 py-0.5 flex flex-col text-[12px] text-[var(--text-secondary)] ${
             ctxMenu ? 'animate-in fade-in zoom-in-95 duration-100 ease-out' : 'animate-out fade-out zoom-out-95 duration-100 ease-in fill-mode-forwards'
           }`}
-          style={ctxMenuStyle!}
+          style={ctxMenuStyle ?? undefined}
           onContextMenu={(e) => e.preventDefault()}
           onClick={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
@@ -1469,6 +1476,7 @@ export function MarkdownEditor() {
             </>
           )}
 
+          {clearItem}
           {ctxMenuItem(t('editor.menu.copy'), 'Ctrl+C', () => handleClipboard('copy'))}
           {ctxMenuItem(t('editor.menu.cut'), 'Ctrl+X', () => handleClipboard('cut'))}
           {ctxMenuItem(t('editor.menu.paste'), 'Ctrl+V', () => handleClipboard('paste'))}
@@ -1501,16 +1509,16 @@ export function MarkdownEditor() {
               })}
             </>
           )}
-        </div>
+        </ContextPopup>
       )}
 
       {ctxMenuMounted && ctxSubmenu === 'table' && (
-        <div
+        <ContextPopup
           ref={ctxMenuRef}
           className={`fixed bg-[var(--bg-elevated)] backdrop-blur-xl border border-[var(--border-strong)] rounded-lg shadow-xl z-50 py-1 flex flex-col text-[12px] text-[var(--text-secondary)] ${
             ctxMenu ? 'animate-in fade-in zoom-in-95 duration-100 ease-out' : 'animate-out fade-out zoom-out-95 duration-100 ease-in fill-mode-forwards'
           }`}
-          style={ctxMenuStyle!}
+          style={ctxMenuStyle ?? undefined}
           onContextMenu={(e) => e.preventDefault()}
           onClick={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
@@ -1533,16 +1541,16 @@ export function MarkdownEditor() {
               onClick={insertTable}
             >{t('common.create')}</button>
           </div>
-        </div>
+        </ContextPopup>
       )}
 
       {ctxMenuMounted && ctxSubmenu === 'code' && (
-        <div
+        <ContextPopup
           ref={ctxMenuRef}
           className={`fixed bg-[var(--bg-elevated)] backdrop-blur-xl border border-[var(--border-strong)] rounded-lg shadow-xl z-50 py-1 flex flex-col text-[12px] text-[var(--text-secondary)] ${
             ctxMenu ? 'animate-in fade-in zoom-in-95 duration-100 ease-out' : 'animate-out fade-out zoom-out-95 duration-100 ease-in fill-mode-forwards'
           }`}
-          style={ctxMenuStyle!}
+          style={ctxMenuStyle ?? undefined}
           onContextMenu={(e) => e.preventDefault()}
           onClick={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
@@ -1588,7 +1596,7 @@ export function MarkdownEditor() {
               >{t('editor.noLanguage')}</button>
             )}
           </div>
-        </div>
+        </ContextPopup>
       )}
 
       {zoomToast && (
@@ -1650,7 +1658,7 @@ export function MarkdownEditor() {
       )}
 
       {imageContextMenu && imageContextMenu.visible && (
-        <div
+        <ContextPopup
           className="fixed z-50 bg-[var(--bg-elevated)] border border-[var(--border-default)] rounded-lg shadow-xl flex flex-col backdrop-blur-xl"
           style={{
             top: imageContextMenu.y,
@@ -1733,7 +1741,7 @@ export function MarkdownEditor() {
               <span>{t('image.contextMenu.saveLocally') || 'Save Locally'}</span>
             </button>
           )}
-        </div>
+        </ContextPopup>
       )}
     </div>
   )

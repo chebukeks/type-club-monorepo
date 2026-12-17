@@ -132,7 +132,7 @@ export default function ReadArticle() {
               {article.author_nickname}
             </Link>
             <span>·</span>
-            <span>{new Date(article.updated_at).toLocaleDateString(language === 'ru' ? 'ru-RU' : 'en-US')}</span>
+            <span>{new Date(article.published_at ?? article.updated_at).toLocaleDateString(language === 'ru' ? 'ru-RU' : 'en-US')}</span>
             {article.access_state !== "public" && (
               <>
                 <span>·</span>
@@ -225,7 +225,7 @@ export default function ReadArticle() {
           downloadError={downloadError}
         />
 
-        <CommentSection articleId={article.id} />
+        <CommentSection key={article.id} articleId={article.id} />
       </div>
 
       {/* Desktop ToC sidebar in right margin without displacing centered article */}

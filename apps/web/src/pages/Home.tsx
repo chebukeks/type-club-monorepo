@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { articlesApi, ArticleListItem } from "../api";
+import { Projects } from '@type-club/editor'
+import { api, articlesApi, ArticleListItem } from "../api";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import {
@@ -9,7 +10,7 @@ import {
   Download,
   ArrowRight,
   Eye,
-  MessageCircle,
+  Heart, MessageCircle,
   PenTool,
   Plus,
 } from "lucide-react";
@@ -147,6 +148,10 @@ export default function Home() {
                 <span className="truncate">{t('nav.download')}</span>
               </Link>
             </div>
+            {user && <Projects api={api} t={t} userId={user.id} siteUrl={window.location.origin}
+              open={id => navigate('/editor/' + id)}
+              triggerClassName="w-full h-[38px] flex items-center justify-center gap-1.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-[13px] font-medium text-gray-800 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors shadow-xs [&_svg]:text-gray-400"
+            />}
           </div>
         </div>
       </section>
@@ -186,7 +191,7 @@ export default function Home() {
                       {art.title}
                     </h3>
                     <p className="text-xs text-gray-500 dark:text-gray-400">
-                      {t('articles.byAuthor', { author: art.author_nickname })} · {formatDate(art.updated_at || art.created_at)}
+                      {t('articles.byAuthor', { author: art.author_nickname })} · {formatDate(art.published_at || art.updated_at || art.created_at)}
                     </p>
                   </div>
 
@@ -194,6 +199,10 @@ export default function Home() {
                     <span className="flex items-center gap-1">
                       <Eye size={13} />
                       {art.view_count ?? 0}
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <Heart size={13} />
+                      {art.like_count ?? 0}
                     </span>
                     <span className="flex items-center gap-1">
                       <MessageCircle size={13} />
@@ -280,6 +289,10 @@ export default function Home() {
                       <span className="flex items-center gap-1">
                         <Eye size={13} />
                         {art.view_count ?? 0}
+                      </span>
+                      <span className="flex items-center gap-1">
+                        <Heart size={13} />
+                        {art.like_count ?? 0}
                       </span>
                       <span className="flex items-center gap-1">
                         <MessageCircle size={13} />

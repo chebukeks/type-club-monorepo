@@ -735,3 +735,45 @@ body {
 .role-badge { font-size: 10px; padding: 1px 5px; border-radius: 3px; font-weight: 500; }
 .role-badge.co_author { background: rgba(59,130,246,0.15); color: #3b82f6; }
 .role-badge.editor { background: rgba(245,158,11,0.15); color: #f59e0b; }
+
+button[aria-current="location"] { color: var(--accent); background: var(--bg-active); }
+
+@media (max-width: 1000px) {
+  .title-menu-button { padding-inline: 5px !important; }
+  .title-modes button { padding-inline: 7px !important; }
+}
+
+.guide-panel {
+  position: fixed;
+  z-index: 9000;
+  right: 18px;
+  bottom: 30px;
+  width: min(374px, calc(100vw - 26px));
+  height: fit-content;
+  max-height: calc(100dvh - 38px);
+  overflow: auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  box-shadow: 0 12px 40px #0003;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.guide-panel header, .guide-panel footer { display: flex; align-items: center; gap: 8px; padding: 12px; }
+.guide-panel header { cursor: grab; user-select: none; touch-action: none; color: var(--text-muted); }
+.guide-panel header:active { cursor: grabbing; }
+.guide-panel strong { flex: 1; font-size: 14px; color: var(--text-primary); }
+.guide-panel p { padding: 0 18px; }
+.guide-panel footer { justify-content: flex-end; padding: 16px 18px; }
+.guide-panel button { padding: 6px 12px; border-radius: 8px; cursor: pointer; font-weight: 600; }
+.guide-panel header button { padding: 6px; }
+.guide-panel button:hover { background: var(--bg-hover); }
+.guide-panel .guide-next { color: var(--bg-base); background: var(--accent); }
+.guide-panel .guide-next:hover { background: var(--accent-hover); }
+
+button.menu-item { width: calc(100% - 6px); text-align: left; }
+.guide-panel p { white-space: pre-line; }
+.guide-keys { padding: 8px 18px 0; }
+.guide-keys div { display: flex; justify-content: space-between; gap: 8px; padding-block: 4px; }
+.guide-keys kbd { padding: 3px 6px; border: 1px solid var(--border-default); border-radius: 5px; background: var(--bg-base); font-size: 11px; }

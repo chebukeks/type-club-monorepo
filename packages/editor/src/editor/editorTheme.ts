@@ -121,6 +121,45 @@ export function getEditorStyles(): string {
 }
 
 /* Custom Speech Bubble Popover for Notes */
+.tc-delete-note {
+  width: min(400px, 92vw);
+  margin: auto;
+  padding: 22px 24px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  box-shadow: 0 16px 40px #0004;
+  font-family: inherit;
+}
+.tc-delete-note::backdrop { background: #0007; backdrop-filter: blur(5px); }
+.tc-delete-note header, .tc-delete-note footer { display: flex; align-items: center; gap: 12px; }
+.tc-delete-note header { font-size: 15px; line-height: 1.35; }
+.tc-delete-note header span {
+  padding: 10px;
+  background: #ef444418;
+  color: var(--text-danger, #ef4444);
+  border-radius: 12px;
+}
+.tc-delete-note p {
+  margin: 18px 0;
+  padding: 12px 14px;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 30dvh;
+  overflow: auto;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 12px;
+  color: var(--text-secondary);
+}
+.tc-delete-note footer { justify-content: flex-end; }
+.tc-delete-note button { cursor: pointer; border-radius: 8px; padding: 8px 16px; font-size: 13px; font-weight: 500; }
+.tc-delete-note button:hover { background: var(--bg-hover); }
+.tc-delete-note button:last-child { background: #dc2626; color: white; }
+.tc-delete-note button:last-child:hover { background: #b91c1c; }
+
 .suggestion-note-bubble {
   position: fixed;
   z-index: 99999;
@@ -131,21 +170,48 @@ export function getEditorStyles(): string {
   border-radius: 12px;
   padding: 8px 12px;
   box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.12), 0 8px 10px -6px rgba(0, 0, 0, 0.08);
-  max-width: 280px;
-  min-width: 180px;
+  width: min(420px, 100vw - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  font-size: 13px;
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
   animation: fadeInPop 0.12s ease-out;
 }
 
+.suggestion-note-bubble > div { max-height: 42dvh; overflow: auto; }
+.suggestion-note-bubble textarea {
+  display: block;
+  width: 100%;
+  padding: 10px;
+  margin: 8px 0;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-base);
+  color: inherit;
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+}
+.suggestion-note-bubble textarea:focus { outline: 1px solid var(--accent); }
+.suggestion-note-bubble footer { display: flex; justify-content: flex-end; gap: 6px; }
+.suggestion-note-bubble button {
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: 6px 8px;
+  border-radius: 7px;
+  font-size: 12px;
+}
+.suggestion-note-bubble button:hover { background: var(--bg-hover); }
+.suggestion-note-bubble button.suggestion-note-save { background: var(--accent); color: var(--bg-base); font-weight: 600; padding-inline: 14px; }
+.suggestion-note-bubble button:disabled { opacity: .55; cursor: default; }
+.suggestion-note-bubble strong { flex: 1; overflow-wrap: anywhere; }
 .suggestion-note-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 4px;
   margin-bottom: 4px;
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--border-default);
 }
+.suggestion-note-text + .suggestion-note-header { padding-top: 8px; border-top: 1px solid var(--border-default); }
 
 .suggestion-note-author {
   font-size: 11px;
@@ -176,7 +242,9 @@ export function getEditorStyles(): string {
 }
 
 .suggestion-note-text {
-  font-size: 12px;
+  white-space: pre-wrap;
+  margin-bottom: 12px;
+  font-size: 14px;
   line-height: 1.45;
   color: inherit;
   word-break: break-word;
@@ -926,6 +994,7 @@ html[data-lang="ru"] figure[data-sug-delete]::after {
 
 /* Таблицы */
 .ProseMirror .tableWrapper {
+  container-type: inline-size;
   max-width: 100%;
   overflow-x: auto;
   margin: 16px 0;
@@ -962,7 +1031,7 @@ html[data-lang="ru"] figure[data-sug-delete]::after {
   border-right: 1px solid var(--table-border); vertical-align: top; position: relative;
   box-sizing: border-box;
   overflow-wrap: break-word;
-  word-break: break-word;
+  word-break: normal;
 }
 .ProseMirror th:last-child, .ProseMirror td:last-child { border-right: none; }
 .ProseMirror tbody tr:last-child td { border-bottom: none; }
@@ -982,12 +1051,17 @@ html[data-lang="ru"] figure[data-sug-delete]::after {
 .ProseMirror th p, .ProseMirror td p {
   margin: 0;
   overflow-wrap: break-word;
-  word-break: break-word;
+  word-break: normal;
 }
 .ProseMirror th code, .ProseMirror td code {
   overflow-wrap: break-word;
-  word-break: break-word;
+  word-break: normal;
   white-space: pre-wrap;
+}
+
+@container (max-width: 520px) {
+  .ProseMirror .tableWrapper table { font-size: max(14px, 0.94em); }
+  .ProseMirror .tableWrapper :is(td, th) { padding: 6px 8px; }
 }
 
 /* Gap Cursor */

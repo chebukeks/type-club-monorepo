@@ -36,14 +36,21 @@ def _to_response(notif: Notification) -> NotificationResponse:
     display_sender = sender_nick or "Пользователь"
     display_article = art_title or "Статья"
 
-    if notif.type == "comment":
+    if notif.type in ("comment", "comment_reply"):
         title = f"{display_sender} оставил(а) комментарий к статье «{display_article}»"
+        if notif.type == "comment_reply":
+            title = f"{display_sender} ответил(а) вам под статьёй «{display_article}»"
         snippet = extra_data.get("snippet", "")
         message = snippet if snippet else "Оставил(а) новый комментарий"
         if art_author and art_slug:
-            link = f"/{art_author}/{art_slug}#comments"
+            anchor = f"comment-{extra_data['comment_id']}" if extra_data.get("comment_id") else "comments"
+            link = f"/{art_author}/{art_slug}#{anchor}"
         elif notif.article_id:
             link = f"/editor/{notif.article_id}"
+    elif notif.type == "project_reply":
+        title = f"{display_sender} ответил(а) вам в чате проекта"
+        message = extra_data.get("project_name", "")
+        link = f"/my-articles?chat={extra_data['project_id']}&message={extra_data['message_id']}"
     elif notif.type == "collab_invite":
         role = extra_data.get("role", "advisor")
         role_label = "соавтором" if role == "co_author" else "советчиком"

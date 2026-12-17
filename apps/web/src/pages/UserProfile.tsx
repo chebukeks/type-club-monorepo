@@ -24,7 +24,8 @@ export default function UserProfile() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const isOwner = user?.nickname === username;
+  const publicOnly = searchParams.get("view") === "public";
+  const isOwner = !publicOnly && user?.nickname === username;
   const currentTab = isOwner && searchParams.get("tab") === "notifications" ? "notifications" : "articles";
 
   // Notifications state
@@ -45,18 +46,24 @@ export default function UserProfile() {
     }
   }, [username, t]);
 
-  const fetchArticles = useCallback(async () => {
-    if (!username) return;
-    setLoading(true);
-    try {
-      const { items, total: tTotal } = await usersApi.getProfileArticles(username, page, PAGE_SIZE);
-      setArticles(items);
-      setTotal(tTotal);
-    } catch {
-    } finally {
-      setLoading(false);
+  useEffect(() => {
+    let current = true
+    const fetchArticles = async () => {
+      if (!username) return;
+      setLoading(true);
+      try {
+        const { items, total: tTotal } = await usersApi.getProfileArticles(username, page, PAGE_SIZE, publicOnly);
+        if (!current) return;
+        setArticles(items);
+        setTotal(tTotal);
+      } catch {
+      } finally {
+        if (current) setLoading(false);
+      }
     }
-  }, [username, page]);
+    void fetchArticles()
+    return () => { current = false }
+  }, [username, page, publicOnly]);
 
   const fetchNotifications = useCallback(async () => {
     if (!isOwner) return;
@@ -79,10 +86,6 @@ export default function UserProfile() {
   useEffect(() => {
     fetchProfile();
   }, [fetchProfile]);
-
-  useEffect(() => {
-    fetchArticles();
-  }, [fetchArticles]);
 
   useEffect(() => {
     if (isOwner) {
@@ -289,7 +292,7 @@ export default function UserProfile() {
                   }`}
                 >
                   <div className="mt-0.5 shrink-0">
-                    {n.type === "comment" ? (
+                    {["comment", "comment_reply", "project_reply"].includes(n.type) ? (
                       <div className="p-2 rounded-lg bg-blue-100 dark:bg-blue-900/50 text-blue-600 dark:text-blue-400">
                         <MessageSquare size={16} />
                       </div>
@@ -324,6 +327,8 @@ export default function UserProfile() {
                   <div className="flex items-center gap-1 shrink-0 ml-2" onClick={(e) => e.stopPropagation()}>
                     {!isRead && (
                       <button
+                        title={t('notifications.markRead')}
+                        aria-label={t('notifications.markRead')}
                         onClick={(e) => handleMarkRead(n.id, e)}
                         className="p-1.5 rounded-lg text-gray-400 hover:text-blue-600 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
                       >
@@ -359,8 +364,8 @@ export default function UserProfile() {
           ) : (
             <>
               <div className="grid gap-4 md:grid-cols-2">
-                {articles.map((a) => (
-                  <ArticleCard key={a.id} article={a} isModerator={user?.role === "moderator"} />
+                {articles.filter(a => !publicOnly || a.access_state === "public").map((a) => (
+                  <ArticleCard key={a.id} article={a} isModerator={!publicOnly && user?.role === "moderator"} />
                 ))}
               </div>
               <Pagination page={page} totalPages={totalPages} onChange={setPage} />

@@ -1,6 +1,6 @@
 // Package a Rust EXE under the existing Windows identity. No Electron runtime.
 const { build, Platform, Arch } = require('electron-builder')
-const { readFileSync, readdirSync, mkdirSync, writeFileSync } = require('node:fs')
+const { copyFileSync, readFileSync, readdirSync, mkdirSync, writeFileSync } = require('node:fs')
 const path = require('node:path')
 const JSON5 = require('json5')
 const [version, tag, fixture] = process.argv.slice(2)
@@ -18,7 +18,15 @@ const stage = path.join(out, old ? 'old-app' : 'app')
 const include = path.join(out, 'transition.nsh')
 mkdirSync(out, { recursive: true })
 if (!old) {
-  const files = readdirSync(stage).sort()
+  // The NSIS association macro writes its icon under resources, which a
+  // prepackaged Rust application (unlike Electron) does not normally have.
+  const resources = path.join(stage, 'resources')
+  if (!tag) {
+    mkdirSync(resources, { recursive: true })
+    copyFileSync('public/file_icon/file-md.ico', path.join(resources, 'file-md.ico'))
+    if (readdirSync(resources).join('|') !== 'file-md.ico') throw Error('Unexpected resources')
+  }
+  const files = readdirSync(stage).filter(name => tag || name !== 'resources').sort()
   if (files.join('|') !== productName + '.exe|WebView2Loader.dll' ||
       readFileSync(path.join(tag && fixture === 'upgrade' ? out : dir, 'version.txt'), 'utf8') !== version) throw Error('Unexpected Rust payload')
   const mockRestart = tag && fixture !== 'upgrade'
@@ -33,7 +41,7 @@ writeFileSync(config, JSON.stringify({
     extraMetadata: { version: electron ? '0.9.21' : old ? '0.9.22' : version },
     ...(electron && { compression: 'store' }),
     directories: { output: out },
-    fileAssociations: tag ? [] : base.fileAssociations.map(({ ext, name, role }) => ({ ext, name, role })),
+    fileAssociations: tag ? [] : base.fileAssociations,
     win: { signAndEditExecutable: false, artifactName: base.win.artifactName },
     nsis: {
       ...base.nsis, differentialPackage: false, packElevateHelper: false,

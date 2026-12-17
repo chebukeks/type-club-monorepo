@@ -14,7 +14,7 @@ from app.config import settings
 from app.models import Base
 from app.database import engine
 from app.rate_limit import limiter
-from app.routers import auth, articles, users, comments, stats, og, og_image, sitemap, notifications, images, api_keys
+from app.routers import projects, auth, articles, users, comments, stats, og, og_image, sitemap, notifications, images, api_keys
 
 logging.basicConfig(level=settings.log_level.upper())
 logger = logging.getLogger(__name__)
@@ -56,6 +56,7 @@ app.add_middleware(
 )
 
 app.include_router(auth.router)
+app.include_router(projects.router)
 app.include_router(articles.router)
 app.include_router(users.router)
 app.include_router(comments.router)
@@ -103,6 +104,12 @@ async def startup():
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS reply_to_id INTEGER REFERENCES comments(id) ON DELETE SET NULL"))
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_comments_reply_to_id ON comments(reply_to_id)"))
+        await conn.execute(text("ALTER TABLE typeclub_project_messages ADD COLUMN IF NOT EXISTS reply_to_id INTEGER REFERENCES typeclub_project_messages(id) ON DELETE SET NULL"))
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_typeclub_project_messages_reply_to_id ON typeclub_project_messages(reply_to_id)"))
+        await conn.execute(text("ALTER TABLE typeclub_articles ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ"))
+        await conn.execute(text("UPDATE typeclub_articles SET published_at = updated_at WHERE access_state = 'public' AND published_at IS NULL"))
         await conn.execute(text("ALTER TABLE typeclub_users ADD COLUMN IF NOT EXISTS avatar_url VARCHAR(500);"))
         await conn.execute(text("ALTER TABLE typeclub_users ADD COLUMN IF NOT EXISTS bio TEXT;"))
         await conn.execute(text("ALTER TABLE typeclub_users ADD COLUMN IF NOT EXISTS legacy_sessions_revoked_at TIMESTAMPTZ;"))

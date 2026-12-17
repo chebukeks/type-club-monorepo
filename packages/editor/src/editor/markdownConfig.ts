@@ -184,6 +184,7 @@ function suggestionHtmlPlugin(md: MarkdownIt) {
             ['sugAuthorId', extractAttr(attrStr, 'data-sug-author-id')],
             ['sugAuthorName', extractAttr(attrStr, 'data-sug-author-name')],
             ['sugColor', extractAttr(attrStr, 'data-sug-color')],
+            ['replies', extractAttr(attrStr, 'data-replies')],
             ['noteText', extractAttr(attrStr, 'data-note-text') || extractAttr(attrStr, 'data-sug-note-text')],
             ['sugCreatedAt', extractAttr(attrStr, 'data-sug-created-at')],
           ]
@@ -252,6 +253,17 @@ function suggestionHtmlPlugin(md: MarkdownIt) {
       state.tokens[i].children = newChildren
     }
   })
+}
+
+function noteAttributes(a: PMNode['attrs']): string {
+  const escape = (value: string) => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/\n/g, '&#10;').replace(/"/g, '&quot;')
+  const attrs = {
+    'data-note-id': a.noteId, 'data-sug-author-id': a.sugAuthorId || 0,
+    'data-sug-author-name': a.sugAuthorName, 'data-sug-color': a.sugColor || '#f59e0b',
+    'data-replies': a.replies, 'data-note-text': a.noteText, 'data-sug-created-at': a.sugCreatedAt,
+  }
+  return Object.entries(attrs).map(([name, value]) => name + '="' + escape(value ?? '') + '"').join(' ')
 }
 
 function extractAttr(str: string, name: string): string {
@@ -428,7 +440,8 @@ if (handlers) {
       sugAuthorId: Number(getTokenAttr(tok, 'sugAuthorId')) || 0,
       sugAuthorName: getTokenAttr(tok, 'sugAuthorName'),
       sugColor: getTokenAttr(tok, 'sugColor') || '#f59e0b',
-      noteText: getTokenAttr(tok, 'noteText'),
+      replies: getTokenAttr(tok, 'replies') || '',
+      noteText: (getTokenAttr(tok, 'noteText') || '').replace(/&#10;/g, '\n').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'),
       sugCreatedAt: getTokenAttr(tok, 'sugCreatedAt'),
     })
   }
@@ -594,7 +607,7 @@ export const markdownSerializer = new MarkdownSerializer(
     },
     suggestion_note(state, node) {
       const a = node.attrs
-      const attrStr = `data-note-id="${a.noteId || ''}" data-sug-author-id="${a.sugAuthorId || 0}" data-sug-author-name="${a.sugAuthorName || ''}" data-sug-color="${a.sugColor || '#f59e0b'}" data-note-text="${(a.noteText || '').replace(/"/g, '&quot;')}" data-sug-created-at="${a.sugCreatedAt || ''}"`
+      const attrStr = noteAttributes(a)
       state.write(`<span class="suggestion-note" ${attrStr}></span>`)
     },
     image(state, node) {
@@ -718,7 +731,7 @@ function cellText(_state: unknown, cell: PMNode): string {
       result += applyMarks(node.text || '', node.marks)
     } else if (node.type.name === 'suggestion_note') {
       const a = node.attrs
-      const attrStr = `data-note-id="${a.noteId || ''}" data-sug-author-id="${a.sugAuthorId || 0}" data-sug-author-name="${a.sugAuthorName || ''}" data-sug-color="${a.sugColor || '#f59e0b'}" data-note-text="${(a.noteText || '').replace(/"/g, '&quot;')}" data-sug-created-at="${a.sugCreatedAt || ''}"`
+      const attrStr = noteAttributes(a)
       result += `<span class="suggestion-note" ${attrStr}></span>`
     }
   }

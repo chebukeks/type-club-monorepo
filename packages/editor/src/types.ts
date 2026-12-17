@@ -8,6 +8,7 @@ export type EditorMode = 'raw' | 'seamless' | 'preview'
 export type FocusMode = 'none' | 'paragraph' | 'sentence' | 'lines'
 
 export interface TocItem {
+  active?: boolean
   id: string
   text: string
   level: number

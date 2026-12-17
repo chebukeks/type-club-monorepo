@@ -245,6 +245,7 @@ class ArticleResponse(BaseModel):
     liked_by_user: bool = False
     created_at: datetime
     updated_at: datetime
+    published_at: datetime | None = None
     author_nickname: Optional[str] = None
 
     model_config = {"from_attributes": True}
@@ -261,6 +262,7 @@ class ArticleListItem(BaseModel):
     comment_count: int = 0
     created_at: datetime
     updated_at: datetime
+    published_at: datetime | None = None
     my_roles: Optional[list[str]] = None
     can_download: bool = False
 
@@ -309,6 +311,7 @@ class ModerateResponse(BaseModel):
 # ── Comments ──
 
 class CommentCreateRequest(BaseModel):
+    reply_to_id: Optional[int] = Field(default=None, gt=0)
     content: str
 
     @field_validator("content")
@@ -336,7 +339,14 @@ class CommentUpdateRequest(BaseModel):
         return v
 
 
+class ReplyPreview(BaseModel):
+    id: int
+    nickname: str
+    text: str
+
+
 class CommentResponse(BaseModel):
+    reply_to: Optional[ReplyPreview] = None
     id: int
     article_id: int
     user_id: int

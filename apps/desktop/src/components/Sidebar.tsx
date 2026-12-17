@@ -1,3 +1,5 @@
+import { api } from '../api'
+import { ContextPopup, Projects } from '@type-club/editor'
 import { SidebarRows } from './SidebarRows'
 import { folderOpen, sidebarRows } from '../utils/sidebarRows'
 import { memo, useState, useEffect, useRef, useCallback, useMemo } from 'react'
@@ -436,6 +438,7 @@ export function Sidebar({ width }: { width: number }) {
       </div>
 
       <div className="shrink-0" style={{ padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        {isOnline && user && <Projects sidebar siteUrl={config.siteUrl} t={t} userId={user.id} api={api} open={id => void openOnlineArticle(id)} />}
         <div className="relative flex items-center">
           <Search size={13} className="absolute text-[var(--text-dim)] pointer-events-none" style={{ left: '10px' }} />
           <input
@@ -682,7 +685,7 @@ export function Sidebar({ width }: { width: number }) {
                 </div>
               )
             ) : rows.length === 0 && !state.creating ? (
-              <div className="px-1">
+              <div className="px-1 min-h-full flex flex-col">
                 {state.tocLayoutMode === 'separate' && activeTab?.filePath === '__draft__' && state.activeToc && state.activeToc.length > 0 && (
                   <DraftTocSidebarItem
                     title={activeTab.fileName || 'Без названия'}
@@ -829,7 +832,7 @@ export function Sidebar({ width }: { width: number }) {
       {contextMenuMounted && (contextMenu || savedCtxMenu) && (() => {
         const menu = contextMenu || savedCtxMenu!
         return (
-          <div
+          <ContextPopup
             className={`fixed bg-[var(--bg-elevated)] backdrop-blur-xl border border-[var(--border-strong)] rounded-lg shadow-xl z-50 py-0.5 flex flex-col text-[12px] text-[var(--text-secondary)] ${
               contextMenu ? 'animate-in fade-in zoom-in-95 duration-100 ease-out' : 'animate-out fade-out zoom-out-95 duration-100 ease-in fill-mode-forwards'
             }`}
@@ -964,7 +967,7 @@ export function Sidebar({ width }: { width: number }) {
                 </button>
               </>
             )}
-          </div>
+          </ContextPopup>
         )
       })()}
 
@@ -974,7 +977,7 @@ export function Sidebar({ width }: { width: number }) {
         const isAuthor = !menu.article.my_roles || menu.article.my_roles.includes('author')
         const isPinned = state.pinnedOnlineArticleIds.includes(menu.article.id)
         return (
-          <div
+          <ContextPopup
             className={`fixed bg-[var(--bg-elevated)] backdrop-blur-xl border border-[var(--border-strong)] rounded-lg shadow-xl z-50 py-0.5 flex flex-col text-[12px] text-[var(--text-secondary)] ${
               onlineMenu ? 'animate-in fade-in zoom-in-95 duration-100 ease-out' : 'animate-out fade-out zoom-out-95 duration-100 ease-in fill-mode-forwards'
             }`}
@@ -1053,7 +1056,7 @@ export function Sidebar({ width }: { width: number }) {
             }}>
               {t('sidebar.download')}
             </button>}
-          </div>
+          </ContextPopup>
         )
       })()}
     </div>
@@ -1111,6 +1114,7 @@ function DraftTocSidebarItem({
           {activeToc.map((toc) => (
             <button
               key={toc.id}
+              aria-current={toc.active ? 'location' : undefined}
               onClick={() => window.dispatchEvent(new CustomEvent('editor-scroll-to', { detail: { pos: toc.pos } }))}
               className="w-full text-left truncate text-[12px] text-[var(--text-dim)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] rounded transition-colors"
               style={{
@@ -1195,6 +1199,7 @@ function OnlineArticleItem({ article, activeTabArticleId, activeToc, onOpen, onC
           {activeToc.map((toc) => (
             <button
               key={toc.id}
+              aria-current={toc.active ? 'location' : undefined}
               onClick={() => window.dispatchEvent(new CustomEvent('editor-scroll-to', { detail: { pos: toc.pos } }))}
               className="w-full text-left truncate text-[12px] text-[var(--text-dim)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] rounded transition-colors"
               style={{
@@ -1275,7 +1280,7 @@ function EmptyState({ onOpenFolder, onCreateFile, isFolderOpen, isOnline, onCrea
     )
   }
   return (
-    <div className="flex flex-col items-center justify-center h-full text-center" style={{ gap: '20px', padding: '0 24px' }}>
+    <div className="flex flex-col items-center justify-center flex-1 text-center" style={{ gap: '20px', padding: '12px 24px' }}>
       <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" style={{ color: 'var(--text-disabled)' }}>
         <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
       </svg>
@@ -1552,6 +1557,7 @@ const FileTreeItem = memo(function FileTreeItem({
             {activeToc.map((toc) => (
               <button
                 key={toc.id}
+              aria-current={toc.active ? 'location' : undefined}
                 onClick={() => window.dispatchEvent(new CustomEvent('editor-scroll-to', { detail: { pos: toc.pos } }))}
                 className="w-full text-left truncate text-[12px] text-[var(--text-dim)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] rounded transition-colors"
                 style={{

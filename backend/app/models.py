@@ -23,7 +23,7 @@ class User(Base):
     legacy_sessions_revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
-    articles: Mapped[list["Article"]] = relationship(back_populates="author", lazy="selectin")
+    articles: Mapped[list["Article"]] = relationship(back_populates="author", lazy="raise")
     likes: Mapped[list["ArticleLike"]] = relationship(back_populates="user", lazy="selectin", cascade="all, delete-orphan")
     comments: Mapped[list["Comment"]] = relationship(back_populates="user", lazy="selectin", cascade="all, delete-orphan")
     api_keys: Mapped[list["ApiKey"]] = relationship(back_populates="user", lazy="selectin", cascade="all, delete-orphan")
@@ -37,6 +37,7 @@ class Article(Base):
     title: Mapped[str] = mapped_column(String(500), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False, default="")
     access_state: Mapped[str] = mapped_column(String(20), nullable=False, default="private")
+    published_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     download_roles: Mapped[list[str]] = mapped_column(JSON, nullable=False, server_default=text("'[\"co_author\", \"editor\"]'"))
     checkbox_mode: Mapped[str] = mapped_column(String(16), nullable=False, server_default="disabled")
     slug: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -152,6 +153,7 @@ class Comment(Base):
     user_id: Mapped[int] = mapped_column(
         ForeignKey("typeclub_users.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    reply_to_id: Mapped[Optional[int]] = mapped_column(ForeignKey("comments.id", ondelete="SET NULL"), index=True)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -234,3 +236,40 @@ class QRSession(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     user: Mapped[Optional["User"]] = relationship()
+
+
+class Project(Base):
+    __tablename__ = "typeclub_projects"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("typeclub_users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    listed: Mapped[bool] = mapped_column(default=False)
+
+
+class ProjectArticle(Base):
+    __tablename__ = "typeclub_project_articles"
+
+    article_id: Mapped[int] = mapped_column(ForeignKey("typeclub_articles.id", ondelete="CASCADE"), primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("typeclub_projects.id", ondelete="CASCADE"), index=True)
+    folder: Mapped[str] = mapped_column(String(320))
+
+
+class ProjectMember(Base):
+    __tablename__ = "typeclub_project_members"
+
+    project_id: Mapped[int] = mapped_column(ForeignKey("typeclub_projects.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("typeclub_users.id", ondelete="CASCADE"), primary_key=True)
+    role: Mapped[str] = mapped_column(String(20))
+    accepted: Mapped[bool] = mapped_column(default=False)
+
+
+class ProjectMessage(Base):
+    __tablename__ = "typeclub_project_messages"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("typeclub_projects.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("typeclub_users.id", ondelete="CASCADE"))
+    reply_to_id: Mapped[Optional[int]] = mapped_column(ForeignKey("typeclub_project_messages.id", ondelete="SET NULL"), index=True)
+    body: Mapped[str] = mapped_column(Text)
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

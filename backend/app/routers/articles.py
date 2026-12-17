@@ -75,6 +75,7 @@ def _article_to_response(
         liked_by_user=liked,
         created_at=article.created_at,
         updated_at=article.updated_at,
+        published_at=article.published_at,
         author_nickname=nick,
     )
 
@@ -91,6 +92,7 @@ def _article_to_list_item(article: Article, my_roles: list[str] | None = None, c
         comment_count=len(article.comments),
         created_at=article.created_at,
         updated_at=article.updated_at,
+        published_at=article.published_at,
         my_roles=my_roles,
         can_download=_can_download(article, current_user),
     )
@@ -128,7 +130,7 @@ async def list_articles(
 
     total = (await session.execute(count_query)).scalar_one()
     result = await session.execute(
-        query.order_by(Article.updated_at.desc()).offset(offset).limit(size)
+        query.order_by(func.coalesce(Article.published_at, Article.updated_at).desc(), Article.id.desc()).offset(offset).limit(size)
     )
     articles = result.scalars().all()
     response.headers["X-Total-Count"] = str(total)
@@ -239,6 +241,7 @@ async def create_article(
         content=data.content,
         slug=slug,
         access_state=data.access_state,
+        published_at=datetime.now(timezone.utc) if data.access_state == "public" else None,
         **(data.publication.model_dump() if data.publication else {}),
     )
     session.add(article)
@@ -390,6 +393,8 @@ async def update_article(
         article.content = data.content
         content_updated = True
     if data.access_state is not None:
+        if data.access_state == "public" and article.access_state != "public":
+            article.published_at = datetime.now(timezone.utc)
         article.access_state = data.access_state
     if data.publication is not None:
         article.download_roles = data.publication.download_roles
@@ -591,6 +596,8 @@ async def remove_collaborator(
     if not member:
         raise HTTPException(status_code=404, detail="Collaborator not found")
 
+    if member.source == "project":
+        raise HTTPException(409, "Manage this member in the project")
     await session.delete(member)
     await session.commit()
     return None

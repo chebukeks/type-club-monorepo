@@ -400,7 +400,7 @@ export function EditorCore({
         code_block: (node, view, getPos) => new CodeBlockView(node, view, getPos),
         math_block: (node, view, getPos) => new MathBlockView(node, view, getPos),
         image: (node, view, getPos) => new ImageView(node, view, getPos, resolveImageSrc),
-        suggestion_note: (node, view, getPos) => new SuggestionNoteView(node, view, getPos),
+        suggestion_note: (node, view, getPos) => new SuggestionNoteView(node, view, getPos, userId, userNickname, userRole === "author"),
         math_inline: isPreview
           ? (node: PMNode) => new MathInlinePreviewView(node)
           : (node, view, getPos) => new MathInlineView(node, view, getPos),

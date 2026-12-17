@@ -214,7 +214,7 @@ export interface Collaborator {
   user_id: number;
   nickname: string;
   role: "editor" | "co_author";
-  source: "invite" | "link";
+  source: "invite" | "link" | "project";
   invited_at: string;
   accepted: boolean;
 }

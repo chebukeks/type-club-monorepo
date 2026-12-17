@@ -1,3 +1,4 @@
+import { handleSendKey } from '@type-club/editor'
 import { useState, useEffect, useRef } from "react";
 import { MessageCircleMore, X } from "lucide-react";
 import { useLanguage } from "../context/LanguageContext";
@@ -32,9 +33,8 @@ export default function AddNoteModal({ isOpen, onClose, onSubmit }: AddNoteModal
     if (e.key === "Escape") {
       e.preventDefault();
       onClose();
-    } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey || !e.shiftKey)) {
-      e.preventDefault();
-      handleSubmit();
+    } else {
+      handleSendKey(e.nativeEvent, handleSubmit);
     }
   };
 
@@ -71,8 +71,8 @@ export default function AddNoteModal({ isOpen, onClose, onSubmit }: AddNoteModal
             onChange={(e) => setText(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={t('suggestion.addNotePlaceholder')}
-            rows={3}
-            className="w-full bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 rounded-xl p-3 text-sm text-gray-900 dark:text-gray-100 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all resize-none placeholder-gray-400"
+            rows={6}
+            className="w-full bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 rounded-xl p-3 text-sm text-gray-900 dark:text-gray-100 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all resize-y placeholder-gray-400"
           />
         </div>
 

@@ -21,6 +21,10 @@ export default function TableOfContents({
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
   const [activePos, setActivePos] = useState<number | null>(null);
+  useEffect(() => {
+    const current = toc.find(item => item.active)
+    if (current) setActivePos(current.pos)
+  }, [toc])
   const [mounted, setMounted] = useState(false);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [toolbarPopupOpen, setToolbarPopupOpen] = useState(false);
@@ -63,7 +67,7 @@ export default function TableOfContents({
 
   useEffect(() => {
     if (hasToc && activePos === null) {
-      setActivePos(toc[0].pos);
+      setActivePos((toc.find(item => item.active) ?? toc[0]).pos);
     } else if (showSuggestions && activePos === null) {
       setActivePos(suggestions[0].pos);
     }

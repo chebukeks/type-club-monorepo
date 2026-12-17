@@ -102,6 +102,7 @@ export const suggestionNoteNode: NodeSpec = {
     sugAuthorId: { default: 0 },
     sugAuthorName: { default: "" },
     sugColor: { default: "#f59e0b" },
+    replies: { default: "" },
     noteText: { default: "" },
     sugCreatedAt: { default: "" },
   },
@@ -114,6 +115,7 @@ export const suggestionNoteNode: NodeSpec = {
           sugAuthorId: Number(dom.getAttribute("data-sug-author-id")) || 0,
           sugAuthorName: dom.getAttribute("data-sug-author-name") || "",
           sugColor: dom.style.getPropertyValue("--sug-color") || "#f59e0b",
+          replies: dom.getAttribute("data-replies") || "",
           noteText: dom.getAttribute("data-note-text") || dom.getAttribute("data-sug-note-text") || "",
           sugCreatedAt: dom.getAttribute("data-sug-created-at") || "",
         };
@@ -129,6 +131,7 @@ export const suggestionNoteNode: NodeSpec = {
         "data-sug-author-id": String(node.attrs.sugAuthorId),
         "data-sug-author-name": node.attrs.sugAuthorName,
         "data-sug-created-at": node.attrs.sugCreatedAt,
+        "data-replies": node.attrs.replies,
         "data-note-text": node.attrs.noteText,
         style: `--sug-color: ${node.attrs.sugColor}`,
         title: `${node.attrs.sugAuthorName}: ${node.attrs.noteText}`,

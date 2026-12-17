@@ -2,7 +2,7 @@
  * TabBar.tsx — Панель вкладок открытых файлов.
  * Поддерживает Drag & Drop для изменения порядка (#35).
  */
-import { useState, useRef } from 'react'
+import { useState, useRef, useLayoutEffect } from 'react'
 import { useEditor } from '../context/EditorContext'
 
 export function TabBar() {
@@ -10,6 +10,17 @@ export function TabBar() {
   const [dragIndex, setDragIndex] = useState<number | null>(null)
   const [dropIndex, setDropIndex] = useState<number | null>(null)
   const dragNodeRef = useRef<HTMLDivElement | null>(null)
+
+  const strip = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const row = strip.current
+    if (!row) return
+    const reveal = () => row.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    reveal()
+    const observer = new ResizeObserver(reveal)
+    observer.observe(row)
+    return () => observer.disconnect()
+  }, [state.activeTabId, state.tabs.length])
 
   if (state.tabs.length === 0) return null
 
@@ -47,7 +58,9 @@ export function TabBar() {
   }
 
   return (
-    <div className="workspace-tabs flex items-center h-[36px] overflow-x-auto select-none" style={{ paddingLeft: '10px', paddingRight: '10px', gap: '6px' }}>
+    <div ref={strip} onWheel={event => {
+      if (!event.ctrlKey && !event.deltaX && !event.shiftKey) event.currentTarget.scrollLeft += event.deltaY
+    }} className="workspace-tabs flex items-center h-[36px] overflow-x-auto overflow-y-hidden shrink-0 select-none" style={{ paddingLeft: '10px', paddingRight: '10px', gap: '6px' }}>
       {state.tabs.map((tab, index) => {
         const isActive = tab.id === state.activeTabId
         const isDropTarget = dropIndex === index && dragIndex !== null && dragIndex !== index
@@ -71,14 +84,14 @@ export function TabBar() {
                 closeTab(tab.id)
               }
             }}
-            className={`workspace-tab group flex items-center cursor-pointer transition-colors min-w-0 max-w-[220px] rounded-lg font-medium ${
+            className={`workspace-tab group flex items-center cursor-pointer transition-colors min-w-[156px] max-w-[220px] rounded-lg font-medium ${
               isActive
                 ? 'bg-[var(--bg-base)] text-[var(--text-primary)] shadow-xs border border-[var(--border-default)]'
                 : 'text-[var(--text-dim)] hover:text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] border border-transparent'
             }`}
             style={{
-              paddingTop: '5px',
-              paddingBottom: '5px',
+              height: 'min(30px, 100%)',
+              paddingBlock: '2px',
               paddingLeft: '14px',
               paddingRight: '10px',
               gap: '7px',

@@ -10,6 +10,37 @@ export function tocPlugin(onUpdate: (toc: TocItem[], suggestions: SuggestionItem
     view(editorView) {
       let timer: ReturnType<typeof setTimeout> | null = null
 
+      let frame = 0
+      let headings: TocItem[] = []
+      let suggestions: SuggestionItem[] = []
+      let active = -1
+      const measure = () => {
+        frame = 0
+        if (!headings.length || timer || editorView.isDestroyed) return
+        let parent = editorView.dom.parentElement
+        while (parent && (parent.scrollHeight <= parent.clientHeight ||
+          !/(auto|scroll)/.test(getComputedStyle(parent).overflowY))) parent = parent.parentElement
+        const scroller = parent ?? document.scrollingElement!
+        const top = parent?.getBoundingClientRect().top ?? 0
+        const threshold = Math.max(0, top) + Math.min(140, scroller.clientHeight * 0.25)
+        const atEnd = scroller.scrollTop > 0 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2
+        let index = 0
+        for (let i = 0; i < headings.length; i++) {
+          const el = editorView.nodeDOM(headings[i].pos)
+          if (!(el instanceof HTMLElement) || !el.getClientRects().length) continue
+          if (!atEnd && el.getBoundingClientRect().top > threshold) break
+          index = i
+        }
+        if (index === active) return
+        active = index
+        onUpdate(headings.map((item, i) => ({ ...item, active: i === active })), suggestions)
+      }
+      const schedule = () => { if (!frame) frame = requestAnimationFrame(measure) }
+      window.addEventListener('scroll', schedule, true)
+      window.addEventListener('resize', schedule)
+      const observer = new ResizeObserver(schedule)
+      observer.observe(editorView.dom)
+
       const scanToc = (view: any) => {
         const tempToc: TocItem[] = []
         const tempSuggestions: SuggestionItem[] = []
@@ -91,7 +122,12 @@ export function tocPlugin(onUpdate: (toc: TocItem[], suggestions: SuggestionItem
         })
 
         pushGroup()
-        onUpdate(tempToc, tempSuggestions)
+        timer = null
+        headings = tempToc
+        suggestions = tempSuggestions
+        active = -1
+        if (headings.length) schedule()
+        else onUpdate(headings, suggestions)
       }
 
       // Initial scan
@@ -107,6 +143,10 @@ export function tocPlugin(onUpdate: (toc: TocItem[], suggestions: SuggestionItem
           }
         },
         destroy() {
+          window.removeEventListener('scroll', schedule, true)
+          window.removeEventListener('resize', schedule)
+          observer.disconnect()
+          cancelAnimationFrame(frame)
           if (timer) clearTimeout(timer)
         },
       }

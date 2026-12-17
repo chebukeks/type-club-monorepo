@@ -14,6 +14,7 @@ export interface FileEntry {
 
 /** Элемент оглавления (TOC) документа */
 export interface TocItem {
+  active?: boolean
   id: string;
   text: string;
   level: number;

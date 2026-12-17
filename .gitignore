@@ -63,3 +63,6 @@ uploads/
 backend/uploads/
 
 tests/
+!backend/tests/
+backend/tests/*
+!backend/tests/test_projects.py

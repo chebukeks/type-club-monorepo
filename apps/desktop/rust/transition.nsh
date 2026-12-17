@@ -1,6 +1,11 @@
 ; Included only in the Windows replacement package, never in Preview.
 !macro customPageAfterChangeDir
+  ; Suppress automatic creation only in the installer. Keep uninstall cleanup.
+  !ifndef DO_NOT_CREATE_DESKTOP_SHORTCUT
+    !define DO_NOT_CREATE_DESKTOP_SHORTCUT
+  !endif
   Var importElectron
+  Var existingInstall
   Function RecordImport
     ${If} $importElectron == 1
       WriteRegStr HKCU "${INSTALL_REGISTRY_KEY}" "ImportElectronVersion" "${VERSION}"
@@ -10,7 +15,43 @@
   FunctionEnd
 !macroend
 
+!macro customFinishPage
+  Function CreateDesktopLink
+    ${IfNot} ${isUpdated}
+    ${AndIfNot} ${isNoDesktopShortcut}
+    ${AndIf} $existingInstall != 1
+      CreateShortCut "$newDesktopLink" "$appExe" "" "$appExe" 0 "" "" "${APP_DESCRIPTION}"
+      WinShell::SetLnkAUMI "$newDesktopLink" "${APP_ID}"
+    ${EndIf}
+  FunctionEnd
+  Function StartApp
+    ${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" ""
+  FunctionEnd
+  !define MUI_FINISHPAGE_RUN
+  !define MUI_FINISHPAGE_RUN_FUNCTION StartApp
+  !define MUI_FINISHPAGE_SHOWREADME
+  !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
+  !define MUI_FINISHPAGE_SHOWREADME_TEXT "Create a desktop shortcut"
+  !define MUI_FINISHPAGE_SHOWREADME_FUNCTION CreateDesktopLink
+  !define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishOptions
+  !insertmacro MUI_PAGE_FINISH
+  Function FinishOptions
+    ${If} $LANGUAGE == 1049
+      SendMessage $mui.FinishPage.ShowReadme ${WM_SETTEXT} 0 "STR:Создать ярлык на рабочем столе"
+    ${EndIf}
+    ${If} $existingInstall == 1
+      ShowWindow $mui.FinishPage.ShowReadme ${SW_HIDE}
+    ${EndIf}
+  FunctionEnd
+!macroend
+
 !macro customInit
+  ReadRegStr $0 HKCU "${INSTALL_REGISTRY_KEY}" "InstallLocation"
+  ReadRegStr $1 HKLM "${INSTALL_REGISTRY_KEY}" "InstallLocation"
+  ${If} $0 != ""
+  ${OrIf} $1 != ""
+    StrCpy $existingInstall 1
+  ${EndIf}
   ${If} ${isUpdated}
     ; Electron releases before the transition only pass --updated.
     SetSilent silent

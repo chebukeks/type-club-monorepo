@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { ArticleListItem, articlesApi } from "../api";
 import { useLanguage } from "../context/LanguageContext";
-import { Eye, MessageCircle } from "lucide-react";
+import { Eye, Heart, MessageCircle } from "lucide-react";
 
 interface Props {
   article: ArticleListItem;
@@ -46,7 +46,7 @@ export default function ArticleCard({ article, isModerator, onModerate }: Props)
       <div className="flex items-center gap-2 text-sm text-gray-500 mb-3">
         <span>{t('articles.byAuthor', { author: article.author_nickname })}</span>
         <span>·</span>
-        <span>{new Date(article.updated_at).toLocaleDateString()}</span>
+        <span>{new Date(article.published_at ?? article.updated_at).toLocaleDateString()}</span>
         {article.access_state !== "public" && (
           <>
             <span>·</span>
@@ -64,6 +64,10 @@ export default function ArticleCard({ article, isModerator, onModerate }: Props)
         <span className="flex items-center gap-1">
           <Eye size={13} />
           {article.view_count ?? 0}
+        </span>
+        <span className="flex items-center gap-1">
+          <Heart size={13} />
+          {article.like_count ?? 0}
         </span>
         <span className="flex items-center gap-1">
           <MessageCircle size={13} />
