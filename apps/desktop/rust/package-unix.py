@@ -94,7 +94,8 @@ def main():
             "shortDescription": package["description"],
             "homepage": package["homepage"],
             "targets": ["app", "dmg"] if mac else ["deb", "rpm", "appimage"],
-            "icon": ["../build/icon.icns"] if mac else ["../build/icons/icon.png"],
+            # Tauri embeds the window PNG even when the app bundle uses ICNS.
+            "icon": ["../build/icons/icon.png"],
             "resources": None,
             "fileAssociations": [{"ext": ["md", "markdown"], "name": "Markdown",
                                   "mimeType": "text/markdown", "role": "Editor"}],
@@ -103,6 +104,7 @@ def main():
     target = []
     directory = ROOT / "src-tauri/target"
     if mac:
+        config["bundle"]["icon"].insert(0, "../build/icon.icns")
         config["bundle"]["macOS"] = {"minimumSystemVersion": "11.0"}
         cpu = "aarch64" if arch == "arm64" else "x86_64"
         triple = f"{cpu}-apple-darwin"
