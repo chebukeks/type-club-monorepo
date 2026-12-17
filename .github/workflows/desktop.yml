@@ -94,21 +94,18 @@ jobs:
         if: matrix.target == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libopenjp2-tools rpm xz-utils
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev libdbus-1-dev libayatana-appindicator3-dev patchelf rpm libfuse2t64
 
       - run: npm ci --registry=https://registry.npmjs.org/
-      - run: npm exec -w apps/desktop -- tsc
-      - run: npm exec -w apps/desktop -- vite build
+      - run: npm run tauri:ui -w apps/desktop
 
-      - name: Package portable Electron ZIP and installed Rust client
+      - name: Package portable and installed Rust clients
         if: matrix.target == 'win'
         working-directory: apps/desktop
         env:
           VERSION: ${{ needs.validate.outputs.version }}
           RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-gnu
         run: |
-          npm exec -- electron-builder --win zip --x64 --publish never
-          if ($LASTEXITCODE) { exit 1 }
           rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --force-non-host
           if ($LASTEXITCODE) { exit 1 }
           if (!(Get-Command gcc -ErrorAction SilentlyContinue)) {
@@ -116,15 +113,8 @@ jobs:
             if ($LASTEXITCODE) { exit 1 }
           }
           if ((gcc -dumpmachine) -notmatch '^x86_64-w64-mingw32') { throw 'Expected MinGW x64' }
-          ./rust/build-transition.ps1 -Version $env:VERSION
-          node rust/package-transition.cjs $env:VERSION
-          if ($LASTEXITCODE) { exit 1 }
-          $name = "TypeClub-Windows-$env:VERSION.exe"
-          Copy-Item "src-tauri/target/release/transition/$env:VERSION/$name" "release/$env:VERSION/$name"
-
-      - name: Install target dependencies for Apple Silicon after building the UI
-        if: matrix.target == 'mac' && matrix.arch == 'arm64' && runner.arch == 'X64'
-        run: npm ci --cpu=arm64 --ignore-scripts --registry=https://registry.npmjs.org/
+          ./rust/package-windows.ps1 -Version $env:VERSION
+          ./rust/check-portable.ps1 -Version $env:VERSION
 
       - name: Package macOS
         if: matrix.target == 'mac'
@@ -138,33 +128,16 @@ jobs:
           if [[ -n "$CSC_LINK$CSC_KEY_PASSWORD$APPLE_ID$APPLE_APP_SPECIFIC_PASSWORD$APPLE_TEAM_ID" ]]; then
             : "${CSC_LINK:?Missing signing certificate}" "${CSC_KEY_PASSWORD:?Missing certificate password}"
             : "${APPLE_ID:?Missing Apple ID}" "${APPLE_APP_SPECIFIC_PASSWORD:?Missing notarization password}" "${APPLE_TEAM_ID:?Missing Apple team ID}"
-            export CSC_IDENTITY_AUTO_DISCOVERY=true
-            npm exec -w apps/desktop -- electron-builder --mac --${{ matrix.arch }} --publish never -c.forceCodeSigning=true
+            export APPLE_CERTIFICATE="$CSC_LINK" APPLE_CERTIFICATE_PASSWORD="$CSC_KEY_PASSWORD"
+            export APPLE_PASSWORD="$APPLE_APP_SPECIFIC_PASSWORD"
           else
-            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
-            npm exec -w apps/desktop -- electron-builder --mac --${{ matrix.arch }} --publish never
+            unset APPLE_ID APPLE_TEAM_ID
           fi
-
-      - name: Verify Apple Silicon executable and native modules
-        if: matrix.target == 'mac' && matrix.arch == 'arm64'
-        env:
-          VERSION: ${{ needs.validate.outputs.version }}
-        run: |
-          app="apps/desktop/release/$VERSION/mac-arm64/TypeClub.app/Contents"
-          lipo "$app/MacOS/TypeClub" -verify_arch arm64
-          lipo "$app/Frameworks/Electron Framework.framework/Electron Framework" -verify_arch arm64
-          modules="$app/Resources/app.asar.unpacked"
-          test -n "$(find "$modules" -name 'skia.darwin-arm64.node' -print)"
-          while IFS= read -r -d '' module; do
-            lipo "$module" -verify_arch arm64
-          done < <(find "$modules" -type f -name '*.node' -print0)
+          python3 apps/desktop/rust/package-unix.py --arch ${{ matrix.arch }}
 
       - name: Package Linux
         if: matrix.target == 'linux'
-        run: >-
-          npm exec -w apps/desktop -- electron-builder --linux AppImage deb rpm
-          --${{ matrix.arch }} --publish never
-          '-c.linux.artifactName=${productName}-Linux-${version}-${arch}.${ext}'
+        run: python3 apps/desktop/rust/package-unix.py --arch ${{ matrix.arch }}
 
       - name: Upload desktop packages
         uses: actions/upload-artifact@v7
@@ -225,7 +198,7 @@ jobs:
           RELEASE_TAG: ${{ needs.validate.outputs.tag }}
         run: bash apps/desktop/sign-release.sh verify "$RELEASE_TAG" release-assets
 
-      - name: Sign Windows installer and verify site mirror
+      - name: Sign desktop updates and verify site mirror
         if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
           RELEASE_TAG: ${{ needs.validate.outputs.tag }}

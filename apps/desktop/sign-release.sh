@@ -32,7 +32,9 @@ PY
         ;;
     *) exit 2 ;;
 esac
-"$signer" signer sign -f "$work/key" --app-version "$version" "$installer" >/dev/null
+for package in "$installer" "$assets/TypeClub-Windows-$version.zip" "$assets"/*.AppImage "$assets"/*.dmg; do
+    "$signer" signer sign -f "$work/key" --app-version "$version" "$package" >/dev/null
+done
 rm -f -- "$work/key"
 python3 "$tools/release_tools.py" sync "$tag" "$work/site" --assets "$assets"
 cmp "$assets/latest.json" "$work/site/latest.json"

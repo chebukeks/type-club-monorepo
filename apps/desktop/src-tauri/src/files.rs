@@ -26,6 +26,7 @@ pub struct Workspace {
     files: HashSet<PathBuf>,
     folders: HashSet<PathBuf>,
     pub startup: Vec<PathBuf>,
+    pub started: bool,
 }
 
 fn denied() -> io::Error {

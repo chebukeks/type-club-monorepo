@@ -3,7 +3,7 @@
 A modern Markdown editing platform — WYSIWYG editor, desktop app, web publishing, and real-time collaboration in one monorepo.
 
 - **Editor** — ProseMirror-based WYSIWYG with seamless mode, mobile-first companion toolbar with LaTeX formula tools, interactive tables with DnD, built-in spellcheck, fullscreen image & Mermaid diagram lightbox with pan/zoom, focus modes, suggestion mode, and interactive ToC
-- **Desktop** — Electron app with offline spellchecking, customizable day/night themes, local file system access, relative link resolution, image context menus, and publishing to type-club.ru
+- **Desktop** — Rust/Tauri app with offline spellchecking, customizable day/night themes, local file system access, relative link resolution, image context menus, and publishing to type-club.ru
 - **Web** — React SPA with JWT auth, responsive mobile editing with virtual keyboard viewport synchronization, camera & gallery image insertion, article management, role-based access (author / co-author / advisor), and collaborative editing
 - **Backend** — FastAPI + PostgreSQL with secure image upload & auto-cleanup, collaboration API & slug generation
 - **Collab server** — Yjs CRDT-based WebSocket server for real-time multi-cursor editing
@@ -13,7 +13,7 @@ A modern Markdown editing platform — WYSIWYG editor, desktop app, web publishi
 ```text
 ├── apps/
 │   ├── web/            # React SPA (Tailwind CSS v4, Vite)
-│   └── desktop/        # Electron desktop app (TypeScript, Vite)
+│   └── desktop/        # Tauri desktop app (Rust, React, Vite)
 ├── packages/
 │   └── editor/         # Core ProseMirror WYSIWYG editor package (@type-club/editor)
 ├── backend/            # FastAPI REST API (SQLAlchemy async, PostgreSQL)
@@ -23,6 +23,8 @@ A modern Markdown editing platform — WYSIWYG editor, desktop app, web publishi
 ```
 
 ## Quick start
+
+Desktop builds require stable Rust and the system WebView. See the [desktop build instructions](apps/desktop/rust/README.md) for platform dependencies.
 
 ```bash
 git clone https://github.com/chebukeks/type-club-monorepo.git
@@ -72,7 +74,7 @@ python -m app.main
 | Service | URL / Port | Description |
 |---|---|---|
 | **Web Frontend** | `http://localhost:5173` | React SPA |
-| **Desktop Dev** | `http://localhost:5174` | Electron Vite dev server |
+| **Desktop Dev** | Native window | Tauri with bundled UI |
 | **Backend API** | `http://localhost:8000` | FastAPI REST API (`/api/docs` in dev) |
 | **Collab Server** | `ws://localhost:8001/collab` | Yjs WebSocket server |
 | **Mailpit** | `http://localhost:8025` | Local email capture web UI |

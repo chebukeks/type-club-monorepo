@@ -2,6 +2,8 @@ use crate::Response;
 use serde_json::{Value, json};
 use std::sync::Mutex;
 use std::time::Duration;
+#[cfg(target_os = "macos")]
+use tauri::Manager;
 use tauri::{AppHandle, Emitter, State, Url};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
@@ -35,7 +37,7 @@ pub fn stable(app: &AppHandle) -> bool {
 }
 
 fn endpoint(app: &AppHandle) -> Url {
-    let url = if stable(app) {
+    let url = if stable(app) || crate::profile::portable(app) || cfg!(unix) {
         format!("{}rust/latest.json", distribution::DOWNLOADS)
     } else {
         format!("{CHANNEL}latest.json")
@@ -57,30 +59,88 @@ fn valid_package(url: &Url, version: &str, stable: bool) -> bool {
     }
 }
 
+fn target(app: &AppHandle) -> (&'static str, &'static str) {
+    if crate::profile::portable(app) {
+        ("portable-x86_64", "portable")
+    } else if cfg!(target_os = "linux") {
+        let kind = if std::env::var_os("APPIMAGE").is_some() {
+            "appimage"
+        } else {
+            "linux-package"
+        };
+        (
+            if cfg!(target_arch = "aarch64") {
+                "linux-aarch64"
+            } else {
+                "linux-x86_64"
+            },
+            kind,
+        )
+    } else if cfg!(target_os = "macos") {
+        (
+            if cfg!(target_arch = "aarch64") {
+                "darwin-aarch64"
+            } else {
+                "darwin-x86_64"
+            },
+            "dmg",
+        )
+    } else {
+        ("windows-x86_64", "installer")
+    }
+}
+
+fn matches_target(url: &Url, version: &str, target: &str, stable: bool) -> bool {
+    let name = match target {
+        "windows-x86_64" => return valid_package(url, version, stable),
+        "portable-x86_64" => format!("TypeClub-Windows-{version}.zip"),
+        "linux-x86_64" => format!("TypeClub-Linux-{version}-x86_64.AppImage"),
+        "linux-aarch64" => format!("TypeClub-Linux-{version}-arm64.AppImage"),
+        "darwin-x86_64" => format!("TypeClub-Mac-{version}-x64.dmg"),
+        "darwin-aarch64" => format!("TypeClub-Mac-{version}-arm64.dmg"),
+        _ => return false,
+    };
+    url.as_str() == format!("{}{name}", distribution::DOWNLOADS)
+}
+
 #[tauri::command]
 pub async fn check_update(app: AppHandle, state: State<'_, Pending>) -> Response<Value> {
+    let (platform, kind) = target(&app);
     let updater = app
         .updater_builder()
+        .target(platform)
         .endpoints(vec![endpoint(&app)])
         .and_then(|b| b.timeout(Duration::from_secs(15)).build())
         .map_err(|e| e.to_string())?;
     let offer = updater.check().await.map_err(|e| e.to_string())?;
     let current = app.package_info().version.to_string();
-    let info = match offer.as_ref() {
+    let mut info = match offer.as_ref() {
         None => json!({"currentVersion":current,"latestVersion":current,"updateAvailable":false}),
         Some(update) => {
-            if !valid_package(&update.download_url, &update.version, stable(&app))
-                || update.signature.is_empty()
+            if !matches_target(
+                &update.download_url,
+                &update.version,
+                platform,
+                stable(&app),
+            ) || update.signature.is_empty()
             {
                 return Err("Invalid update package".into());
             }
             json!({"currentVersion":current,"latestVersion":update.version,"updateAvailable":true,
-                "installType":"installer","downloadUrl":update.download_url.as_str(),
-                "fileInfo":{"file":update.version,"size":update.raw_json["size"].as_u64().unwrap_or(0)},
+                "installType":kind,"downloadUrl":update.download_url.as_str(),
+                "fileInfo":{"file":update.version,"size":update.raw_json["sizes"][platform].as_u64().or_else(|| update.raw_json["size"].as_u64()).unwrap_or(0)},
                 "releaseNotes":update.body.as_deref().unwrap_or("").lines().collect::<Vec<_>>()})
         }
     };
-    *state.offer.lock().unwrap() = offer;
+    if kind == "linux-package" {
+        // Distribution packages are updated through the system package manager.
+        info["downloadUrl"] = Value::Null;
+        info["fileInfo"] = Value::Null;
+        info["downloadsPageUrl"] = json!("https://type-club.ru/download");
+        *state.offer.lock().unwrap() = None;
+    } else {
+        *state.offer.lock().unwrap() = offer;
+    }
     Ok(info)
 }
 
@@ -161,8 +221,6 @@ pub async fn install_update(
     state: State<'_, Pending>,
     version: String,
 ) -> Response<()> {
-    #[cfg(windows)]
-    let scope = running_scope(&app)?;
     let (update, bytes) = state
         .verified
         .lock()
@@ -170,10 +228,80 @@ pub async fn install_update(
         .take_if(|(u, _)| u.version == version)
         .ok_or("Missing verified update")?;
     #[cfg(windows)]
-    let update = scoped_update(&app, update.raw_json, scope)?;
-    #[cfg(not(windows))]
-    let _ = app;
-    update.install(bytes).map_err(|e| e.to_string())
+    {
+        if crate::profile::portable(&app) {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            replace_portable(&exe, &bytes).map_err(|e| e.to_string())?;
+            app.restart();
+        }
+        let update = scoped_update(&app, update.raw_json, running_scope(&app)?)?;
+        update.install(bytes).map_err(|e| e.to_string())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if target(&app).1 != "appimage" {
+            return Err("Not running an AppImage".into());
+        }
+        update.install(bytes).map_err(|e| e.to_string())?;
+        app.restart()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::io::Write;
+        let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let mut file = tempfile::NamedTempFile::new_in(&dir).map_err(|e| e.to_string())?;
+        file.write_all(&bytes).map_err(|e| e.to_string())?;
+        let path = dir.join(format!("TypeClub-{}.dmg", update.version));
+        file.persist(&path).map_err(|e| e.to_string())?;
+        let status = std::process::Command::new("open")
+            .arg(path)
+            .status()
+            .map_err(|e| e.to_string())?;
+        if !status.success() {
+            return Err("Cannot open DMG".into());
+        }
+        app.exit(0);
+        Ok(())
+    }
+}
+
+// The signed ZIP contains only the executable and WebView loader. Stage both
+// before replacing anything and leave the portable Data directory untouched.
+#[cfg(any(windows, test))]
+fn replace_portable(exe: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::{fs, io};
+    let root = exe.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let temp = tempfile::tempdir_in(root)?;
+    let mut archive = zip::ZipArchive::new(io::Cursor::new(bytes))?;
+    let loader = "WebView2Loader.dll";
+    for name in ["TypeClub.exe", loader] {
+        let mut file = archive.by_name(name)?;
+        if file.size() == 0 || file.size() > 512 * 1024 * 1024 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        io::copy(&mut file, &mut fs::File::create(temp.path().join(name))?)?;
+    }
+    let old = temp.path().join("previous.exe");
+    let dll = root.join(loader);
+    let previous = temp.path().join("previous.dll");
+    let new_dll = temp.path().join(loader);
+    let changed = fs::read(&dll)? != fs::read(&new_dll)?;
+    fs::rename(exe, &old)?;
+    let result = (|| {
+        if changed {
+            fs::rename(&dll, &previous)?;
+            fs::rename(new_dll, &dll)?;
+        }
+        fs::rename(temp.path().join("TypeClub.exe"), exe)
+    })();
+    if result.is_err() {
+        if previous.exists() {
+            fs::rename(previous, dll)?;
+        }
+        fs::rename(old, exe)?;
+    }
+    result
 }
 
 #[cfg(windows)]
@@ -311,6 +439,66 @@ mod tests {
             );
         });
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn portable_update_preserves_data_and_rejects_incomplete_packages() {
+        use std::{
+            fs,
+            io::{Cursor, Write},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("TypeClub.exe");
+        let dll = dir.path().join("WebView2Loader.dll");
+        let data = dir.path().join("Data");
+        fs::create_dir(&data).unwrap();
+        fs::write(data.join("note.md"), "user").unwrap();
+        fs::write(&exe, "old").unwrap();
+        fs::write(&dll, "old loader").unwrap();
+        for complete in [false, true] {
+            let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            zip.start_file("TypeClub.exe", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(b"new").unwrap();
+            if complete {
+                zip.start_file(
+                    "WebView2Loader.dll",
+                    zip::write::SimpleFileOptions::default(),
+                )
+                .unwrap();
+                zip.write_all(b"new loader").unwrap();
+            }
+            let bytes = zip.finish().unwrap().into_inner();
+            assert_eq!(replace_portable(&exe, &bytes).is_ok(), complete);
+            assert_eq!(
+                fs::read_to_string(&exe).unwrap(),
+                if complete { "new" } else { "old" }
+            );
+            assert_eq!(
+                fs::read_to_string(&dll).unwrap(),
+                if complete { "new loader" } else { "old loader" }
+            );
+            assert_eq!(fs::read(data.join("note.md")).unwrap(), b"user");
+        }
+    }
+
+    #[test]
+    fn updates_cannot_cross_architectures_or_package_types() {
+        let cases = [
+            ("windows-x86_64", "Windows-1.0.0.exe"),
+            ("portable-x86_64", "Windows-1.0.0.zip"),
+            ("linux-x86_64", "Linux-1.0.0-x86_64.AppImage"),
+            ("linux-aarch64", "Linux-1.0.0-arm64.AppImage"),
+            ("darwin-x86_64", "Mac-1.0.0-x64.dmg"),
+            ("darwin-aarch64", "Mac-1.0.0-arm64.dmg"),
+        ];
+        for (target, _) in cases {
+            for (other, name) in cases {
+                let url =
+                    Url::parse(&format!("{}TypeClub-{name}", distribution::DOWNLOADS)).unwrap();
+                assert_eq!(matches_target(&url, "1.0.0", target, true), target == other);
+            }
+        }
     }
 
     #[test]

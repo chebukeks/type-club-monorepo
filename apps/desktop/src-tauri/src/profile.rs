@@ -10,6 +10,23 @@ use std::{
 };
 use tauri::Manager;
 
+pub fn portable(app: &tauri::AppHandle) -> bool {
+    cfg!(windows) && app.config().identifier == "ru.type-club.desktop.portable"
+}
+
+pub fn data_dir(app: &tauri::AppHandle) -> Response<std::path::PathBuf> {
+    if portable(app) {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let dir = exe
+            .parent()
+            .ok_or("Missing application directory")?
+            .join("Data");
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        return Ok(dir);
+    }
+    app.path().app_local_data_dir().map_err(|e| e.to_string())
+}
+
 pub fn installer_requested_import(app: &tauri::AppHandle) -> bool {
     #[cfg(windows)]
     if crate::updates::stable(app) {
@@ -147,10 +164,7 @@ pub async fn import_electron_profile(
     .await
     .map_err(|e| e.to_string())??;
     if let Some(history) = history {
-        let path = paths
-            .app_local_data_dir()
-            .map_err(|e| e.to_string())?
-            .join("history.json");
+        let path = data_dir(window.app_handle())?.join("history.json");
         access(&state, |ws| {
             let mut next = ws.history.clone();
             next.merge(history);

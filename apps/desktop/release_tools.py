@@ -157,22 +157,43 @@ def download(tag, name, destination):
                     "--connect-timeout", "15", "--max-time", "600", "--output", str(destination), url], check=True)
 
 
-def rust_manifest(manifest, installer, signature):
+def update_targets(manifest):
+    platforms = manifest["platforms"]
+    yield "windows-x86_64", platforms["windows"]["installer"]
+    yield "portable-x86_64", platforms["windows"]["portable"]
+    for arch, cpu in (("x64", "x86_64"), ("arm64", "aarch64")):
+        yield f"linux-{cpu}", platforms["linux"]["architectures"][arch]["appimage"]
+        yield f"darwin-{cpu}", platforms["macos"]["architectures"][arch]["dmg"]
+
+
+def rust_manifest(manifest, tag, staging, destination, local_assets):
     version = manifest["version"]
-    if signature.stat().st_size > 8192:
-        raise ValueError("Invalid installer signature size")
-    subprocess.run(["node", str(ROOT / "apps/desktop/rust/verify-preview.mjs"), "--installer",
-                    version, str(installer), str(signature)], check=True)
-    entry = manifest["platforms"]["windows"]["installer"]
+    platforms = {}
+    sizes = {}
+    for target, entry in update_targets(manifest):
+        name = entry["file"]
+        signature = staging / (name + ".sig")
+        if local_assets is None:
+            download(tag, signature.name, signature)
+        else:
+            shutil.copyfile(local_assets / signature.name, signature)
+        if signature.stat().st_size > 8192:
+            raise ValueError("Invalid package signature size")
+        package = staging / name if (staging / name).exists() else destination / name
+        subprocess.run(["node", str(ROOT / "apps/desktop/rust/verify-preview.mjs"), "--installer",
+                        version, str(package), str(signature)], check=True)
+        platforms[target] = {
+            "url": "https://type-club.ru/downloads/" + name,
+            "signature": signature.read_text(encoding="ascii").strip(),
+        }
+        sizes[target] = entry["size"]
     return {
         "version": version,
         "pub_date": manifest["releaseDate"] + "T00:00:00Z",
         "notes": "\n".join(manifest["releaseNotes"]),
-        "size": entry["size"],
-        "platforms": {"windows-x86_64": {
-            "url": "https://type-club.ru/downloads/" + entry["file"],
-            "signature": signature.read_text(encoding="ascii").strip(),
-        }},
+        "size": sizes["windows-x86_64"],
+        "sizes": sizes,
+        "platforms": platforms,
     }
 
 
@@ -217,14 +238,7 @@ def sync(tag, destination, local_assets=None):
 
             rust_staged = staging / "rust.json"
             if version_number(version) >= RUST_FIRST:
-                exe = manifest["platforms"]["windows"]["installer"]["file"]
-                signature = staging / (exe + ".sig")
-                if local_assets is None:
-                    download(tag, signature.name, signature)
-                else:
-                    shutil.copyfile(local_assets / signature.name, signature)
-                installer = staging / exe if (staging / exe).exists() else destination / exe
-                write_json(rust_staged, rust_manifest(manifest, installer, signature))
+                write_json(rust_staged, rust_manifest(manifest, tag, staging, destination, local_assets))
                 rust_path.parent.mkdir(exist_ok=True)
 
             for name in files:

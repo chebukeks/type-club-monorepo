@@ -26,7 +26,7 @@ pub fn save(window: &WebviewWindow) {
     if window.label() != "main" || window.is_minimized().unwrap_or(true) {
         return;
     }
-    let Ok(dir) = window.path().app_local_data_dir() else {
+    let Ok(dir) = crate::profile::data_dir(window.app_handle()) else {
         return;
     };
     let mut state = load(&dir);

@@ -123,6 +123,39 @@ async function run() {
   await articlesApi.update(review.id, { access_state: 'public' })
     .then(() => check(false), e => check(e instanceof ApiError && e.status === 403))
   check((await articlesApi.get(review.id)).access_state === 'private')
+  step = 'project-create'
+  setToken(author.access_token, false)
+  const project = await api.post<{id: number}>('/projects', { name: 'Мир' })
+  const path = '/projects/' + project.id
+  const draft = await api.post<{id: number}>(path + '/articles', {
+    title: 'Порт', folder: 'Мир/Города', content: 'Берег',
+  })
+  await api.post(path + '/members', { nickname: second.nickname, role: 'co_author' })
+  step = 'project-invitation'
+  setToken(partner.access_token)
+  const invitations = await api.get<{id: number; accepted: boolean}[]>('/projects')
+  check(invitations.some(p => p.id === project.id && !p.accepted))
+  await api.get(path).then(() => check(false), e => check(e instanceof ApiError && e.status === 404))
+  await api.post(path + '/accept')
+  const detail = await api.get<{ articles: {id: number; folder: string}[] }>(path)
+  check(detail.articles.some(a => a.id === draft.id && a.folder === 'Мир/Города'))
+  step = 'project-permissions'
+  await articlesApi.update(draft.id, { access_state: 'public' })
+    .then(() => check(false), e => check(e instanceof ApiError && e.status === 403))
+  await api.post(path + '/messages', { body: 'Где порт?' })
+  type Message = { id: number; body: string; reply_to?: { text: string } }
+  step = 'project-reply'
+  setToken(author.access_token, false)
+  const [first] = await api.get<Message[]>(path + '/messages')
+  await api.post(path + '/messages', { body: 'На берегу.\nСеверном.', reply_to_id: first.id })
+  setToken(partner.access_token)
+  const [response] = await api.get<Message[]>(path + '/messages')
+  check(response.reply_to?.text === first.body && response.body.includes('\n'))
+  const { items } = await api.get<{ items: { type: string; link: string }[] }>('/notifications')
+  check(items.some(n => n.type === 'project_reply' && n.link === '/my-articles?chat=' + project.id + '&message=' + response.id))
+  step = 'project-leave'
+  await api.delete(path + '/members/' + second.id)
+  await api.get(path).then(() => check(false), e => check(e instanceof ApiError && e.status === 404))
   step = 'logout'
   await authApi.logout()
   await authApi.me().then(() => check(false), e => check(e instanceof ApiError && e.status === 401))

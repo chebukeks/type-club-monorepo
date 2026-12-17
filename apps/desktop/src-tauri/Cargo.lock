@@ -4733,9 +4733,13 @@ name = "type-club-tauri"
 version = "0.1.12"
 dependencies = [
  "base64 0.22.1",
+ "cc",
  "chrono",
  "dunce",
  "fst",
+ "futures-channel",
+ "gtk",
+ "lopdf",
  "notify",
  "pdf-extract",
  "regex",
@@ -4751,6 +4755,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "trash",
+ "webkit2gtk",
  "webview2-com",
  "windows",
  "windows-registry",

@@ -1,4 +1,4 @@
-"""Windows integration check. Run from apps/desktop after tauri:ui."""
+"""Windows and Linux integration check. Run from apps/desktop after tauri:ui."""
 import asyncio
 from contextlib import contextmanager
 import os
@@ -62,7 +62,7 @@ async def run(work, database):
         from app.auth import hash_password
         from app.database import engine, async_session
         from app.models import Base, User
-        from app.routers import articles, auth, images
+        from app.routers import articles, auth, images, projects, notifications
 
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
@@ -73,7 +73,7 @@ async def run(work, database):
             await db.commit()
 
         api = FastAPI()
-        for module in (auth, articles, images):
+        for module in (auth, articles, images, projects, notifications):
             api.include_router(module.router)
         server = uvicorn.Server(uvicorn.Config(api, log_level="warning", access_log=False))
         task = asyncio.create_task(server.serve(sockets=[http]))

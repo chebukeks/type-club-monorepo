@@ -1,4 +1,36 @@
-# Эксперимент с Rust в Type Club Desktop
+# Type Club Desktop на Rust и Tauri
+
+`npm run dev:desktop` собирает общий интерфейс React и запускает клиент Tauri.
+Для локального API используйте `npm run dev:desktop:local`. Старую оболочку
+для сравнения запускает `npm run dev:electron -w apps/desktop`.
+
+После `npm ci` из корня выполните `npm run build:desktop`. Готовые файлы
+появятся в `apps/desktop/release/<версия>`. Нужны Node.js 24 и стабильный Rust.
+
+| Платформа | Что установить | Пакеты |
+| --- | --- | --- |
+| Windows x64 | PowerShell 7, Rust GNU x64, MinGW x64, WebView2 | NSIS EXE, переносной ZIP |
+| Linux x64 и ARM64 | Python 3, WebKitGTK 4.1, librsvg и D-Bus с заголовками, patchelf, rpm | DEB, RPM, AppImage |
+| macOS Intel и Apple Silicon | Python 3, Xcode Command Line Tools, rustup | DMG, ZIP с приложением |
+
+На Windows выберите `stable-x86_64-pc-windows-gnu` через `RUSTUP_TOOLCHAIN`.
+В ZIP распакуйте оба файла в доступный для записи каталог. Профиль хранится
+в соседней папке `Data`. Для переноса настроек из старой оболочки доступен
+импорт в настройках. В Linux сборка CI идёт на целевой архитектуре. На macOS
+после `npm run tauri:ui -w apps/desktop` можно запустить
+`python3 apps/desktop/rust/package-unix.py --arch arm64` или выбрать `x64`. Обе архитектуры macOS собирает
+`npm run build:all -w apps/desktop`. На Windows и Linux эта команда
+собирает форматы для текущей архитектуры.
+
+Тесты из `apps/desktop` после сборки интерфейса выполняет
+`cargo test --locked --manifest-path src-tauri/Cargo.toml`. На Windows и Linux
+для проверки PDF в системном WebView добавьте `webview_pdf -- --ignored`.
+Для интеграционного сценария с локальными PostgreSQL, FastAPI и Yjs используйте
+`python rust/online/run.py`. Нужны зависимости backend, Docker и локальный образ
+`postgres:16-alpine`. Для сборки всех платформ и проверки подписей без публикации
+используйте workflow `Build Type Club Desktop` с `verify_release=true`.
+
+## История переноса и сравнение с Electron
 
 На первом этапе Electron отвечает за окна и IPC, React и общий редактор остаются без изменений.
 Чистые функции переносим по одной через N-API. Для каждой сохраняем реализацию TypeScript,

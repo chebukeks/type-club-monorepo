@@ -188,12 +188,7 @@ pub async fn set_history(
     key: String,
     value: Value,
 ) -> Response<()> {
-    use tauri::Manager;
-    let path = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|e| e.to_string())?
-        .join("history.json");
+    let path = crate::profile::data_dir(&app)?.join("history.json");
     access(&state, |ws| {
         let next = ws.history.update(ws, &key, value)?;
         persist(&path, &next)?;

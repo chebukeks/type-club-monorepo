@@ -44,7 +44,9 @@ async function prepare() {
   const size = options.pageSize === 'Letter' ? 'Letter' : 'A4'
   css.textContent = (source.head.querySelector('style')?.textContent ?? '') +
     '\n@page {size: ' + size + (options.landscape ? ' landscape' : ' portrait') +
-    (options.pageNumbers ? '; margin-bottom: 16mm; @bottom-center { content: counter(page); font: 10pt sans-serif; color: #555 }' : '') +
+    (options.pageNumbers ? '; margin-bottom: 16mm' : '') +
+    (options.pageNumbers && navigator.userAgent.includes('Windows')
+      ? '; @bottom-center { content: counter(page); font: 10pt sans-serif; color: #555 }' : '') +
     '} body { print-color-adjust: exact } .mermaid, tr, figure { break-inside: avoid }' +
     ' .mermaid svg { max-width: 100%; height: auto } thead { display: table-header-group }'
   document.head.append(css)

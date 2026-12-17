@@ -26,7 +26,7 @@ const settings: Record<string, unknown> = JSON.parse(localStorage.getItem('previ
 for (const key of historyKeys) delete settings[key]
 const messages = {
   ru: {
-    unavailable: 'Эта функция пока недоступна в версии Tauri.', failed: 'Не удалось выполнить операцию с файлом.',
+    failed: 'Не удалось выполнить операцию с файлом.',
     PDF_INVALID: 'Не удалось прочитать PDF. Проверьте, не повреждён ли файл и не защищён ли он паролем.',
     PDF_NO_TEXT: 'В PDF не найден текст. Для сканов требуется распознавание текста.',
     PDF_BUSY: 'Дождитесь завершения предыдущего экспорта PDF.',
@@ -37,7 +37,7 @@ const messages = {
     DOCX_LIMIT: 'Размер XML или встроенных изображений в DOCX превышает 32 МиБ.',
   },
   en: {
-    unavailable: 'This feature is not available in the Tauri preview yet.', failed: 'The file operation failed.',
+    failed: 'The file operation failed.',
     PDF_INVALID: 'Cannot read this PDF. Check for file damage or password protection.',
     PDF_NO_TEXT: 'No text found in this PDF. Scanned pages require text recognition.',
     PDF_BUSY: 'Wait for the previous PDF export to finish.',
@@ -49,10 +49,6 @@ const messages = {
   },
 }
 const message = (key: keyof typeof messages.ru) => messages[settings.language === 'ru' ? 'ru' : 'en'][key]
-function unsupported(): false {
-  window.alert(message('unavailable'))
-  return false
-}
 async function file<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   try {
     return await invoke<T>(command, args)
@@ -265,9 +261,7 @@ const api: IElectronAPI = {
     return file<boolean>('export_docx', { tokens: docxTokens(cleaned), defaultName, gost: options.preset === 'gost' })
   },
   exportHtml: (content, defaultName) => file('export_file', { content, defaultName, format: 'html' }),
-  exportPdf: (html, defaultName, options = {}) => platform === 'win32'
-    ? file('export_pdf', { html, defaultName, options })
-    : Promise.resolve(unsupported()),
+  exportPdf: (html, defaultName, options = {}) => file('export_pdf', { html, defaultName, options }),
   exportTheme: theme => file<boolean>('export_file', {
     content: JSON.stringify(theme, null, 2),
     defaultName: (theme.name.replace(/[<>:"/\\|?*]/g, '_') || 'theme') + '.typeclub-theme.json',

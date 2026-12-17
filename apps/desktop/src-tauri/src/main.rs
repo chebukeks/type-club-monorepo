@@ -155,7 +155,7 @@ async fn rename_item(
 ) -> Response<()> {
     access(&state, |ws| {
         if ws.rename(&old_path, &new_path)?
-            && let Ok(dir) = app.path().app_local_data_dir()
+            && let Ok(dir) = profile::data_dir(&app)
         {
             // A history write failure cannot roll back a completed filesystem move.
             let _ = history::persist(&dir.join("history.json"), &ws.history);
@@ -182,7 +182,10 @@ fn watch_workspace(
 
 #[tauri::command]
 fn startup_files(state: Session<'_>) -> Response<Vec<PathBuf>> {
-    access(&state, |ws| Ok(ws.startup.clone()))
+    access(&state, |ws| {
+        ws.started = true;
+        Ok(std::mem::take(&mut ws.startup))
+    })
 }
 
 #[tauri::command]
@@ -194,26 +197,110 @@ async fn trash_item(state: Session<'_>, file_path: PathBuf) -> Response<()> {
         .map_err(|e| e.to_string())
 }
 
+#[cfg(windows)]
 #[tauri::command]
 fn drag_file(window: WebviewWindow, state: Session<'_>, file_path: PathBuf) -> Response<bool> {
     let path = access(&state, |ws| ws.document(&file_path))?;
-    #[cfg(windows)]
-    {
-        use windows::Win32::{System::Ole::DROPEFFECT_COPY, UI::Shell::SHDoDragDrop};
-        let hwnd = window.hwnd().map_err(|e| e.to_string())?;
-        let data = shell::file_object(&path)?;
-        // SAFETY: the window and shell data object stay alive throughout the drag loop.
-        unsafe {
-            SHDoDragDrop(Some(hwnd), &data, None, DROPEFFECT_COPY)
-                .map(|effect| effect == DROPEFFECT_COPY)
-                .map_err(|e| e.to_string())
-        }
+    use windows::Win32::{System::Ole::DROPEFFECT_COPY, UI::Shell::SHDoDragDrop};
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?;
+    let data = shell::file_object(&path)?;
+    // SAFETY: the window and shell data object stay alive throughout the drag loop.
+    unsafe {
+        SHDoDragDrop(Some(hwnd), &data, None, DROPEFFECT_COPY)
+            .map(|effect| effect == DROPEFFECT_COPY)
+            .map_err(|e| e.to_string())
     }
-    #[cfg(not(windows))]
-    {
-        let _ = (path, window);
-        Ok(false)
+}
+
+#[cfg(unix)]
+#[tauri::command]
+async fn drag_file(
+    window: WebviewWindow,
+    state: Session<'_>,
+    file_path: PathBuf,
+) -> Response<bool> {
+    let path = access(&state, |ws| ws.document(&file_path))?;
+    if !path.is_file() {
+        return Ok(false);
     }
+    let (tx, rx) = futures_channel::oneshot::channel::<bool>();
+    window
+        .with_webview(move |webview| {
+            #[cfg(target_os = "linux")]
+            {
+                use gtk::prelude::*;
+                use std::{cell::RefCell, rc::Rc};
+                let view = webview.inner();
+                let Ok(uri) = tauri::Url::from_file_path(path) else {
+                    return;
+                };
+                let targets = gtk::TargetList::new(&[gtk::TargetEntry::new(
+                    "text/uri-list",
+                    gtk::TargetFlags::empty(),
+                    0,
+                )]);
+                let Some(context) = view.drag_begin_with_coordinates(
+                    &targets,
+                    gtk::gdk::DragAction::COPY,
+                    1,
+                    None,
+                    -1,
+                    -1,
+                ) else {
+                    return;
+                };
+                let active = context.clone();
+                let data_handler = view.connect_drag_data_get(move |_, ctx, data, _, _| {
+                    if ctx == &active {
+                        data.set_uris(&[uri.as_str()]);
+                    }
+                });
+                let cleanup = Rc::new(RefCell::new(None));
+                let handler = cleanup.clone();
+                let end = view.connect_drag_end(move |view, ctx| {
+                    if ctx == &context {
+                        if let Some((data, end, tx)) = handler.borrow_mut().take() {
+                            view.disconnect(data);
+                            view.disconnect(end);
+                            let tx: futures_channel::oneshot::Sender<bool> = tx;
+                            let _ = tx.send(true);
+                        }
+                    }
+                });
+                cleanup.replace(Some((data_handler, end, tx)));
+            }
+            #[cfg(target_os = "macos")]
+            {
+                use std::ffi::{CString, c_char, c_void};
+                unsafe extern "C" {
+                    fn tc_drag(
+                        view: *mut c_void,
+                        path: *const c_char,
+                        token: *mut c_void,
+                        done: extern "C" fn(*mut c_void, bool),
+                    );
+                }
+                extern "C" fn done(token: *mut c_void, started: bool) {
+                    // SAFETY: tc_drag calls done exactly once, including on failure.
+                    let tx = unsafe {
+                        Box::from_raw(token.cast::<futures_channel::oneshot::Sender<bool>>())
+                    };
+                    let _ = tx.send(started);
+                }
+                let name = CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+                // SAFETY: AppKit copies the path before returning and owns the completion token.
+                unsafe {
+                    tc_drag(
+                        webview.inner(),
+                        name.as_ptr(),
+                        Box::into_raw(Box::new(tx)).cast(),
+                        done,
+                    );
+                }
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(rx.await.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -249,6 +336,27 @@ fn window_action(window: WebviewWindow, action: &str) -> tauri::Result<()> {
     }
 }
 
+fn open_documents(app: &tauri::AppHandle, paths: &[PathBuf]) {
+    let files = access(&app.state(), |ws| {
+        let files = ws.dropped(paths);
+        if ws.started {
+            Ok(files)
+        } else {
+            ws.startup.extend(files);
+            Ok(Vec::new())
+        }
+    });
+    if let Some(window) = app.get_webview_window("main") {
+        if let Ok(files) = files
+            && !files.is_empty()
+        {
+            let _ = window.emit_to("main", "open-markdown", files);
+        }
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
 fn main() {
     let mut ws = Workspace::default();
     for arg in std::env::args_os().skip(1) {
@@ -267,15 +375,7 @@ fn main() {
                 .skip(1)
                 .map(|p| PathBuf::from(&cwd).join(p))
                 .collect();
-            if let Some(window) = app.get_webview_window("main") {
-                if let Ok(files) = access(&app.state(), |ws| Ok(ws.dropped(&paths)))
-                    && !files.is_empty()
-                {
-                    let _ = window.emit_to("main", "open-markdown", files);
-                }
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
+            open_documents(app, &paths);
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::Pending::default())
@@ -285,6 +385,10 @@ fn main() {
             use tauri::{WebviewWindowBuilder, webview::NewWindowResponse};
             let handle = app.handle().clone();
             let mut builder = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?;
+            let dir = profile::data_dir(&handle).map_err(std::io::Error::other)?;
+            if profile::portable(&handle) {
+                builder = builder.data_directory(dir.join("WebView2"));
+            }
             if profile::installer_requested_import(&handle) {
                 builder = builder.initialization_script("window.__TYPECLUB_MIGRATE__ = true");
             }
@@ -315,7 +419,7 @@ fn main() {
                     }
                 })
                 .build()?;
-            if let Ok(dir) = app.path().app_local_data_dir() {
+            {
                 let history = history::History::load(&dir.join("history.json"));
                 access(&app.state(), |ws| {
                     ws.history = history;
@@ -398,6 +502,16 @@ fn main() {
             set_interface_zoom,
             version
         ])
-        .run(tauri::generate_context!())
-        .expect("Tauri runtime");
+        .build(tauri::generate_context!())
+        .expect("Tauri runtime")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = _event {
+                let paths: Vec<_> = urls
+                    .into_iter()
+                    .filter_map(|url| url.to_file_path().ok())
+                    .collect();
+                open_documents(_app, &paths);
+            }
+        });
 }

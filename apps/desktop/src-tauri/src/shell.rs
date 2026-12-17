@@ -28,8 +28,12 @@ pub fn open_external(url: String) -> Response<()> {
     }
     #[cfg(not(windows))]
     {
-        let _ = url;
-        Err("Windows only".into())
+        let tool = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        launch(std::process::Command::new(tool).arg(url.as_str()))
     }
 }
 
@@ -55,11 +59,41 @@ pub fn reveal_item(state: Session<'_>, file_path: PathBuf) -> Response<()> {
             result.map_err(|e| e.to_string())
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    return launch(std::process::Command::new("open").arg("-R").arg(path));
+    #[cfg(target_os = "linux")]
     {
-        let _ = path;
-        Err("Windows only".into())
+        let uri = tauri::Url::from_file_path(&path).map_err(|_| "Invalid path")?;
+        let items = serde_json::to_string(&[uri.as_str()]).unwrap();
+        let shown = std::process::Command::new("gdbus")
+            .args([
+                "call",
+                "--session",
+                "--dest",
+                "org.freedesktop.FileManager1",
+                "--object-path",
+                "/org/freedesktop/FileManager1",
+                "--method",
+                "org.freedesktop.FileManager1.ShowItems",
+                &items,
+                "",
+            ])
+            .status()
+            .is_ok_and(|s| s.success());
+        if shown {
+            return Ok(());
+        }
+        launch(std::process::Command::new("xdg-open").arg(path.parent().unwrap_or(&path)))
     }
+}
+
+#[cfg(unix)]
+fn launch(command: &mut std::process::Command) -> Response<()> {
+    let mut child = command.spawn().map_err(|e| e.to_string())?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -97,8 +131,34 @@ pub fn copy_file(state: Session<'_>, file_path: PathBuf) -> Response<bool> {
         }
         Ok(true)
     }
-    #[cfg(not(windows))]
-    Ok(false)
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn tc_copy_file(path: *const std::ffi::c_char) -> bool;
+        }
+        let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
+            .map_err(|e| e.to_string())?;
+        // SAFETY: the native call copies the URL before the path is dropped.
+        Ok(unsafe { tc_copy_file(name.as_ptr()) })
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let uri = tauri::Url::from_file_path(path).map_err(|_| "Invalid path")?;
+        let clipboard = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD);
+        Ok(clipboard.set_with_data(
+            &[
+                gtk::TargetEntry::new("text/uri-list", gtk::TargetFlags::empty(), 0),
+                gtk::TargetEntry::new("x-special/gnome-copied-files", gtk::TargetFlags::empty(), 1),
+            ],
+            move |_, data, kind| {
+                if kind == 0 {
+                    data.set_uris(&[uri.as_str()]);
+                } else {
+                    data.set(&data.target(), 8, format!("copy\n{uri}").as_bytes());
+                }
+            },
+        ))
+    }
 }
 
 #[cfg(test)]

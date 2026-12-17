@@ -13,5 +13,14 @@ fn main() {
         let set = fst::Set::from_iter(words).expect("sorted dictionary");
         fs::write(out.join(format!("{language}.fst")), set.as_fst().as_bytes()).unwrap();
     }
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=src/macos.m");
+        println!("cargo:rustc-link-lib=framework=WebKit");
+        println!("cargo:rustc-link-lib=framework=AppKit");
+        cc::Build::new()
+            .file("src/macos.m")
+            .flag("-fobjc-arc")
+            .compile("typeclub_mac");
+    }
     tauri_build::build()
 }

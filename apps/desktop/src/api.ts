@@ -10,7 +10,24 @@ const BASE = config.apiUrl;
 
 async function apiFetch(url: string, options: RequestInit) {
   if (!window.__TAURI__ || BASE !== "https://type-club.ru/api") return fetch(url, options);
-  // Let the browser encode FormData including its multipart boundary.
+  // WebKit cannot read Request.arrayBuffer() for a FormData body with files.
+  // Materialize the parts before sending the raw bytes over Tauri IPC.
+  if (options.body instanceof FormData) {
+    const boundary = "TypeClub" + Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+    const parts: BlobPart[] = [];
+    const quote = (s: string) => s.replace(/["\r\n]/g, c => "%" + c.charCodeAt(0).toString(16).padStart(2, "0"));
+    options.body.forEach((value, name) => {
+      parts.push("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + quote(name) + "\"");
+      if (typeof value !== "string") {
+        parts.push("; filename=\"" + quote(value.name) + "\"\r\nContent-Type: " + (value.type || "application/octet-stream"));
+      }
+      parts.push("\r\n\r\n", value, "\r\n");
+    });
+    parts.push("--" + boundary + "--\r\n");
+    const headers = new Headers(options.headers);
+    headers.set("Content-Type", "multipart/form-data; boundary=" + boundary);
+    options = { ...options, headers, body: await new Blob(parts).arrayBuffer() };
+  }
   const request = new Request(url, options);
   const body = new Uint8Array(await request.arrayBuffer());
   const { status, text } = await window.__TAURI__.core.invoke<{ status: number; text: string }>(

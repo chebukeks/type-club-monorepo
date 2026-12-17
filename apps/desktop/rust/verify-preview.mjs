@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, verify } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../src-tauri/', import.meta.url))
@@ -51,7 +51,7 @@ function check(version) {
   const metadata = Buffer.from(comment.slice('trusted comment: '.length))
   assert.ok(verify(null, Buffer.concat([signature.subarray(10), metadata]), key, decode(global)),
     'Invalid version signature')
-  console.log('Verified', name)
+  console.log('Verified', basename(path))
 }
 
 if (standalone) check(config.version)

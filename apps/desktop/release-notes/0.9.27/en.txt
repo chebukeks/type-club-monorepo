@@ -1,5 +1,6 @@
-The Windows x64 installer now ships the Rust and WebView2 app. The portable edition still uses Electron.
-Updating from the in-app notification preserves the installation folder, preferences and recent documents. Sign in again after migration.
-When installing from the website, you can choose whether to import your Electron preferences.
+Windows, Linux and macOS now use Rust and Tauri. Windows requires WebView2.
+The portable Windows edition stores preferences and recent document history in the Data folder beside the application.
+Updating the installed Windows edition from the in-app notification preserves the installation folder, preferences and recent documents. Sign in again after migration.
+Import Electron preferences from Settings or the Windows installer.
 Improved responsiveness when browsing large folders and rapidly opening and closing tabs.
 Before restarting for an update, the editor checks for unsaved changes, including text you just typed.

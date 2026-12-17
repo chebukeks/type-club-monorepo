@@ -48,7 +48,7 @@ pub async fn api_request(
             .unwrap_or("")
     };
     let url = endpoint(header("x-tc-url"))?;
-    #[cfg(all(test, windows))]
+    #[cfg(all(test, any(windows, target_os = "linux")))]
     let url = {
         use tauri::Manager;
         if let Some(port) = window.try_state::<tests::LoopbackPort>() {
@@ -93,9 +93,9 @@ pub async fn api_request(
 mod tests {
     use super::*;
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
-    #[ignore = "requires WebView2, built UI and production API; no credentials"]
+    #[ignore = "requires desktop WebView, built UI and production API; no credentials"]
     fn anonymous_webview_request() {
         let result = webview_probe(
             None,
@@ -118,10 +118,10 @@ mod tests {
         );
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     pub(super) struct LoopbackPort(pub u16);
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     #[ignore = "run via rust/online/run.py with a disposable backend"]
     fn desktop_online_workflow() {
@@ -131,7 +131,7 @@ mod tests {
         assert_eq!(result, "probe-ok");
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     fn webview_probe(port: Option<u16>, script: &str) -> String {
         use tauri::{WebviewUrl, WebviewWindowBuilder};
         let profile = tempfile::tempdir().unwrap();

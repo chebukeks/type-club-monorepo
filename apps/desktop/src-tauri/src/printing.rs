@@ -86,6 +86,76 @@ fn print(
         .map_err(|e| e.to_string())
 }
 
+#[cfg(unix)]
+fn print(
+    window: WebviewWindow,
+    parameters: String,
+    result: mpsc::Sender<Response<Vec<u8>>>,
+) -> Response<()> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let path = dir.path().join("export.pdf");
+    let params: serde_json::Value = serde_json::from_str(&parameters).map_err(|e| e.to_string())?;
+    let landscape = params["landscape"] == true;
+    let letter = params["paperWidth"] == 8.5;
+    let finish = move || {
+        let bytes = std::fs::read(dir.path().join("export.pdf"))
+            .ok()
+            .filter(|data| data.starts_with(b"%PDF-"))
+            .ok_or_else(|| "PDF_RENDER".to_string());
+        let _ = result.send(bytes);
+    };
+    window
+        .with_webview(move |webview| {
+            #[cfg(target_os = "linux")]
+            {
+                use webkit2gtk::PrintOperationExt;
+                let op = webkit2gtk::PrintOperation::new(&webview.inner());
+                let settings = gtk::PrintSettings::new();
+                settings.set_printer("Print to File");
+                settings.set("output-file-format", Some("pdf"));
+                settings.set(
+                    "output-uri",
+                    Some(tauri::Url::from_file_path(path).unwrap().as_str()),
+                );
+                let setup = gtk::PageSetup::new();
+                setup.set_paper_size(&gtk::PaperSize::new(Some(if letter {
+                    "na_letter"
+                } else {
+                    "iso_a4"
+                })));
+                if landscape {
+                    setup.set_orientation(gtk::PageOrientation::Landscape);
+                }
+                setup.set_top_margin(0., gtk::Unit::Mm);
+                setup.set_bottom_margin(0., gtk::Unit::Mm);
+                setup.set_left_margin(0., gtk::Unit::Mm);
+                setup.set_right_margin(0., gtk::Unit::Mm);
+                op.set_page_setup(&setup);
+                op.set_print_settings(&settings);
+                op.connect_finished(move |_| finish());
+                op.print();
+            }
+            #[cfg(target_os = "macos")]
+            {
+                unsafe extern "C" {
+                    fn tc_print(
+                        view: *mut std::ffi::c_void,
+                        path: *const std::ffi::c_char,
+                        landscape: bool,
+                        letter: bool,
+                    );
+                }
+                let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+                // SAFETY: the WKWebView and temporary path are live throughout synchronous printing on the UI thread.
+                unsafe {
+                    tc_print(webview.inner().cast(), name.as_ptr(), landscape, letter);
+                }
+                finish();
+            }
+        })
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn print_ready(
     window: WebviewWindow,
@@ -100,14 +170,41 @@ pub fn print_ready(
             .ok_or("PDF_SOURCE")?;
         (job.parameters.clone(), job.result.clone())
     };
-    #[cfg(windows)]
     if ready && print(window, params, tx.clone()).is_ok() {
         return Ok(());
     }
-    #[cfg(not(windows))]
-    let _ = (params, ready);
     let _ = tx.send(Err("PDF_RENDER".into()));
     Ok(())
+}
+
+// WebKit does not consistently implement CSS page margin counters. Add the
+// footer after pagination and keep the original vector content and fonts.
+#[cfg(unix)]
+fn number_pages(bytes: &[u8]) -> lopdf::Result<Vec<u8>> {
+    use lopdf::{Document, dictionary};
+    let mut pdf = Document::load_mem(bytes)?;
+    let font = pdf.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+    });
+    for (number, id) in pdf.get_pages() {
+        let page = pdf.get_dictionary(id)?;
+        let bounds = page.get(b"MediaBox")?.as_array()?;
+        let width = bounds[2].as_float()? - bounds[0].as_float()?;
+        let mut resources = pdf.get_dict_in_dict(page, b"Resources")?.clone();
+        let mut fonts = pdf
+            .get_dict_in_dict(&resources, b"Font")
+            .cloned()
+            .unwrap_or_default();
+        fonts.set("TCFooter", font);
+        resources.set("Font", fonts);
+        pdf.get_dictionary_mut(id)?.set("Resources", resources);
+        let x = width / 2. - 2.78 * number.to_string().len() as f32;
+        let footer = format!("q BT /TCFooter 10 Tf 0.33 g {x} 20 Td ({number}) Tj ET Q");
+        pdf.add_page_contents(id, footer.into_bytes())?;
+    }
+    let mut output = Vec::new();
+    pdf.save_to(&mut output)?;
+    Ok(output)
 }
 
 async fn render(app: AppHandle, source: Source) -> Response<Vec<u8>> {
@@ -119,6 +216,8 @@ async fn render(app: AppHandle, source: Source) -> Response<Vec<u8>> {
     } else {
         (210.0 / 25.4, 297.0 / 25.4)
     };
+    #[cfg(unix)]
+    let numbered = source.options.page_numbers;
     let parameters = serde_json::json!({
         "landscape":source.options.landscape,"paperWidth":width,"paperHeight":height,
         "printBackground":true,"preferCSSPageSize":true,
@@ -159,6 +258,10 @@ async fn render(app: AppHandle, source: Source) -> Response<Vec<u8>> {
         Err(e) => Err(e.to_string()),
     };
     jobs.lock().unwrap().take();
+    #[cfg(unix)]
+    if numbered {
+        return number_pages(&result?).map_err(|_| "PDF_RENDER".to_string());
+    }
     result
 }
 
@@ -194,11 +297,11 @@ pub async fn export_pdf(
     Ok(true)
 }
 
-#[cfg(all(test, windows))]
+#[cfg(all(test, any(windows, target_os = "linux")))]
 mod tests {
     use super::*;
     #[test]
-    #[ignore = "requires WebView2 and built print.html"]
+    #[ignore = "requires desktop WebView and built print.html"]
     fn webview_pdf() {
         use base64::{Engine, engine::general_purpose::STANDARD};
         let dir = tempfile::tempdir().unwrap();
@@ -217,6 +320,9 @@ mod tests {
             .manage(Jobs::default())
             .invoke_handler(tauri::generate_handler![print_source, print_ready])
             .setup(move |app| {
+                // Keep the event loop alive while the print view closes and the PDF is processed.
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::External("about:blank".parse().unwrap()))
+                    .visible(false).build()?;
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     let result = render(
@@ -267,7 +373,8 @@ mod tests {
                 && second.contains("Start")
                 && second.contains("Finish")
                 && !second.contains("flowchart")
-                && second.contains("invalid-diagram-source")
+                // WebKit can position monospace glyphs separately in the PDF.
+                && second.replace(' ', "").contains("invalid-diagram-source")
                 && second.contains('2'),
             "{second}"
         );
