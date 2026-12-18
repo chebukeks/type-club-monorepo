@@ -4,7 +4,8 @@ import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { X, Copy, Check, ExternalLink } from "lucide-react";
 import CollaborationModal from "./CollaborationModal";
-import { PublicationFields, type PublicationOptions } from "@type-club/editor";
+import { downloadMarkdown } from "../downloadMarkdown";
+import { ArticleDownload, PublicationFields, type PublicationOptions } from "@type-club/editor";
 
 interface PublishModalProps {
   currentState: string;
@@ -163,6 +164,10 @@ export default function PublishModal({
           >
             {t('publish.collabBtn')}
           </button>
+        )}
+        {articleId && (
+          <ArticleDownload key={articleId} t={t} disabled={saving}
+            onDownload={includeNotes => downloadMarkdown(articleId, currentSlug, includeNotes)} />
         )}
       </div>
       {showCollab && articleId && (

@@ -469,7 +469,7 @@ export function Sidebar({ width }: { width: number }) {
                 type="button"
                 aria-pressed={selectedRoles.includes(role)}
                 onClick={() => toggleRoleFilter(role)}
-                className="sidebar-role-filter"
+                className="tc-role-filter"
               >
                 {t(label)}
               </button>

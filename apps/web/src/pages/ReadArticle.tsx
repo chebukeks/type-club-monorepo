@@ -1,3 +1,4 @@
+import { downloadMarkdown } from "../downloadMarkdown";
 import { useCallback, useEffect, useState } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import { articlesApi, collaborationApi, Article } from "../api";
@@ -89,13 +90,7 @@ export default function ReadArticle() {
   const handleDownload = async () => {
     setDownloadError("");
     try {
-      const { content } = await articlesApi.download(article.id);
-      const url = URL.createObjectURL(new Blob([content], { type: "text/markdown;charset=utf-8" }));
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `${article.slug}.md`;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      await downloadMarkdown(article.id, article.slug, false);
     } catch (err) {
       setDownloadError(err instanceof Error ? err.message : t('publish.downloadDenied'));
     }

@@ -199,7 +199,7 @@ export const articlesApi = {
     return api.get<ArticleListItem[]>(`/articles/my?${sp}`);
   },
   get: (id: number) => api.get<Article>(`/articles/${id}`),
-  download: (id: number) => api.get<{ content: string }>(`/articles/${id}/download`),
+  download: (id: number, includeNotes = true) => api.get<{ content: string }>(`/articles/${id}/download?include_notes=${includeNotes}`),
   create: (data: { title: string; content?: string; slug?: string; access_state?: string; publication?: PublicationOptions }) =>
     api.post<Article>("/articles", data),
   update: (id: number, data: { title?: string; content?: string; access_state?: string; slug?: string; publication?: PublicationOptions }) =>

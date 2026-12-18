@@ -3,7 +3,7 @@ import { config } from "../config";
 import { useAuth } from "../context/AuthContext";
 import { useEditor } from "../context/EditorContext";
 import { articlesApi } from "../api";
-import { PublicationFields, defaultPublication } from "@type-club/editor";
+import { ArticleDownload, PublicationFields, defaultPublication } from "@type-club/editor";
 
 interface PublishModalProps {
   onClose: () => void;
@@ -264,6 +264,13 @@ export function PublishModal({ onClose }: PublishModalProps) {
                   ? t('publish.update')
                   : t('publish.publish')}
             </button>
+            {articleId && (
+              <ArticleDownload key={articleId} t={t} disabled={status === "publishing"}
+                onDownload={async includeNotes => {
+                  const { content } = await articlesApi.download(articleId, includeNotes)
+                  await window.api.saveFileAs(content, (title.trim() || defaultFn) + ".md")
+                }}/>
+            )}
           </>
         )}
       </div>

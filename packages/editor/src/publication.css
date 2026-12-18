@@ -1,0 +1,88 @@
+.tc-role-filter {
+  flex: 1 0 0;
+  min-width: max-content;
+  text-align: center;
+  padding: 3px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 999px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 150ms, border-color 150ms, color 150ms;
+}
+
+.tc-role-filter:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.tc-role-filter[aria-pressed="true"] {
+  background-color: color-mix(in srgb, var(--accent) 14%, var(--bg-surface));
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-default));
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.tc-role-filter:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.tc-download-roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tc-download-roles .tc-role-filter {
+  padding: 6px 10px;
+  font-size: 12px;
+}
+.tc-download-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-default);
+}
+.tc-download-row button {
+  display: inline-flex;
+  flex: 1 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 6px 10px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.tc-download-row button:first-child {
+  border: 1px solid var(--border-default);
+}
+.tc-download-row button:hover { background: var(--bg-hover); }
+.tc-download-row button[role=switch] { padding-inline: 2px; }
+.tc-download-row button[role=switch] span {
+  width: 30px;
+  padding: 3px;
+  background: var(--text-muted);
+  border-radius: 99px;
+  transition: background-color 150ms;
+}
+.tc-download-row button[role=switch] span::after {
+  content: "";
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: white;
+  transition: transform 150ms;
+}
+.tc-download-row button[aria-checked=true] span { background: var(--accent); }
+.tc-download-row button[aria-checked=true] span::after { transform: translateX(12px); }
+.tc-download-row p { width: 100%; font-size: 12px; color: var(--text-danger, #db4545); }
+.tc-download-row button:disabled, .tc-role-filter:disabled { opacity: .55; cursor: default; }

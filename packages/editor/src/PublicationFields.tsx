@@ -1,3 +1,6 @@
+import { useState } from 'react'
+import { Download } from 'lucide-react'
+import './publication.css'
 import type { TranslationKey } from './i18n'
 
 const downloadRoles = [
@@ -35,23 +38,26 @@ export function PublicationFields({ value, onChange, disabled, t }: PublicationF
     <fieldset disabled={disabled} style={{ display: 'grid', gap: 12, marginBottom: 16, fontSize: 13 }}>
       <fieldset>
         <legend style={{ fontWeight: 600, marginBottom: 5 }}>{t('publish.downloadPermissions')}</legend>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px' }}>
-          {downloadRoles.map(([role, label]) => (
-            <label key={role} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-              <input
-                type="checkbox"
-                checked={value.download_roles.includes(role)}
-                style={{ accentColor: 'var(--accent)' }}
-                onChange={(event) => onChange({
+        <div className="tc-download-roles">
+          {downloadRoles.map(([role, label]) => {
+            const selected = value.download_roles.includes(role)
+            return (
+              <button
+                key={role}
+                type="button"
+                className="tc-role-filter"
+                aria-pressed={selected}
+                onClick={() => onChange({
                   ...value,
-                  download_roles: event.currentTarget.checked
-                    ? [...value.download_roles, role]
-                    : value.download_roles.filter((current) => current !== role),
+                  download_roles: selected
+                    ? value.download_roles.filter(current => current !== role)
+                    : [...value.download_roles, role],
                 })}
-              />
-              {t(label)}
-            </label>
-          ))}
+              >
+                {t(label)}
+              </button>
+            )
+          })}
         </div>
       </fieldset>
       <label style={{ display: 'grid', gap: 5 }}>
@@ -71,5 +77,38 @@ export function PublicationFields({ value, onChange, disabled, t }: PublicationF
         )}
       </label>
     </fieldset>
+  )
+}
+
+export function ArticleDownload({ t, disabled, onDownload }: Pick<PublicationFieldsProps, 't' | 'disabled'> & {
+  onDownload: (includeNotes: boolean) => Promise<void>
+}) {
+  const [includeNotes, setIncludeNotes] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+
+  async function download() {
+    setFailed(false)
+    setBusy(true)
+    try {
+      await onDownload(includeNotes)
+    } catch {
+      setFailed(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="tc-download-row">
+      <button type="button" disabled={disabled || busy} onClick={download}>
+        <Download size={15}/>{t(busy ? 'common.loading' : 'publish.downloadArticle')}
+      </button>
+      <button type="button" role="switch" aria-checked={includeNotes} disabled={disabled || busy}
+        onClick={() => setIncludeNotes(!includeNotes)}>
+        <span aria-hidden="true"/>{t('publish.withNotes')}
+      </button>
+      {failed && <p role="alert">{t('publish.downloadFailed')}</p>}
+    </div>
   )
 }

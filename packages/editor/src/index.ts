@@ -1,3 +1,4 @@
+export { createSuggestionId } from './editor/suggestionId'
 export { Projects, PublicProject } from './Projects'
 export { ContextPopup, clearInlineAction } from './ContextPopup'
 export { EditorCore, injectEditorStyles } from "./EditorCore";
@@ -78,7 +79,7 @@ export type { ParsedSuggestion, CreateSuggestionOptions } from "./editor/suggest
 
 export type { EditorMode, EditorProps, FocusMode, TocItem, SuggestionItem, CollaborationConfig } from "./types";
 export * from "./i18n";
-export { PublicationFields, defaultPublication, type PublicationOptions } from './PublicationFields'
+export { ArticleDownload, PublicationFields, defaultPublication, type PublicationOptions } from './PublicationFields'
 
 export { ReplyPreview, type Reply } from './ReplyPreview'
 export { handleSendKey } from './sendKey'
