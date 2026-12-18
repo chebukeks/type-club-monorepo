@@ -111,7 +111,7 @@ export default function CollaborationModal({
   const subLabelClass = "text-[11px] font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-tight mt-3 mb-1.5"
 
   const memberList = (members: Collaborator[]) => members.map((c) => (
-    <div key={c.user_id} className="flex items-center justify-between py-1.5 px-2 rounded hover:bg-gray-50 dark:hover:bg-gray-800 text-sm">
+    <div key={c.source + c.user_id} className="flex items-center justify-between py-1.5 px-2 rounded hover:bg-gray-50 dark:hover:bg-gray-800 text-sm">
       <span className="text-gray-700 dark:text-gray-300">{c.nickname}{!c.accepted && <span className="ml-2 text-xs text-gray-500">{t('collab.pending')}</span>}</span>
       {c.source === 'project' ? <small>{t('project.projects')}</small> : <button
         className="p-0.5 rounded hover:bg-red-50 dark:hover:bg-red-950 text-gray-400 hover:text-red-500"

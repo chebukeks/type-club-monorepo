@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Projects } from '@type-club/editor'
+import { MarkdownDrop } from "../components/MarkdownDrop";
 import { api, articlesApi, ArticleListItem } from "../api";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
@@ -83,6 +84,7 @@ export default function Home() {
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-8 space-y-10">
+      <MarkdownDrop />
       {/* Top Welcome Banner Card */}
       <section className="bg-gray-50/80 dark:bg-gray-900/40 border border-gray-200 dark:border-gray-800 rounded-2xl p-7 md:p-8">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">

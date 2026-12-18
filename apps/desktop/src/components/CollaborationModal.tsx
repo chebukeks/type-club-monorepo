@@ -103,7 +103,7 @@ export function CollaborationModal({ articleId, onClose }: Props) {
 
   const memberList = (members: Collaborator[]) => members.map((c) => (
     <div
-      key={c.user_id}
+      key={c.source + c.user_id}
       className="flex items-center justify-between rounded-lg hover:bg-[var(--bg-hover)] text-xs text-[var(--text-primary)] transition-colors"
       style={{ padding: '6px 10px' }}
     >

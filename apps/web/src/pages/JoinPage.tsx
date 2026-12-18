@@ -1,19 +1,23 @@
 import { useEffect, useState } from "react"
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom"
-import { collaborationApi, type CollaborationInvitation } from "../api"
+import { api, collaborationApi, type CollaborationInvitation } from "../api"
 import { useAuth } from "../context/AuthContext"
 import { useLanguage } from "../context/LanguageContext"
+
+type ProjectInvitation = Pick<CollaborationInvitation, "already_joined" | "role"> & {
+  project_id: number; name: string; nickname: string
+}
 
 const actionClass = "px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:opacity-50"
 const linkClass = "px-4 py-2 rounded-lg border border-gray-300 dark:border-gray-700 text-sm font-medium hover:bg-gray-100 dark:hover:bg-gray-800"
 
 export default function JoinPage() {
-  const { token, invitationId } = useParams()
+  const { token, invitationId, projectToken, projectId } = useParams()
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const { user, loading: authLoading } = useAuth()
   const { language, t } = useLanguage()
-  const [result, setResult] = useState<{ path: string; userId?: number; invitation: CollaborationInvitation | null }>()
+  const [result, setResult] = useState<{ path: string; userId?: number; invitation: CollaborationInvitation | ProjectInvitation | null }>()
   const [actionError, setActionError] = useState(false)
   const [joining, setJoining] = useState(false)
 
@@ -23,10 +27,17 @@ export default function JoinPage() {
   const userId = user?.id
   const invitation = result?.path === pathname && result.userId === userId ? result.invitation : undefined
 
+  const projectPath = projectId ? "/projects/" + encodeURIComponent(projectId)
+    : "/projects/shared/" + encodeURIComponent(projectToken ?? "")
+  const destination = invitation && "project_id" in invitation
+    ? "/my-articles?project=" + invitation.project_id
+    : "/editor/" + invitation?.article_id
+
   useEffect(() => {
-    if (authLoading || (!token && (!invitationId || !user))) return
+    if (authLoading || (!projectToken && !token && (!(invitationId || projectId) || !user))) return
     let cancelled = false
-    const request = token
+    const request = projectId ? api.get<ProjectInvitation>(projectPath + "/invitation")
+      : projectToken ? api.get<ProjectInvitation>(projectPath) : token
       ? collaborationApi.getByToken(token)
       : collaborationApi.getInvitation(invitationId!)
     request.then((preview) => {
@@ -35,7 +46,7 @@ export default function JoinPage() {
       if (!cancelled) setResult({ path: pathname, userId, invitation: null })
     })
     return () => { cancelled = true }
-  }, [token, invitationId, pathname, authLoading, user, userId])
+  }, [projectId, projectPath, projectToken, token, invitationId, pathname, authLoading, user, userId])
 
   const join = async (asGuest: boolean) => {
     if (!invitation || joining) return
@@ -47,9 +58,11 @@ export default function JoinPage() {
         sessionStorage.setItem(`collaboration-guest:${guest.article_id}`, JSON.stringify(guest))
         navigate(`/editor/guest/${guest.article_id}`, { replace: true })
       } else {
-        if (token) await collaborationApi.joinByToken(token)
+        if (projectId) await api.post(projectPath + "/accept")
+        else if (projectToken) await api.post(projectPath + "/join")
+        else if (token) await collaborationApi.joinByToken(token)
         else if (invitationId) await collaborationApi.acceptInvitation(invitationId)
-        navigate(`/editor/${invitation.article_id}`, { replace: true })
+        navigate(destination, { replace: true })
       }
     } catch {
       setActionError(true)
@@ -61,8 +74,8 @@ export default function JoinPage() {
   return (
     <div className="min-h-[50vh] flex items-center justify-center p-4">
       <section className="w-full max-w-lg space-y-4 rounded-2xl border border-gray-200 dark:border-gray-800 p-6">
-        <h1 className="text-xl font-semibold">{t("join.title")}</h1>
-        {!authLoading && !user && invitationId ? (
+        <h1 className="text-xl font-semibold">{t(projectId || projectToken ? "project.join" : "join.title")}</h1>
+        {!authLoading && !user && (invitationId || projectId) ? (
           <Link className={actionClass} to={login}>{t("join.signIn")}</Link>
         ) : invitation === undefined || authLoading ? (
           <p role="status">{t("join.loadingInvitation")}</p>
@@ -74,9 +87,9 @@ export default function JoinPage() {
         ) : (
           <>
             <div>
-              <h2 className="text-lg font-medium">{invitation.article_title}</h2>
+              <h2 className="text-lg font-medium">{"project_id" in invitation ? invitation.name : invitation.article_title}</h2>
               <p className="text-sm text-gray-600 dark:text-gray-300">
-                {t(invitation.role === "co_author" ? "join.coAuthor" : "join.advisor", { author: invitation.author_nickname })}
+                {"project_id" in invitation ? "@" + invitation.nickname + " · " + t(invitation.role === "editor" ? "role.editor" : "role.co_author") : t(invitation.role === "co_author" ? "join.coAuthor" : "join.advisor", { author: invitation.author_nickname })}
               </p>
             </div>
             {user && !user.email_verified && (
@@ -88,7 +101,7 @@ export default function JoinPage() {
             <div className="flex flex-wrap gap-2">
               {user?.email_verified && (
                 invitation.already_joined ? (
-                  <Link to={`/editor/${invitation.article_id}`} className={actionClass}>{t("join.openEditor")}</Link>
+                  <Link to={destination} className={actionClass}>{t(projectId || projectToken ? "project.open" : "join.openEditor")}</Link>
                 ) : (
                   <button className={actionClass} disabled={joining} onClick={() => void join(false)}>{t("join.accept")}</button>
                 )
@@ -99,7 +112,7 @@ export default function JoinPage() {
                   <Link className={linkClass} to={login}>{t("join.signIn")}</Link>
                 </>
               )}
-              {token && !invitation.authenticated_only && !user?.email_verified && (
+              {token && "authenticated_only" in invitation && !invitation.authenticated_only && !user?.email_verified && (
                 <button className={actionClass} disabled={joining} onClick={() => void join(true)}>{t("join.asGuest")}</button>
               )}
               {joining && <span role="status" className="self-center text-sm">{t("join.joining")}</span>}

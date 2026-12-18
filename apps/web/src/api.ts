@@ -155,6 +155,7 @@ export const authApi = {
 
 // ── Articles ──
 export interface Article {
+  can_rename?: boolean | null;
   id: number;
   author_id: number;
   title: string;
@@ -220,7 +221,7 @@ export const articlesApi = {
   get: (id: number) => api.get<Article>(`/articles/${id}`),
   getByPath: (username: string, slug: string) =>
     api.get<Article>(`/articles/lookup/${username}/${slug}`),
-  download: (id: number) => api.get<{ content: string }>(`/articles/${id}/download`),
+  download: (id: number, includeNotes = true) => api.get<{ content: string }>(`/articles/${id}/download?include_notes=${includeNotes}`),
   saveTask: (id: number, task_id: string, checked: boolean) =>
     api.patch<void>(`/articles/${id}/task-state`, { task_id, checked }),
   update: (id: number, data: { title?: string; content?: string; access_state?: string; slug?: string; publication?: PublicationOptions }) =>

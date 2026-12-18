@@ -7,6 +7,7 @@ import { useLanguage } from "../context/LanguageContext";
 
 interface EditorHeaderProps {
   title: string;
+  canRename: boolean;
   setTitle: (v: string) => void;
   guestNickname?: string;
   editorMode: EditorMode;
@@ -26,6 +27,7 @@ interface EditorHeaderProps {
 export default function EditorHeader({
   title,
   setTitle,
+  canRename,
   guestNickname,
   editorMode,
   setEditorMode,
@@ -210,7 +212,7 @@ export default function EditorHeader({
           <input
             type="text"
             value={title}
-            readOnly={Boolean(guestNickname)}
+            readOnly={!canRename || Boolean(guestNickname)}
             onChange={(e) => setTitle(e.target.value)}
             placeholder={t('common.untitled')}
             className="flex-1 bg-transparent text-sm sm:text-lg font-semibold outline-none placeholder-gray-300 dark:placeholder-gray-600 min-w-0"

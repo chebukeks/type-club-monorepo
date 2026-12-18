@@ -2,7 +2,7 @@ import { useState, useLayoutEffect, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import type { TranslationKey } from './i18n'
 import {
-  ArrowLeft, ChevronRight, Copy, FilePlus, Files, FileText, Folder, FolderInput, Folders, Globe,
+  ArrowLeft, ChevronRight, FolderPlus, Settings2, Pencil, Copy, FilePlus, Files, FileText, Folder, FolderInput, Folders, Globe,
   Link2, Lock, MessageCircle, Plus, RefreshCw, Reply as ReplyIcon, Search, Send, Upload, User, UserPlus, Users, X,
 } from 'lucide-react'
 import { ReplyPreview, type Reply } from './ReplyPreview'
@@ -19,7 +19,13 @@ type Props = { api: Api; t: T }
 type Role = 'editor' | 'co_author'
 type Project = { id: number; name: string; nickname: string; owner: boolean; accepted: boolean; role: Role }
 type Article = { id: number; title: string; slug: string; nickname: string; folder: string; access_state: string }
-type Detail = { name: string; listed: boolean; articles: Article[]; members: { user_id: number; nickname: string; role: Role; accepted: boolean }[] }
+const permissions = ['create_articles', 'create_folders', 'manage_articles', 'manage_folders', 'invite', 'manage_members'] as const
+type Permission = typeof permissions[number]
+type Member = { user_id: number; nickname: string; role: Role; accepted: boolean; permissions: Permission[] }
+type Detail = {
+  name: string; listed: boolean; include_links: boolean; articles: Article[]; members: Member[]
+  folders: string[]; permissions: Permission[]; links: Partial<Record<Role, string>>
+}
 type Message = { reply_to?: Reply; id: number; nickname: string; body: string; sent_at: string }
 
 function ancestors(path: string) {
@@ -27,8 +33,9 @@ function ancestors(path: string) {
   return parts.map((_, i) => parts.slice(0, i + 1).join('/'))
 }
 
-function Tree({ articles, t, open, move, remove, folder = '', navigate, add }: {
+function Tree({ articles, t, open, move, remove, folder = '', navigate, add, paths, createFolder, editFolder, edit }: {
   articles: Article[]; t: T; open?: (id: number) => void; move?: (a: Article) => void; remove?: (a: Article) => void
+  paths?: string[]; createFolder?: () => void; editFolder?: (path: string) => void; edit?: (a: Article) => void
   folder?: string; navigate?: (path: string) => void; add?: () => void
 }) {
   const [query, search] = useState('')
@@ -37,10 +44,13 @@ function Tree({ articles, t, open, move, remove, folder = '', navigate, add }: {
   const visit = navigate ?? setLocal
   const filter = query.trim().toLowerCase()
   const folders = new Map<string, number>()
+  const prefix = current ? current + '/' : ''
+  if (!filter) for (const path of paths ?? []) {
+    if (path !== current && path.startsWith(prefix)) folders.set(path.slice(prefix.length).split('/')[0], 0)
+  }
   const files = articles.filter(a => {
     if (filter) return (a.folder + ' ' + a.title).toLowerCase().includes(filter)
     if (a.folder === current) return true
-    const prefix = current ? current + '/' : ''
     if (a.folder.startsWith(prefix)) {
       const child = a.folder.slice(prefix.length).split('/')[0]
       folders.set(child, (folders.get(child) ?? 0) + 1)
@@ -50,6 +60,7 @@ function Tree({ articles, t, open, move, remove, folder = '', navigate, add }: {
   return <>
     <div className="tc-line">
       <label className="tc-search"><Search/><input type="search" value={query} aria-label={t('project.search')} placeholder={t('project.find')} onChange={event => search(event.target.value)} /></label>
+      {createFolder && <button className="tc-soft" title={t('project.newFolder')} aria-label={t('project.newFolder')} onClick={createFolder}><FolderPlus/></button>}
       {add && <button className="tc-primary" onClick={add}><Plus/>{t('project.add')}</button>}
     </div>
     <div className="tc-path">
@@ -58,10 +69,12 @@ function Tree({ articles, t, open, move, remove, folder = '', navigate, add }: {
         {ancestors(current).map(path => <button key={path} onClick={() => visit(path)}><ChevronRight/>{path.split('/').pop()}</button>)}
       </>}
     </div>
-    {Array.from(folders, ([name, count]) => <button className="tc-row" key={name}
-      onClick={() => visit([current, name].filter(Boolean).join('/'))}>
-      <Folder className="tc-folder"/><strong>{name}</strong><small>{count}</small><ChevronRight/>
-    </button>)}
+    {Array.from(folders, ([name, count]) => <div className="tc-row" key={name}>
+      <button className="tc-title" onClick={() => visit(prefix + name)}>
+        <Folder className="tc-folder"/><strong>{name}</strong><small>{count}</small><ChevronRight/>
+      </button>
+      {editFolder && <button title={t('project.folderSettings')} aria-label={t('project.folderSettings') + ' · ' + name} onClick={() => editFolder(prefix + name)}><Pencil/></button>}
+    </div>)}
     {files.map(a => {
       const label = <><FileText/><span>{a.title}{filter && a.folder && <small>{a.folder}</small>}</span></>
       const status = a.access_state === 'public' ? 'publish.public' : a.access_state === 'link' ? 'publish.link' : 'publish.private'
@@ -71,6 +84,7 @@ function Tree({ articles, t, open, move, remove, folder = '', navigate, add }: {
         {open && <small className="tc-status" title={t(status)} aria-label={t(status)}>
           {a.access_state === 'public' ? <Globe/> : a.access_state === 'link' ? <Link2/> : <Lock/>}<span>{t(status)}</span>
         </small>}
+        {edit && <button title={t('project.articleSettings')} aria-label={t('project.articleSettings') + ' · ' + a.title} onClick={() => edit(a)}><Settings2/></button>}
         {move && <button title={t('project.move')} aria-label={t('project.move') + ' · ' + a.title} onClick={() => move(a)}><FolderInput/></button>}
         {remove && <button title={t('project.detach')} aria-label={t('project.detach') + ' · ' + a.title} onClick={() => remove(a)}><X/></button>}
       </div>
@@ -89,7 +103,7 @@ export function PublicProject({ api, t, id }: Props & { id: number }) {
     return () => { current = false }
   }, [api, id])
   return <section className="tc-project tc-public">{data ? <>
-    <h2>{data.name}</h2><Tree key={id} articles={data.articles.filter(a => a.access_state === 'public')} t={t} />
+    <h2>{data.name}</h2><Tree key={id} articles={data.articles} t={t} />
   </> : t(error ? 'project.error' : 'common.loading')}</section>
 }
 
@@ -153,21 +167,95 @@ function Chat({ api, t, path, focus }: Props & { path: string; focus?: number })
   </div>
 }
 
-type WorkspaceProps = Props & { chat?: number; message?: number; dismissChat?: () => void; siteUrl: string; userId: number; open: (id: number) => void }
-export function Projects(props: WorkspaceProps & { sidebar?: boolean; triggerClassName?: string }) {
-  const [shown, show] = useState(false)
-  const close = () => { show(false); if (props.chat) props.dismissChat?.() }
+function Nickname({ api, t, members, owner }: Props & { members: Member[]; owner: string }) {
+  const [value, set] = useState('')
+  const [items, suggest] = useState<string[]>([])
+  const [index, highlight] = useState(-1)
+  const [focused, focus] = useState(false)
+  useEffect(() => {
+    const q = value.trim()
+    suggest([]); highlight(-1)
+    if (!q || !focused) return
+    let current = true
+    const timeout = setTimeout(() => {
+      api.get<{ nickname: string }[]>('/users/search?q=' + encodeURIComponent(q) + '&limit=10')
+        .then(rows => {
+          if (current) suggest(rows.map(r => r.nickname).filter(n =>
+            n !== owner && n !== q && !members.some(m => m.nickname === n)).slice(0, 5))
+        }).catch(() => {})
+    }, 200)
+    return () => { current = false; clearTimeout(timeout) }
+  }, [value, focused, api, members, owner])
+  return <div className="tc-nick">
+    <input required name="nickname" autoComplete="off" maxLength={255} aria-label={t('project.nickname')}
+      placeholder={t('project.nickname')} value={value} onChange={e => set(e.target.value)}
+      onFocus={() => focus(true)} onBlur={() => focus(false)}
+      onKeyDown={e => {
+        if (!items.length || e.nativeEvent.isComposing) return
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault()
+          highlight(e.key === 'ArrowDown' ? (index + 1) % items.length : index <= 0 ? items.length - 1 : index - 1)
+        } else if (e.key === 'Enter' && items[index]) {
+          e.preventDefault(); set(items[index])
+        } else if (e.key === 'Escape') { e.preventDefault(); suggest([]) }
+      }}/>
+    {!!items.length && <div>{items.map((n, i) => <button type="button" className={index === i ? 'tc-soft' : ''}
+      key={n} onPointerDown={e => e.preventDefault()} onClick={() => set(n)}><User/>{n}</button>)}</div>}
+  </div>
+}
+
+function MemberRow({ member, t, allowed, save, remove }: {
+  member: Member; t: T; allowed: Permission[]
+  save: (role: Role, grants: Permission[]) => Promise<void>; remove: () => void
+}) {
+  const [expanded, toggle] = useState(false)
+  const panel = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (expanded) panel.current?.scrollIntoView({block: 'nearest'})
+  }, [expanded])
+  const [role, change] = useState(member.role)
+  const [grants, grant] = useState(member.permissions)
+  const editable = allowed.includes('manage_members') && member.permissions.every(p => allowed.includes(p))
+  const label = <><User/><strong>{member.nickname}{!member.accepted && <small>{t('project.pending')}</small>}</strong>
+    <small>{t(member.role === 'editor' ? 'role.editor' : 'role.co_author')}</small></>
+  if (!editable) return <div className="tc-row">{label}</div>
   return <>
-    <button type="button" className={props.triggerClassName ?? ('tc-launch' + (props.sidebar ? ' tc-sidebar' : ''))} onClick={() => show(true)}>
-      <Folders size={17}/>{props.t('project.projects')}{props.sidebar && <ChevronRight size={15}/>}</button>
-    {(shown || !!props.chat) && createPortal(<Workspace key={[props.userId, props.chat, props.message].join('-')} {...props} close={close} />, document.body)}
+    <button className="tc-row" aria-expanded={expanded} onClick={() => toggle(!expanded)}>
+      {label}<ChevronRight style={{transform: expanded ? 'rotate(90deg)' : undefined}}/>
+    </button>
+    {expanded && <div ref={panel} className="tc-stack tc-member">
+      <label>{t('project.role')}<select value={role} onChange={e => change(e.target.value as Role)}>
+        <option value="editor">{t('role.editor')}</option><option value="co_author">{t('role.co_author')}</option>
+      </select></label>
+      <div className="tc-grants">{permissions.map(key => <label key={key} className="tc-check">
+        <input type="checkbox" checked={grants.includes(key)} disabled={!allowed.includes(key)}
+          onChange={e => grant(e.target.checked ? [...grants, key] : grants.filter(p => p !== key))}/>
+        {t(key === 'invite' ? 'project.invitePermission' : ('project.' + key) as TranslationKey)}
+      </label>)}</div>
+      <div className="tc-actions">
+        <button className="tc-leave" onClick={remove}>{t('project.remove')}</button>
+        <button onClick={() => { toggle(false); change(member.role); grant(member.permissions) }}>{t('common.cancel')}</button>
+        <button className="tc-primary" onClick={() => save(role, grants)}>{t('common.save')}</button>
+      </div>
+    </div>}
   </>
 }
 
-function Workspace({ api, t, open, close, userId, siteUrl, chat, message }: WorkspaceProps & { close: () => void }) {
+type WorkspaceProps = Props & { initialProject?: number; chat?: number; message?: number; dismissChat?: () => void; siteUrl: string; userId: number; open: (id: number) => void }
+export function Projects(props: WorkspaceProps & { sidebar?: boolean; triggerClassName?: string }) {
+  const [shown, show] = useState(false)
+  const close = () => { show(false); if (props.chat || props.initialProject) props.dismissChat?.() }
+  return <>
+    <button type="button" className={props.triggerClassName ?? ('tc-launch' + (props.sidebar ? ' tc-sidebar' : ''))} onClick={() => show(true)}>
+      <Folders size={17}/>{props.t('project.projects')}{props.sidebar && <ChevronRight size={15}/>}</button>
+    {(shown || !!props.chat || !!props.initialProject) && createPortal(<Workspace key={[props.userId, props.initialProject, props.chat, props.message].join('-')} {...props} close={close} />, document.body)}
+  </>
+}
+
+function Workspace({ api, t, open, close, userId, siteUrl, chat, message, initialProject }: WorkspaceProps & { close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [list, setList] = useState<Project[]>([])
-  const [id, select] = useState<number | undefined>(chat)
+  const [id, select] = useState<number | undefined>(chat ?? initialProject)
   const [data, setData] = useState<Detail>()
   const [available, setAvailable] = useState<Pick<Article, 'id' | 'title'>[]>([])
   const [tab, switchTab] = useState<'articles' | 'people' | 'chat' | 'share'>(chat ? 'chat' : 'articles')
@@ -181,10 +269,12 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message }: Work
   const matches = available.filter(a => a.title.toLowerCase().includes(articleQuery.trim().toLowerCase()))
   const [creating, setCreating] = useState(false)
   const [loaded, setLoaded] = useState(false)
+  const [invited, resetInvite] = useState(0)
   const [inviteRole, setInviteRole] = useState<Role>('editor')
   const [currentFolder, browse] = useState('')
   const [subfolder, setSubfolder] = useState('')
-  type Action = 'choose' | 'move' | 'existing' | 'draft' | 'import'
+  const [targetFolder, setTargetFolder] = useState('')
+  type Action = 'settings' | 'newFolder' | 'folderSettings' | 'choose' | 'move' | 'existing' | 'draft' | 'import'
   const [action, setAction] = useState<Action>()
   const fileInput = useRef<HTMLInputElement>(null)
   const dirInput = useRef<HTMLInputElement>(null)
@@ -197,7 +287,10 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message }: Work
   const pick = (items: FileList | null) => { markPicked(true); choose(Array.from(items ?? []).filter(file =>
     /\.(md|markdown)$/i.test(file.name) && !(file.webkitRelativePath || file.name).split('/').some(part => part.startsWith('.')))) }
   const [copied, copy] = useState(false)
+  const can = (key: Permission) => !!data?.permissions.includes(key)
   const project = list.find(p => p.id === id)
+  const link = data?.links[inviteRole]
+  const inviteUrl = siteUrl + '/projects/join/' + link
   const path = '/projects/' + id
   const url = siteUrl + '/projects/' + id
   useEffect(() => { dialog.current?.showModal() }, [])
@@ -209,11 +302,12 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message }: Work
       setList(rows); setLoaded(true)
       if (!id) return
       if (!rows.some(p => p.id === id && (p.owner || p.accepted))) { select(undefined); setData(undefined); return }
-      const [detail, options] = await Promise.all([api.get<Detail>(path),
-        rows.some(p => p.id === id && p.owner) ? api.get<Pick<Article, 'id' | 'title'>[]>('/projects/available') : []])
+      const detail = await api.get<Detail>(path)
+      const options = detail.permissions.includes('create_articles')
+        ? await api.get<Pick<Article, 'id' | 'title'>[]>('/projects/available') : []
       if (current) {
         setData(detail); setAvailable(options)
-        browse(prev => ancestors(prev).reverse().find(f => detail.articles.some(a => a.folder === f || a.folder.startsWith(f + '/'))) ?? '')
+        browse(prev => ancestors(prev).reverse().find(f => detail.folders.includes(f) || detail.articles.some(a => a.folder === f || a.folder.startsWith(f + '/'))) ?? '')
       }
     }
     load().catch(() => { if (current) { fail(true); setData(undefined) } })
@@ -237,8 +331,8 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message }: Work
   const role = (p: Project) => t(p.owner ? 'project.owner' : p.role === 'editor' ? 'role.editor' : 'role.co_author')
   const invitations = list.filter(p => !p.owner && !p.accepted)
   const joined = list.filter(p => p.owner || p.accepted)
-  const visible = data?.articles.filter(a => a.access_state === 'public') ?? []
-  const folders = Array.from(new Set(data?.articles.flatMap(a => ancestors(a.folder))))
+  const visible = data?.articles.filter(a => a.access_state === 'public' || (data.include_links && a.access_state === 'link')) ?? []
+  const folders = Array.from(new Set([...(data?.folders ?? []), ...(data?.articles.flatMap(a => ancestors(a.folder)) ?? [])]))
   const options = [
     ['draft', FilePlus, 'project.newDraft', 'project.write'],
     ['existing', Files, 'project.existing', 'project.reuse'],
@@ -297,13 +391,56 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message }: Work
         {!list.length && !error && <p className="tc-empty">{loaded ? <><Folders/>{t('project.begin')}</> : t('common.loading')}</p>}
       </div> : data && project ? <>
         <nav>{([['articles', Files], ['people', Users], ['chat', MessageCircle], ['share', Globe]] as const).map(([key, Icon]) =>
-          <button key={key} aria-pressed={tab === key} onClick={() => { if (tab !== key) { start(); switchTab(key) } }}>
+          <button key={key} aria-pressed={tab === key} onClick={() => { if (tab !== key) { start(); copy(false); switchTab(key) } }}>
             <Icon/>{t(('project.' + key) as TranslationKey)}
           </button>)}</nav>
         <div className="tc-body" key={tab + action}>
         {tab === 'articles' && <>
           {!project.owner && <p className="tc-hint">{role(project)} · {t(project.role === 'editor' ? 'project.suggest' : 'project.edit')}</p>}
-          {project.owner && action ? <div className="tc-stack">
+          {action === 'settings' && moving ? <form className="tc-stack" onSubmit={event => {
+            event.preventDefault()
+            const values = new FormData(event.currentTarget)
+            void run(async () => {
+              await api.post(path + '/articles/' + moving.id + '/settings', Object.fromEntries(values))
+              start()
+            })
+          }}>
+            <strong>{t('project.articleSettings')}</strong>
+            <label>{t('project.draftTitle')}<input required maxLength={500} defaultValue={moving.title} name="title"/></label>
+            <label>{t('project.visibility')}<select defaultValue={moving.access_state} name="access_state">
+              <option value="private">{t('publish.private')}</option>
+              <option value="link">{t('publish.link')}</option>
+              <option value="public">{t('publish.public')}</option>
+            </select></label>
+            {data.listed && data.include_links && <small>{t('project.include_links')}</small>}
+            <div className="tc-actions"><button type="button" onClick={() => start()}>{t('common.cancel')}</button>
+              <button className="tc-primary">{t('common.save')}</button></div>
+          </form> : action === 'newFolder' || action === 'folderSettings' ? <form className="tc-stack" onSubmit={event => {
+            event.preventDefault()
+            const name = String(new FormData(event.currentTarget).get('name')).trim()
+            void run(async () => {
+              if (action === 'newFolder') {
+                const folder = [currentFolder, name].filter(Boolean).join('/')
+                await api.post(path + '/folders', {folder})
+                browse(folder)
+              } else await api.post(path + '/folders/change', {path: targetFolder, name})
+              start()
+            })
+          }}>
+            <label>{t(action === 'newFolder' ? 'project.newFolder' : 'project.folderSettings')}
+              <input autoFocus required pattern="[^\/]+" name="name" maxLength={320} defaultValue={action === 'newFolder' ? '' : targetFolder.split('/').pop()}/>
+            </label>
+            <div className="tc-actions">
+              {action === 'folderSettings' && <button type="button" className="tc-leave" onClick={() => {
+                if (confirm(t('project.lift'))) void run(async () => {
+                  await api.post(path + '/folders/change', {path: targetFolder})
+                  start()
+                })
+              }}>{t('project.deleteFolder')}</button>}
+              <button type="button" onClick={() => start()}>{t('common.cancel')}</button>
+              <button className="tc-primary">{t(action === 'newFolder' ? 'project.create' : 'common.save')}</button>
+            </div>
+          </form> : action ? <div className="tc-stack">
             <div className="tc-line">
               <button aria-label={t('common.back')} onClick={() => start(action !== 'choose' && !moving && data.articles.length ? 'choose' : undefined)}><ArrowLeft/></button>
               <strong>{moving ? t('project.move') + ' · ' + moving.title : t(options.find(([key]) => action === key)?.[2] ?? 'project.add')}</strong>
@@ -348,7 +485,7 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message }: Work
               {action === 'import' && <>
                 <div className="tc-actions">
                   <button type="button" className="tc-soft" onClick={() => fileInput.current?.click()}><Files/>{t('project.files')}</button>
-                  <button type="button" className="tc-soft" onClick={() => dirInput.current?.click()}><Folder/>{t('project.directory')}</button>
+                  {can('create_folders') && <button type="button" className="tc-soft" onClick={() => dirInput.current?.click()}><Folder/>{t('project.directory')}</button>}
                 </div>
                 <input hidden ref={fileInput} type="file" multiple accept=".md,.markdown" onChange={event => { pick(event.target.files); event.target.value = '' }}/>
                 <input hidden ref={dirInput} type="file" multiple {...{ webkitdirectory: '' }} onChange={event => { pick(event.target.files); event.target.value = '' }}/>
@@ -361,7 +498,7 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message }: Work
                   {folders.map(f => <option key={f}>{f}</option>)}
                 </select>
               </label>
-              <label>{t('project.subfolder')}<input maxLength={320} placeholder={t('project.folder')} value={subfolder} onChange={e => setSubfolder(e.target.value)}/></label>
+              {can('create_folders') && <label>{t('project.subfolder')}<input maxLength={320} placeholder={t('project.folder')} value={subfolder} onChange={e => setSubfolder(e.target.value)}/></label>}
               {action !== 'move' && <p className="tc-hint">{t('project.grant')}</p>}
               <div className="tc-actions">
                 <button type="button" onClick={() => start()}>{t('common.cancel')}</button>
@@ -372,41 +509,58 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message }: Work
                 </button>
               </div>
             </form>}
-          </div> : !data.articles.length && project.owner ? <>
+          </div> : !data.articles.length && !folders.length && can('create_articles') ? <>
             <h3>{t('project.first')}</h3>{choices}
+            {can('create_folders') && <button className="tc-soft" onClick={() => start('newFolder')}><FolderPlus/>{t('project.newFolder')}</button>}
           </> : <Tree t={t} articles={data.articles} open={aid => { close(); open(aid) }}
-            folder={currentFolder} navigate={browse} add={project.owner ? () => start('choose') : undefined}
-            move={project.owner ? a => start('move', a) : undefined}
-            remove={project.owner ? a => { if (confirm(a.title + '\n' + t('project.confirm'))) void run(() => api.delete(path + '/articles/' + a.id)) } : undefined} />}
+            folder={currentFolder} navigate={browse} paths={folders}
+            createFolder={can('create_folders') ? () => start('newFolder') : undefined}
+            editFolder={can('manage_folders') ? f => { setTargetFolder(f); start('folderSettings') } : undefined}
+            edit={can('manage_articles') ? a => start('settings', a) : undefined}
+            add={can('create_articles') ? () => start('choose') : undefined}
+            move={can('manage_articles') ? a => start('move', a) : undefined}
+            remove={can('manage_articles') ? a => { if (confirm(a.title + '\n' + t('project.confirm'))) void run(() => api.delete(path + '/articles/' + a.id)) } : undefined} />}
         </>}
         {tab === 'people' && <>
           <p className="tc-hint">{t('project.access')}</p>
-          {project.owner && <form className="tc-stack" onSubmit={event => {
+          {can('invite') && <form className="tc-stack" onSubmit={event => {
             event.preventDefault()
             const form = event.currentTarget
             const values = new FormData(form)
             void run(async () => {
               await api.post(path + '/members', { nickname: values.get('nickname'), role: inviteRole })
-              form.reset()
+              resetInvite(n => n + 1); copy(false)
               setInviteRole('editor')
             })
           }}>
             <div className="tc-actions">
-              <input name="nickname" required aria-label={t('project.nickname')} placeholder={t('project.nickname')} />
-              <select aria-label={t('project.role')} value={inviteRole} onChange={e => setInviteRole(e.target.value as Role)}>
+              <Nickname key={invited} api={api} t={t} members={data.members} owner={project.nickname}/>
+              <select aria-label={t('project.role')} value={inviteRole} onChange={e => { setInviteRole(e.target.value as Role); copy(false) }}>
                 <option value="editor">{t('role.editor')}</option><option value="co_author">{t('role.co_author')}</option>
               </select>
               <button className="tc-primary"><UserPlus/>{t('project.invite')}</button>
             </div>
             <small>{t(inviteRole === 'editor' ? 'project.suggest' : 'project.edit')}</small>
+            <div className="tc-actions">
+              <strong>{t('project.link')} · {t(inviteRole === 'editor' ? 'role.editor' : 'role.co_author')}</strong>
+              {link ? <>
+                <button type="button" onClick={() => {
+                  if (confirm(t('project.revoke') + '?')) void run(() => api.delete(path + '/links/' + inviteRole))
+                }}>{t('project.revoke')}</button>
+                <button type="button" className="tc-soft" onClick={() => navigator.clipboard.writeText(inviteUrl)
+                  .then(() => copy(true)).catch(() => fail(true))}><Copy/>{t(copied ? 'common.copied' : 'project.copy')}</button>
+              </> : <button type="button" className="tc-soft" onClick={() => {
+                copy(false); void run(() => api.post(path + '/links/' + inviteRole))
+              }}><Link2/>{t('project.generate')}</button>}
+            </div>
+            {link && <input readOnly value={inviteUrl} onFocus={e => e.target.select()} aria-label={t('project.link')}/>}
           </form>}
           <h3>{t('project.people')}</h3>
           <div className="tc-row"><User/><strong>{project.nickname}</strong>{t('project.owner')}</div>
-          {data.members.map(m => <div className="tc-row" key={m.user_id}>
-            <User/><strong>{m.nickname}{!m.accepted && <small>{t('project.pending')}</small>}</strong>
-            {t(m.role === 'editor' ? 'role.editor' : 'role.co_author')}
-            {project.owner && <button aria-label={t('project.remove') + ' · ' + m.nickname} title={t('project.remove')} onClick={() => leave(m.user_id)}><X/></button>}
-          </div>)}
+          {data.members.map(m => <MemberRow key={[m.user_id, m.role, ...m.permissions].join('-')}
+            t={t} member={m} allowed={m.user_id === userId ? [] : data.permissions}
+            remove={() => leave(m.user_id)} save={(role, permissions) =>
+              run(() => api.post(path + '/members/' + m.user_id, {role, permissions}))}/>)}
           {!project.owner && <button className="tc-leave" onClick={() => leave(userId)}>{t('project.leave')}</button>}
         </>}
         {tab === 'chat' && <Chat api={api} path={path} t={t} focus={chat === id ? message : undefined} />}
@@ -418,6 +572,9 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message }: Work
             })}>{t(data.listed ? 'project.unlist' : 'project.list')}</button>}
           </div>
           <p>{t('project.notice')}</p>
+          <label className="tc-check"><input type="checkbox" checked={data.include_links} disabled={!project.owner}
+            onChange={() => run(() => api.post(path + '/visibility?listed=' + data.listed + '&include_links=' + !data.include_links))}/>
+            {t('project.include_links')}</label>
           {data.listed && <div className="tc-actions">
             <input readOnly value={url} onFocus={e => e.target.select()} aria-label={t('project.share')}/>
             <button className="tc-soft" onClick={() => navigator.clipboard.writeText(url).then(() => copy(true)).catch(() => fail(true))}>

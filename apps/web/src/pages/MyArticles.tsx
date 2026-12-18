@@ -122,9 +122,10 @@ export default function MyArticles() {
     <div className="max-w-6xl mx-auto px-4 py-8">
       <div className="flex flex-wrap gap-3 items-center justify-between mb-6">
         <h1 className="text-3xl font-bold mr-auto">{t('myArticles.title')}</h1>
-        {user && <Projects chat={Number(searchParams.get('chat')) || undefined} message={Number(searchParams.get('message')) || undefined}
+        {user && <Projects initialProject={Number(searchParams.get('project')) || undefined} chat={Number(searchParams.get('chat')) || undefined} message={Number(searchParams.get('message')) || undefined}
           dismissChat={() => {
             const params = new URLSearchParams(searchParams)
+            params.delete('project')
             params.delete('chat')
             params.delete('message')
             navigate({ search: params.toString() }, { replace: true })

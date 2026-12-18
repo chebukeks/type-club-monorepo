@@ -60,6 +60,8 @@ export default function App() {
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
         <Route path="/settings" element={<Protected><Settings /></Protected>} />
+        <Route path="/projects/invite/:projectId" element={<JoinPage />} />
+        <Route path="/projects/join/:projectToken" element={<JoinPage />} />
         <Route path="/projects/:id" element={<ProjectPage />} />
         <Route path="/articles" element={<Articles />} />
         <Route path="/my-articles" element={<Protected><MyArticles /></Protected>} />

@@ -89,6 +89,8 @@ export default function Editor({ guest }: { guest?: GuestCollaboration }) {
   autosaveRef.current = autosave;
   const contentRef = useRef(content);
   contentRef.current = content;
+  const [canRename, setCanRename] = useState(true);
+  const savedTitle = useRef(title);
   const titleRef = useRef(title);
   titleRef.current = title;
 
@@ -107,6 +109,8 @@ export default function Editor({ guest }: { guest?: GuestCollaboration }) {
         return;
       }
       setUserRole(role);
+      setCanRename(a.can_rename ?? role !== "editor");
+      savedTitle.current = a.title;
       setTitle(a.title);
       setContent(a.content);
       setAccessState(a.access_state);
@@ -136,7 +140,10 @@ export default function Editor({ guest }: { guest?: GuestCollaboration }) {
         if (articleId) {
           // Content is owned and persisted by the collab-server. Only sync
           // metadata (title) from the client to avoid clobbering the live doc.
-          await articlesApi.update(articleId, { title: titleRef.current });
+          const title = titleRef.current;
+          if (!canRename || savedTitle.current === title) return;
+          await articlesApi.update(articleId, { title });
+          savedTitle.current = title;
         } else {
           const defaultSlug = generateRandomSlug();
           const res = await articlesApi.create({ title: titleRef.current || t('common.untitled'), content: contentRef.current, slug: defaultSlug });
@@ -149,7 +156,7 @@ export default function Editor({ guest }: { guest?: GuestCollaboration }) {
       }
     }, 5000);
     return () => clearInterval(interval);
-  }, [articleId, guest, navigate, t, userRole]);
+  }, [articleId, guest, navigate, t, userRole, canRename]);
 
   const handlePublish = useCallback(
     async (newState: string, newSlug: string, options: PublicationOptions) => {
@@ -184,6 +191,7 @@ export default function Editor({ guest }: { guest?: GuestCollaboration }) {
     <div className="h-screen flex flex-col overflow-hidden">
       <EditorHeader
         title={title}
+        canRename={canRename}
         setTitle={setTitle}
         guestNickname={guest?.nickname}
         editorMode={editorMode}
