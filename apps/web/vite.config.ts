@@ -9,7 +9,7 @@ export default defineConfig({
     __DESKTOP_VERSION__: JSON.stringify(desktopPkg.version),
   },
   server: {
-    host: "127.0.0.1",
+    host: "0.0.0.0",
     port: 5173,
     strictPort: true,
     proxy: {

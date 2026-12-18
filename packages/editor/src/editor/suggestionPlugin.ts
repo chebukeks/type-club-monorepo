@@ -1,3 +1,4 @@
+import { createSuggestionId } from "./suggestionId";
 import { Plugin, PluginKey, Transaction, TextSelection } from "prosemirror-state";
 import { Fragment, Slice, Node as PMNode, Schema } from "prosemirror-model";
 
@@ -118,7 +119,7 @@ function applySuggestionDelete(
   if (from >= to) return;
 
   const adj = getAdjacentDeleteMarkInfo(tr.doc, from, to, pluginState.authorId);
-  const odId = adj?.odId || crypto.randomUUID();
+  const odId = adj?.odId || createSuggestionId();
   const sugCreatedAt = adj?.sugCreatedAt || new Date().toISOString();
 
   const deleteMark = schema.marks.suggestion_delete.create({
@@ -338,7 +339,7 @@ export function createSuggestionPlugin(options: SuggestionPluginOptions): Plugin
 
         // Check if adjacent insert mark exists to group typing into a contiguous suggestion
         const adj = getAdjacentInsertMarkInfo(tr.doc, mappedTo, pluginState.authorId);
-        const odId = adj?.odId || crypto.randomUUID();
+        const odId = adj?.odId || createSuggestionId();
         const sugCreatedAt = adj?.sugCreatedAt || new Date().toISOString();
 
         const insertMark = view.state.schema.marks.suggestion_insert.create({
@@ -371,7 +372,7 @@ export function createSuggestionPlugin(options: SuggestionPluginOptions): Plugin
           applySuggestionDelete(tr, view.state.schema, from, to, pluginState);
         }
 
-        const odId = crypto.randomUUID();
+        const odId = createSuggestionId();
         const sugCreatedAt = new Date().toISOString();
 
         const insertMark = view.state.schema.marks.suggestion_insert.create({
@@ -430,7 +431,7 @@ export function createSuggestionPlugin(options: SuggestionPluginOptions): Plugin
               if (!tr) tr = newState.tr;
 
               const insertMark = newState.schema.marks.suggestion_insert.create({
-                odId: crypto.randomUUID(),
+                odId: createSuggestionId(),
                 sugAuthorId: pluginState.authorId,
                 sugAuthorName: pluginState.authorName,
                 sugColor: pluginState.color,

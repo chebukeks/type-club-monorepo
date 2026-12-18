@@ -56,6 +56,12 @@ npm run dev:web
 # → http://localhost:5173
 ```
 
+To test on a phone, connect it to the same trusted network and open the
+`Network` URL that Vite prints for your Wi-Fi or Ethernet adapter. Vite proxies
+`/api`, `/uploads` and `/collab` to the services on the development machine.
+To restrict the web server to this machine, run
+`npm run dev -w apps/web -- --host 127.0.0.1`.
+
 ### Native backend without Docker (optional)
 
 If you prefer running the Python backend locally:
@@ -74,7 +80,7 @@ python -m app.main
 | Service | URL / Port | Description |
 |---|---|---|
 | **Web Frontend** | `http://localhost:5173` | React SPA |
-| **Desktop Dev** | Native window | Tauri with bundled UI |
+| **Desktop Dev** | `http://127.0.0.1:5174` | Vite UI for the native Tauri window, loopback only |
 | **Backend API** | `http://localhost:8000` | FastAPI REST API (`/api/docs` in dev) |
 | **Collab Server** | `ws://localhost:8001/collab` | Yjs WebSocket server |
 | **Mailpit** | `http://localhost:8025` | Local email capture web UI |

@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import nspell from 'nspell'
 import ru from 'dictionary-ru'
@@ -8,6 +8,12 @@ import { addRussianYoWords } from '../../electron/russianYoWords.ts'
 
 const output = new URL('../../src-tauri/gen/spelling/', import.meta.url)
 mkdirSync(output, { recursive: true })
+// Cargo tracks these files by modification time. Avoid relinking on every dev launch.
+function writeDictionary(name, data) {
+  const file = new URL(name, output)
+  if (!existsSync(file) || readFileSync(file, 'utf8') !== data) writeFileSync(file, data)
+}
+
 for (const [lang, dictionary] of Object.entries({ ru, en })) {
   const spell = nspell(dictionary)
   if (lang === 'ru') addRussianYoWords(spell)
@@ -21,11 +27,11 @@ for (const [lang, dictionary] of Object.entries({ ru, en })) {
     replacements: spell.replacementTable,
     excluded: excluded ? words.filter(word => spell.data[word].includes(excluded)) : [],
   }
-  writeFileSync(new URL(lang + '.json', output), JSON.stringify(rules))
+  writeDictionary(lang + '.json', JSON.stringify(rules))
   if (lang === 'en') {
     // SCOWL accepts additional spellings but never proposes replacements.
-    writeFileSync(new URL('en-suggest.txt', output), words.join('\n'))
+    writeDictionary('en-suggest.txt', words.join('\n'))
     for (const word of createRequire(import.meta.url)('an-array-of-english-words')) words.push(word)
   }
-  writeFileSync(new URL(lang + '.txt', output), words.join('\n'))
+  writeDictionary(lang + '.txt', words.join('\n'))
 }

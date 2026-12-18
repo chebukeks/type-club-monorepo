@@ -1,7 +1,9 @@
 # Type Club Desktop на Rust и Tauri
 
-`npm run dev:desktop` собирает общий интерфейс React и запускает клиент Tauri.
-Для локального API используйте `npm run dev:desktop:local`. Старую оболочку
+`npm run dev:desktop` запускает клиент Tauri с основным API сайта.
+Для локального API на порту 8000 используйте `npm run dev:desktop:local`.
+Обе команды выполняются из корня и используют один порт 5174. Перед переключением
+режима закройте окно редактора. Старую оболочку
 для сравнения запускает `npm run dev:electron -w apps/desktop`.
 
 После `npm ci` из корня выполните `npm run build:desktop`. Готовые файлы
@@ -13,7 +15,9 @@
 | Linux x64 и ARM64 | Python 3, WebKitGTK 4.1, librsvg и D-Bus с заголовками, patchelf, rpm | DEB, RPM, AppImage |
 | macOS Intel и Apple Silicon | Python 3, Xcode Command Line Tools, rustup | DMG, ZIP с приложением |
 
-На Windows выберите `stable-x86_64-pc-windows-gnu` через `RUSTUP_TOOLCHAIN`.
+На Windows x64 при запуске dev-режима автоматически выбирается установленный
+`stable-x86_64-pc-windows-gnu`, если в PATH есть MinGW x64. Явное значение
+`RUSTUP_TOOLCHAIN` имеет приоритет. Для релизной сборки выберите GNU через эту переменную.
 В ZIP распакуйте оба файла в доступный для записи каталог. Профиль хранится
 в соседней папке `Data`. Для переноса настроек из старой оболочки доступен
 импорт в настройках. В Linux сборка CI идёт на целевой архитектуре. На macOS
@@ -85,9 +89,10 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml
 .\src-tauri\target\debug\type-club-tauri.exe
 ```
 
-`npm run tauri:dev` собирает интерфейс и сразу запускает приложение. После
-правок интерфейса повторите команду. Сборка встраивает `dist-tauri` в исполняемый
-файл, рядом с которым должна оставаться `WebView2Loader.dll`.
+`npm run tauri:dev` запускает Vite на `127.0.0.1:5174` и открывает приложение.
+Изменения интерфейса подхватываются автоматически. После правок Rust перезапустите
+команду. Обычная сборка встраивает `dist-tauri` в исполняемый файл,
+рядом с которым должна оставаться `WebView2Loader.dll`.
 
 ### Установщик Windows
 
