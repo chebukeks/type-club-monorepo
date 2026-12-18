@@ -1,3 +1,9 @@
+import { selectionDrag } from '../../src/selectionDrag'
+import { EditorState, TextSelection } from 'prosemirror-state'
+import { schema } from 'prosemirror-schema-basic'
+import { Schema } from 'prosemirror-model'
+import { addListNodes } from 'prosemirror-schema-list'
+import { history, undo } from 'prosemirror-history'
 import { createRoot } from 'react-dom/client'
 import * as Y from 'yjs'
 import { WebsocketProvider } from 'y-websocket'
@@ -27,7 +33,41 @@ function Session({ id, user }: { id: number; user: User | null }) {
   return null
 }
 
+async function checkSelectionDrag() {
+  const { EditorView } = await import('prosemirror-view')
+  const doc = schema.node('doc', null, [schema.node('paragraph', null, schema.text('abc def'))])
+  const view = new EditorView(document.body, {
+    state: EditorState.create({doc, selection: TextSelection.create(doc, 1, 4), plugins: [history(), selectionDrag]}),
+  })
+  view.dom.style.whiteSpace = 'pre-wrap'
+  view.focus()
+  const mouse = (name: string, pos: number) => {
+    const rect = view.coordsAtPos(pos)
+    view.dom.dispatchEvent(new MouseEvent(name, {bubbles: true, cancelable: true,
+      buttons: name === 'mouseup' ? 0 : 1, clientX: rect.left, clientY: (rect.top + rect.bottom) / 2}))
+  }
+  mouse('mousedown', 2)
+  mouse('mousemove', 8)
+  mouse('mouseup', 8)
+  check(view.state.doc.textContent === ' defabc')
+  check(undo(view.state, view.dispatch) && view.state.doc.eq(doc))
+  step = 'selection-list-drag'
+  const list = new Schema({nodes: addListNodes(schema.spec.nodes, 'paragraph block*', 'block'), marks: schema.spec.marks})
+  const item = (text: string) => list.node('list_item', null, list.node('paragraph', null, list.text(text)))
+  const items = list.node('doc', null, list.node('bullet_list', null, [item('abc def'), item('xyz')]))
+  view.updateState(EditorState.create({doc: items, selection: TextSelection.create(items, 3, 6), plugins: [history(), selectionDrag]}))
+  view.focus()
+  mouse('mousedown', 4)
+  mouse('mousemove', 17)
+  mouse('mouseup', 17)
+  check(view.state.doc.eq(list.node('doc', null, list.node('bullet_list', null, [item(' def'), item('xyzabc')]))))
+  check(undo(view.state, view.dispatch) && view.state.doc.eq(items))
+  view.destroy()
+}
+
 async function run() {
+  step = 'selection-drag'
+  await checkSelectionDrag()
   const sockets = new Set<WebSocket>()
   window.WebSocket = class extends WebSocket {
     constructor(url: string | URL, protocols?: string | string[]) {
@@ -53,13 +93,20 @@ async function run() {
   await authApi.logout()
   setToken(author.access_token, false)
   step = 'create'
-  const { id } = await articlesApi.create({ title: 'Проверка', slug: 'sample', content: 'Начало' })
+  const localNote = '<span class="suggestion-note" data-note-id="n" data-sug-author-id="0" data-sug-author-name="Советчик" data-note-text="draft-note"></span>'
+  const { id } = await articlesApi.create({ title: 'Проверка', slug: 'sample', content: 'Начало' + localNote })
   step = 'list'
   check((await articlesApi.myListPaged({ q: 'Проверка' })).some(a => a.id === id))
   step = 'update'
   await articlesApi.update(id, { title: 'Новый заголовок', access_state: 'public' })
   check((await articlesApi.get(id)).access_state === 'public')
-  check((await articlesApi.download(id)).content === 'Начало')
+  step = 'local-note-publication'
+  const original = (await articlesApi.download(id)).content
+  check(original.includes('draft-note') && original.includes('data-sug-author-id="' + user.id + '"'))
+  check(original.includes('data-sug-author-name="' + user.nickname + '"'))
+  setToken(null)
+  check((await articlesApi.get(id)).content === 'Начало')
+  setToken(author.access_token, false)
   step = 'image'
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 8
@@ -76,7 +123,9 @@ async function run() {
   step = 'second-user'
   const partner = await authApi.login({ email: 'test@example.com', password: TEST_PASSWORD })
   setToken(partner.access_token)
+  check((await articlesApi.get(id)).content === 'Начало')
   await api.post('/articles/shared/' + link.token + '/join')
+  check((await articlesApi.get(id)).content === original)
   const second = await authApi.me()
   root.render(<Session id={id} user={second} />)
   step = 'coauthor-role'
@@ -112,6 +161,7 @@ async function run() {
   await until(() => fragment.toString().includes('Ответ'))
   step = 'persist'
   await until(async () => (await articlesApi.get(id)).content.includes('Ответ'))
+  check((await articlesApi.get(id)).content.includes('draft-note'))
   peer.destroy()
   doc.destroy()
   step = 'peer-left'
@@ -156,6 +206,45 @@ async function run() {
   step = 'project-leave'
   await api.delete(path + '/members/' + second.id)
   await api.get(path).then(() => check(false), e => check(e instanceof ApiError && e.status === 404))
+  step = 'project-links'
+  setToken(author.access_token)
+  const links = path + '/links/editor'
+  const { token } = await api.post<{token: string}>(links)
+  const shared = '/projects/shared/' + token
+  setToken(null)
+  check((await api.get<{ role: string }>(shared)).role === 'editor')
+  setToken(partner.access_token)
+  await api.post(shared + '/join')
+  const participant = path + '/members/' + second.id
+  const deny = (p: Promise<unknown>) => p.then(() => check(false), e => check(e instanceof ApiError && e.status === 403))
+  await deny(api.post(path + '/articles', {title: 'Denied'}))
+  await deny(api.post(participant, {role: 'co_author', permissions: ['manage_members']}))
+  setToken(author.access_token)
+  await api.delete(links)
+  await api.get(shared).then(() => check(false), e => check(e instanceof ApiError && e.status === 404))
+  await api.post(participant, {role: 'co_author', permissions: ['create_articles', 'manage_members']})
+  setToken(partner.access_token)
+  await deny(api.post(participant, {role: 'co_author', permissions: ['manage_articles']}))
+  await deny(api.post(path + '/articles', {title: 'Denied', folder: 'Secret'}))
+  await deny(articlesApi.update(draft.id, {title: 'Denied'}))
+  await deny(api.post(path + '/articles/' + draft.id + '/settings', {title: 'Denied', access_state: 'public'}))
+  const own = await api.post<{id:number}>(path + '/articles', {title:'Lake',folder:'Мир'})
+  step = 'project-reader-access'
+  setToken(author.access_token)
+  check((await articlesApi.get(own.id)).author_id === second.id)
+  await api.post(path + '/folders', {folder: 'Empty'})
+  await api.post(path + '/folders/change', {path: 'Empty'})
+  await api.post(path + '/articles/' + own.id + '/settings', {title:'Lake 2', access_state:'link'})
+  await api.post(path + '/folders/change', {path:'Мир', name:'Atlas'})
+  await api.post(path + '/visibility?listed=true')
+  type Page = {articles:{id:number;folder:string;title:string;access_state:string}[]}
+  check(!(await api.get<Page>(path + '/public')).articles.length)
+  await api.post(path + '/visibility?listed=true&include_links=true')
+  setToken(null)
+  const page = await api.get<Page>(path + '/public')
+  check(page.articles.length === 1 && page.articles[0].folder === 'Atlas' &&
+    page.articles[0].title === 'Lake 2' && page.articles[0].access_state === 'link')
+  setToken(partner.access_token)
   step = 'logout'
   await authApi.logout()
   await authApi.me().then(() => check(false), e => check(e instanceof ApiError && e.status === 401))

@@ -1,3 +1,4 @@
+import { selectionDrag } from '../selectionDrag'
 import { ContextPopup, clearInlineAction } from '@type-club/editor'
 import { editorShortcutCommands } from '@type-club/editor'
 import { runShortcut, useShortcuts } from '../context/ShortcutContext'
@@ -154,7 +155,7 @@ export function MarkdownEditor() {
     const noteNode = editorView.state.schema.nodes.suggestion_note.create({
       noteId: crypto.randomUUID(),
       sugAuthorId: user?.id ?? 0,
-      sugAuthorName: user?.nickname || t('editor.advisor'),
+      sugAuthorName: user?.nickname || t('suggestion.anonymous'),
       sugColor: '#f59e0b',
       noteText: noteText.trim(),
       sugCreatedAt: new Date().toISOString(),
@@ -1403,7 +1404,7 @@ export function MarkdownEditor() {
           handleTocUpdate(tocItems)
           if (sugItems) setSuggestions(sugItems)
         }}
-        extraPlugins={[typewriterPlugin, searchPlugin]}
+        extraPlugins={[typewriterPlugin, searchPlugin, ...(window.__TAURI__ ? [selectionDrag] : [])]}
         resolveImageSrc={resolveImageSrc}
         containerStyle={containerStyle}
         scrollTop={activeTab?.scrollTop}

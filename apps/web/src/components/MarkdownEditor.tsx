@@ -1,4 +1,4 @@
-import { ContextPopup, clearInlineAction } from '@type-club/editor'
+import { ContextPopup, clearInlineAction, createSuggestionId } from '@type-club/editor'
 import { useState, useRef, useMemo, useEffect } from "react";
 import { MessageCircleMore, Copy, Link2, HardDriveDownload, CloudUpload, Trash2, X, RefreshCw } from "lucide-react";
 import { ChangeImageSourceModal } from "./ChangeImageSourceModal";
@@ -236,7 +236,7 @@ export function MarkdownEditor({
     if (!view || !noteText.trim()) return;
     const { from } = view.state.selection;
     const noteNode = view.state.schema.nodes.suggestion_note.create({
-      noteId: crypto.randomUUID(),
+      noteId: createSuggestionId(),
       sugAuthorId: userId ?? 0,
       sugAuthorName: userNickname || t('editor.advisor'),
       sugColor: "#f59e0b",

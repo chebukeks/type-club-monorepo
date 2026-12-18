@@ -29,6 +29,7 @@ test('thread and multiline note survive markdown round trip', () => {
   const note = schema.nodes.suggestion_note.create({ noteText, replies, noteId: 'n1' })
   const doc = schema.nodes.doc.create(null, schema.nodes.paragraph.create(null, [schema.text('test '), note]))
   const saved = parseMarkdown(serializeMarkdown(doc)).firstChild!.lastChild!
+  assert.equal(saved.attrs.sugAuthorId, 0)
   assert.equal(saved.attrs.noteText, noteText)
   assert.equal(saved.attrs.replies, replies)
 })

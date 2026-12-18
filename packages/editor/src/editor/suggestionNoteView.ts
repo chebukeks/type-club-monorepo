@@ -1,3 +1,4 @@
+import { createSuggestionId } from './suggestionId'
 import { handleSendKey } from '../sendKey'
 import { NodeView, EditorView } from "prosemirror-view";
 import { Node as PMNode } from "prosemirror-model";
@@ -73,13 +74,15 @@ export class SuggestionNoteView implements NodeView {
       if (pos == null) return
       const attrs = { ...this.node.attrs }
       const items = replies(this.node)
-      if (editing === 'root') attrs.noteText = text
-      else {
+      if (editing === 'root') {
+        if (Number(attrs.sugAuthorId) !== this.user) return
+        attrs.noteText = text
+      } else {
         if (editing) {
           const item = items.find(row => row.id === editing && row.user === this.user)
           if (!item) return
           item.text = text
-        } else items.push({ id: crypto.randomUUID(), user: this.user, author: this.nickname || getTranslation(loc, 'suggestion.advisorDefaultName'), text })
+        } else items.push({ id: createSuggestionId(), user: this.user, author: this.nickname || getTranslation(loc, 'suggestion.anonymous'), text })
         attrs.replies = encodeURIComponent(JSON.stringify(items))
       }
       reset()

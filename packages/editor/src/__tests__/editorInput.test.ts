@@ -129,6 +129,24 @@ function beforeInput(inputType: string, data: string | null = null) {
   }
 }
 
+it('keeps the publisher identity and note thread when opening a published file in collaboration', () => {
+  const replies = encodeURIComponent(JSON.stringify([{id: 'r', user: 2, author: 'user', text: 'reply'}]))
+  const markdown = 'Before<span class="suggestion-note" data-sug-author-id="7" data-sug-author-name="publisher" ' +
+    'data-note-id="n" data-note-text="draft" data-replies="' + replies + '"></span> after'
+  const doc = new Doc()
+  try {
+    const fragment = doc.getXmlFragment('content')
+    seedYFragmentFromMarkdown(markdown, fragment)
+    const note = parseMarkdown(yFragmentToMarkdown(fragment)).firstChild!.child(1)
+    assert.equal(note.attrs.sugAuthorId, 7)
+    assert.equal(note.attrs.sugAuthorName, 'publisher')
+    assert.equal(note.attrs.noteText, 'draft')
+    assert.equal(note.attrs.replies, replies)
+  } finally {
+    doc.destroy()
+  }
+})
+
 it('saves an individual shared task in the CRDT without replacing other blocks', () => {
   const markdown = 'Introduction\n\n- [ ] Same\n  - [ ] Nested\n- [ ] Same\n\nConclusion'
   const doc = new Doc()
