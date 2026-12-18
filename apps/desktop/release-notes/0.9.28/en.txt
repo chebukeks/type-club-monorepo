@@ -1,0 +1,8 @@
+Windows, Linux and macOS builds now use Rust and Tauri: Windows requires WebView2, Linux uses WebKitGTK 4.1, and macOS uses the system WebKit.
+The portable Windows edition stores settings and document history in the Data folder beside the app; Electron settings can be imported from Settings.
+Projects are here: folders, materials, team roles and permissions, invitations by nickname or link, a public page and team chat with replies.
+You can add drafts, your articles and Markdown files to projects while keeping folders; articles can be moved, renamed, detached and given access settings.
+Articles can now be downloaded as Markdown from the reading page and publish dialog, optionally including discussions with "With notes".
+Comments and project chat now support replies; only the person you reply to receives the reply notification.
+Drop a .md or .markdown file on the website home page to create a private article; projects also support Markdown import as drafts.
+Added an in-app guide to features and keyboard shortcuts; fixed dragging selected text in the Rust client and note interactions.
