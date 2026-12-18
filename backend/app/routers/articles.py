@@ -1,7 +1,6 @@
 import hashlib
 import json
 from datetime import datetime, timedelta, timezone
-import logging
 import secrets
 import httpx
 import jwt
@@ -12,9 +11,12 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
-from app.models import Article, ArticleLike, CollaborationMember, Notification, User
+from app.models import Article, ArticleLike, CollaborationMember, Notification, User, ProjectArticle, Project
+from app.routers.projects import rights
 from app.config import settings
 from app.rate_limit import limiter
+from app.reader import attribute_local_notes, reader_markdown
+from app.collab_reload import notify_collab_server_reload
 from app.utils import escape_like
 from app.routers.auth import authenticate_user, check_scope, get_current_user, get_moderator_user, get_optional_user, get_verified_user
 from app.schemas import (
@@ -39,13 +41,11 @@ from app.schemas import (
 
 router = APIRouter(prefix="/api/articles", tags=["articles"])
 
-logger = logging.getLogger(__name__)
-
 
 def _can_download(article: Article, user: User | None) -> bool:
     if user and user.id == article.author_id:
         return True
-    role = next((member.role for member in article.collaborators if user and member.accepted and member.user_id == user.id), None)
+    role = _get_collaborator_role(article, user.id) if user else None
     if role:
         return role in article.download_roles
     return article.access_state in ("link", "public") and "reader" in article.download_roles
@@ -55,6 +55,8 @@ def _article_to_response(
     article: Article,
     author: User | None = None,
     current_user: User | None = None,
+    *,
+    editor: bool = False,
 ) -> ArticleResponse:
     nick = author.nickname if author else None
     liked = False
@@ -64,7 +66,7 @@ def _article_to_response(
         id=article.id,
         author_id=article.author_id,
         title=article.title,
-        content=article.content,
+        content=article.content if editor else reader_markdown(article.content),
         access_state=article.access_state,
         publication=PublicationOptions(download_roles=article.download_roles, checkbox_mode=article.checkbox_mode),
         can_download=_can_download(article, current_user),
@@ -171,7 +173,10 @@ async def list_my_articles(
             )
         )
     ).all()
-    collab_role_by_article: dict[int, str] = {row[0]: row[1] for row in collab_rows}
+    collab_role_by_article: dict[int, str] = {}
+    for aid, role in collab_rows:
+        if role == "co_author" or aid not in collab_role_by_article:
+            collab_role_by_article[aid] = role
 
     conditions = []
     if "author" in wanted_roles:
@@ -238,7 +243,7 @@ async def create_article(
     article = Article(
         author_id=current_user.id,
         title=data.title,
-        content=data.content,
+        content=attribute_local_notes(data.content, current_user.id, current_user.nickname),
         slug=slug,
         access_state=data.access_state,
         published_at=datetime.now(timezone.utc) if data.access_state == "public" else None,
@@ -247,7 +252,7 @@ async def create_article(
     session.add(article)
     await session.commit()
     await session.refresh(article)
-    return _article_to_response(article, current_user, current_user)
+    return _article_to_response(article, current_user, current_user, editor=True)
 
 
 @router.get("/lookup/{username}/{slug}", response_model=ArticleResponse)
@@ -278,6 +283,15 @@ async def get_article_by_path(
     return _article_to_response(article, author, current_user)
 
 
+async def _can_rename(session, article, user):
+    if not user or not _user_can_edit(article, user):
+        return False
+    if article.author_id == user.id:
+        return True
+    project = await session.scalar(select(Project).join(ProjectArticle).where(ProjectArticle.article_id == article.id))
+    return not project or "manage_articles" in await rights(session, project, user)
+
+
 @router.get("/{article_id}", response_model=ArticleResponse)
 async def get_article(
     article_id: int,
@@ -295,7 +309,9 @@ async def get_article(
         raise HTTPException(status_code=403, detail="Access denied")
 
     author = await session.get(User, article.author_id)
-    return _article_to_response(article, author, current_user)
+    response = _article_to_response(article, author, current_user, editor=bool(is_collab))
+    response.can_rename = await _can_rename(session, article, current_user)
+    return response
 
 
 @router.get("/{article_id}/download")
@@ -303,6 +319,7 @@ async def download_article(
     article_id: int,
     current_user: User | None = Depends(get_optional_user),
     session: AsyncSession = Depends(get_session),
+    include_notes: bool = True,
 ):
     check_scope(current_user, "articles:read")
     article = await session.get(Article, article_id)
@@ -310,7 +327,9 @@ async def download_article(
         raise HTTPException(status_code=404, detail="Article not found")
     if not _can_download(article, current_user):
         raise HTTPException(status_code=403, detail="Download is disabled for this role")
-    return {"content": article.content}
+    if include_notes and current_user and _user_can_access(article, current_user):
+        return {"content": article.content}
+    return {"content": reader_markdown(article.content)}
 
 
 @router.patch("/{article_id}/task-state", status_code=204)
@@ -348,20 +367,6 @@ async def update_task_state(
     return Response(status_code=204)
 
 
-async def _notify_collab_server_reload(article_id: int, content: str) -> None:
-    """Notify collab-server that article content was updated via REST so any live or cached Yjs doc resyncs."""
-    try:
-        collab_url = (getattr(settings, "collab_internal_url", "http://localhost:8001") or "http://localhost:8001").rstrip("/")
-        async with httpx.AsyncClient(timeout=1.5) as client:
-            await client.post(
-                f"{collab_url}/internal/reload-article?articleId={article_id}",
-                headers={"Authorization": f"Bearer {settings.service_token}"},
-                json={"content": content},
-            )
-    except Exception as e:
-        logger.debug("Could not notify collab-server of article %s reload: %s", article_id, e)
-
-
 @router.patch("/{article_id}", response_model=ArticleResponse)
 async def update_article(
     article_id: int,
@@ -386,12 +391,16 @@ async def update_article(
     if article.access_state == "blocked" and data.access_state and data.access_state != "blocked":
         raise HTTPException(status_code=403, detail="Cannot change state of blocked article")
 
-    if data.title is not None:
+    if data.title is not None and data.title != article.title:
+        if not await _can_rename(session, article, current_user):
+            raise HTTPException(403, "Cannot rename project article")
         article.title = data.title
-    content_updated = False
-    if data.content is not None:
-        article.content = data.content
-        content_updated = True
+    content = data.content if data.content is not None else article.content
+    if data.access_state in ("link", "public") or (data.content is not None and article.author_id == current_user.id):
+        content = attribute_local_notes(content, current_user.id, current_user.nickname)
+    content_updated = content != article.content
+    if content_updated:
+        article.content = content
     if data.access_state is not None:
         if data.access_state == "public" and article.access_state != "public":
             article.published_at = datetime.now(timezone.utc)
@@ -416,10 +425,10 @@ async def update_article(
     await session.commit()
     await session.refresh(article)
 
-    if content_updated and data.content is not None:
-        await _notify_collab_server_reload(article_id, data.content)
+    if content_updated:
+        await notify_collab_server_reload(article_id, content)
 
-    return _article_to_response(article, article.author, current_user)
+    return _article_to_response(article, article.author, current_user, editor=True)
 
 
 @router.post("/{article_id}/moderate", response_model=ModerateResponse)
@@ -489,7 +498,9 @@ async def list_collaborators(
     )
     if article.author_id != current_user.id:
         query = query.where(CollaborationMember.accepted.is_(True))
-    rows = (await session.execute(query)).all()
+    # A direct invitation and project membership may coexist.
+    rows = (await session.execute(query.order_by(CollaborationMember.accepted.desc(),
+        CollaborationMember.role, CollaborationMember.source))).all()
     return [
         CollaboratorResponse(
             id=member.id,
@@ -532,7 +543,7 @@ async def invite_collaborator(
             select(CollaborationMember).where(
                 CollaborationMember.article_id == article_id,
                 CollaborationMember.user_id == target.id,
-            )
+            ).limit(1)
         )
     ).scalar_one_or_none()
     if existing:
@@ -590,7 +601,7 @@ async def remove_collaborator(
             select(CollaborationMember).where(
                 CollaborationMember.article_id == article_id,
                 CollaborationMember.user_id == user_id,
-            )
+            ).order_by(CollaborationMember.source).limit(1)
         )
     ).scalar_one_or_none()
     if not member:
@@ -816,7 +827,7 @@ async def get_guest_article(
         raise HTTPException(status_code=404, detail="Article not found")
     _guest_identity(article, authorization.removeprefix("Bearer "))
     response.headers["Cache-Control"] = "no-store"
-    return _article_to_response(article, article.author)
+    return _article_to_response(article, article.author, editor=True)
 
 
 # ── Internal: for collab-server ──
@@ -845,7 +856,7 @@ async def collaboration_identity(
     user = await authenticate_user(f"Bearer {x_user_token or ''}", session)
     await get_verified_user(user)
     check_scope(user, "articles:write")
-    role = "author" if article.author_id == user.id else await _get_collaborator_role(article, user.id)
+    role = "author" if article.author_id == user.id else _get_collaborator_role(article, user.id)
     if not role:
         raise HTTPException(status_code=403, detail="User has no access to this article")
     return {"user_id": user.id, "nickname": user.nickname, "role": role}
@@ -893,7 +904,7 @@ async def check_access(
     if article.author_id == user_id:
         return CheckAccessResponse(has_access=True, role="co_author")
 
-    role = await _get_collaborator_role(article, user_id)
+    role = _get_collaborator_role(article, user_id)
     if role:
         return CheckAccessResponse(has_access=True, role=role)
 
@@ -941,9 +952,8 @@ async def get_user_role(
     if article.author_id == user_id:
         return {"role": "author", "user_id": user_id}
 
-    for m in article.collaborators:
-        if m.accepted and m.user_id == user_id:
-            return {"role": m.role, "user_id": user_id}
+    if role := _get_collaborator_role(article, user_id):
+        return {"role": role, "user_id": user_id}
 
     raise HTTPException(status_code=403, detail="User has no access to this article")
 
@@ -961,11 +971,9 @@ def _slugify(text: str) -> str:
     return res
 
 
-async def _get_collaborator_role(article: Article, user_id: int) -> str | None:
-    for m in article.collaborators:
-        if m.accepted and m.user_id == user_id:
-            return m.role
-    return None
+def _get_collaborator_role(article: Article, user_id: int) -> str | None:
+    roles = {m.role for m in article.collaborators if m.accepted and m.user_id == user_id}
+    return "co_author" if "co_author" in roles else "editor" if "editor" in roles else None
 
 
 def _user_can_edit(article: Article, user: User) -> bool:

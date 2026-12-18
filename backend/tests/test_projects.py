@@ -1,6 +1,7 @@
 """Exercise the API handlers against an isolated in-memory relational database."""
 import os
 import unittest
+from unittest.mock import patch
 
 from fastapi import HTTPException, Response
 from sqlalchemy import create_engine, select
@@ -9,11 +10,12 @@ from sqlalchemy.orm import Session
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://localhost/test")
 os.environ.setdefault("JWT_SECRET_KEY", "local-test-placeholder-not-for-production")
 
-from app.models import Article, Comment, Notification, Base, CollaborationMember, User
-from app.routers import comments, projects as p
+from app.models import Article, Comment, Notification, Base, CollaborationMember, ProjectMember, User
+from app.tasks.collaboration_mail import _send_project_invitation
+from app.routers import articles, comments, og, projects as p
 from app.routers.notifications import _to_response
 from app.routers.articles import update_article
-from app.schemas import ArticleUpdateRequest
+from app.schemas import ArticleCreateRequest, ArticleUpdateRequest, PublicationOptions
 
 
 class Database:
@@ -79,6 +81,44 @@ class Projects(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(saved)
         self.assertIsNone(saved.reply_to_id)
 
+    async def test_project_invitation_email(self):
+        db, pid, owner, member = self.db, self.pid, self.owner, self.member
+        with patch.object(p.config, "smtp_host", "localhost"), patch("app.mail.send_email") as send:
+            await p.invite(pid, p.Invitation(nickname="member", role="editor"), db, owner)
+            with self.assertRaises(HTTPException):
+                await p.invitation(pid, db, owner)
+            preview = await p.invitation(pid, db, member)
+            self.assertFalse(preview["already_joined"])
+            self.assertEqual(preview["nickname"], "owner")
+            await p.update_member(pid, member.id, p.Membership(role="co_author", permissions=[]), db, owner)
+            self.assertTrue(await _send_project_invitation(db))
+            self.assertFalse(await _send_project_invitation(db))
+            send.assert_awaited_once()
+            to, _, html = send.await_args.args
+            self.assertEqual(to, member.email)
+            self.assertIn(f"/projects/invite/{pid}", html)
+            self.assertIn("co-author", html)
+            self.assertIn("Wiki", html)
+            self.assertIn("@owner", html)
+            await p.accept(pid, db, member)
+            self.assertTrue((await p.invitation(pid, db, member))["already_joined"])
+
+    async def test_invitation_retry_and_cancellation(self):
+        db, pid, owner, member = self.db, self.pid, self.owner, self.member
+        invitation = p.Invitation(nickname="member", role="editor")
+        with patch.object(p.config, "smtp_host", "localhost"), patch("app.mail.send_email", side_effect=OSError) as send:
+            await p.invite(pid, invitation, db, owner)
+            self.assertTrue(await _send_project_invitation(db))
+            self.assertIsNotNone((await db.get(ProjectMember, (pid, member.id))).email_due_at)
+            self.assertFalse(await _send_project_invitation(db))
+            await p.revoke(pid, member.id, db, owner)
+            with self.assertRaises(HTTPException):
+                await p.invitation(pid, db, member)
+            await p.invite(pid, invitation, db, owner)
+            await p.accept(pid, db, member)
+            self.assertFalse(await _send_project_invitation(db))
+            send.assert_awaited_once()
+
     async def test_project_reply_scope_and_notifications(self):
         db, pid, owner, member = self.db, self.pid, self.owner, self.member
         await p.invite(pid, p.Invitation(nickname="member", role="editor"), db, owner)
@@ -143,6 +183,77 @@ class Projects(unittest.IsolatedAsyncioTestCase):
         items = await p.contents(self.db, self.pid)
         self.assertEqual(items[0]["folder"], "World/Cities")
         self.assertNotIn("content", items[0])
+
+    async def test_reader_never_receives_local_notes(self):
+        db, owner, member = self.db, self.owner, self.member
+        notes = (
+            '<span class="suggestion-note" data-note-id="local" data-sug-author-id="0" '
+            'data-sug-author-name="Anonymous" data-note-text="secret > line&#10;two" '
+            'data-replies="%5B%22private-reply%22%5D"></span>'
+            '<span class="suggestion-note" data-od-id="old" data-sug-note-text="legacy"></span>'
+            '<span class="suggestion-note" data-sug-author-id="42" data-note-text="draft"></span>'
+        )
+        before, after = '# Title\n\n- **one**', ' and <span class="other">two</span>  \n'
+        source = before + notes + after
+        clean = before + after
+        publication = PublicationOptions(download_roles=["reader", "co_author", "editor"], checkbox_mode="disabled")
+        created = await articles.create_article(ArticleCreateRequest(
+            title="Notes", slug="notes", content=source, access_state="link", publication=publication), owner, db)
+        aid = created.id
+        signature = f' data-sug-author-id="{owner.id}" data-sug-author-name="owner"'
+        source = source.replace(' data-sug-author-id="0" data-sug-author-name="Anonymous"', '')
+        source = source.replace('class="suggestion-note"', 'class="suggestion-note"' + signature, 2)
+        self.assertEqual(created.content, source)
+        grant = CollaborationMember(article_id=aid, user_id=member.id, role="editor", accepted=False)
+        db.add(grant)
+        await db.commit()
+        db.session.expire_all()
+        for state in ("link", "public"):
+            await update_article(aid, ArticleUpdateRequest(access_state=state), owner, db)
+            for reader in (None, member):
+                self.assertEqual((await articles.get_article(aid, reader, db)).content, clean)
+                self.assertEqual((await articles.get_article_by_path("owner", "notes", reader, db)).content, clean)
+                self.assertEqual((await articles.download_article(aid, reader, db))["content"], clean)
+            from starlette.requests import Request
+            request = Request({"type": "http", "path": "/", "headers": []})
+            preview = await og.og_article("owner", "notes", request, db)
+            self.assertNotIn(b"secret", preview.body)
+            self.assertNotIn(b"private-reply", preview.body)
+            self.assertEqual((await articles.get_article(aid, owner, db)).content, source)
+            self.assertEqual((await articles.download_article(aid, owner, db, include_notes=False))["content"], clean)
+            self.assertEqual((await articles.download_article(aid, owner, db, include_notes=True))["content"], source)
+        grant.accepted = True
+        for role in ("editor", "co_author"):
+            grant.role = role
+            await db.commit()
+            self.assertEqual((await articles.get_article(aid, member, db)).content, source)
+            self.assertEqual((await articles.download_article(aid, member, db))["content"], source)
+            self.assertEqual((await articles.download_article(aid, member, db, include_notes=False))["content"], clean)
+        self.assertEqual((await db.get(Article, aid)).content, source)
+
+    async def test_publish_imported_notes_with_publisher_identity(self):
+        db, owner, member = self.db, self.owner, self.member
+        note = '<span class="suggestion-note" data-sug-author-id="0" data-sug-author-name="Советчик" data-note-text="text"></span>'
+        named = '<span class="suggestion-note" data-sug-author-id="0" data-sug-author-name="AI" data-note-text="other"></span>'
+        expected = note.replace('id="0"', f'id="{member.id}"').replace("Советчик", "member") + named
+        aid = (await p.draft(self.pid, p.Draft(title="Local", content=note + named), db, owner))["id"]
+        await p.invite(self.pid, p.Invitation(nickname="member", role="editor"), db, owner)
+        await p.accept(self.pid, db, member)
+        await p.update_member(self.pid, member.id, p.Membership(role="editor", permissions={"manage_articles"}), db, owner)
+        with patch.object(p, "notify_collab_server_reload") as reload:
+            await p.settings(self.pid, aid, p.Metadata(title="Local", access_state="public"), db, member)
+            reload.assert_awaited_once_with(aid, expected)
+        self.assertEqual((await articles.get_article(aid, owner, db)).content, expected)
+        self.assertEqual((await articles.get_article(aid, None, db)).content, "")
+
+        # A previous desktop version may already have uploaded an unsigned draft.
+        article = await db.get(Article, 1)
+        article.content = note
+        await db.commit()
+        with patch.object(articles, "notify_collab_server_reload") as reload:
+            saved = await update_article(1, ArticleUpdateRequest(access_state="link"), owner, db)
+            self.assertIn(f'data-sug-author-id="{owner.id}" data-sug-author-name="owner"', saved.content)
+            reload.assert_awaited_once_with(1, saved.content)
 
     async def test_release_date(self):
         async def patch(**changes):

@@ -68,3 +68,9 @@ async def send_reset_password_email(to: str, nickname: str, token: str) -> None:
     link = f"{settings.frontend_url}/reset-password?token={token}"
     html = _render("reset_password.html", nickname=nickname, link=link)
     await send_email(to, "Reset your password — Type Club", html)
+
+
+async def send_project_invitation(to: str, inviter: str, project: str, role: str, project_id: int) -> None:
+    link = f"{settings.frontend_url.rstrip('/')}/projects/invite/{project_id}"
+    html = _render("project_invitation.html", inviter=inviter, project=project, role=role, link=link)
+    await send_email(to, "Приглашение в проект / Project invitation — Type Club", html)

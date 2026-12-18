@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.database import get_session
 from app.models import Article, User
+from app.reader import reader_markdown
 
 router = APIRouter(prefix="/api/og", tags=["og"])
 
@@ -171,7 +172,7 @@ async def og_article(
         return _fallback_html(request)
 
     base = _base_url(request)
-    article_text = _strip_markdown(article.content)
+    article_text = _strip_markdown(reader_markdown(article.content))
     description = " ".join(article_text.split())
     if len(description) > 200:
         description = description[:199] + "…"

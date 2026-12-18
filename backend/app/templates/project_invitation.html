@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"></head>
+<body style="font-family: Inter, -apple-system, sans-serif; background: #1a1b1e; color: #e1e1e3; padding: 40px 20px;">
+  <div style="max-width: 480px; margin: auto; background: #1e1f22; border-radius: 12px; padding: 32px; border: 1px solid #2d2e32;">
+    <div style="color: #97afff; font-weight: 600;">Type Club</div>
+    <h1 style="font-size: 22px; overflow-wrap: anywhere;">{{ project }}</h1>
+    <p lang="ru">@{{ inviter }} приглашает вас в проект в роли {{ "соавтора" if role == "co_author" else "советчика" }}.</p>
+    <p lang="en" style="color: #b6bac1;">@{{ inviter }} invited you to join this project as {{ "a co-author" if role == "co_author" else "an advisor" }}.</p>
+    <a href="{{ link }}" style="display: inline-block; padding: 12px 20px; background: #345ed6; color: #fff; text-decoration: none; border-radius: 10px; font-weight: 600;">
+      Открыть приглашение / View invitation
+    </a>
+    <p style="font-size: 13px; color: #b6bac1; margin: 24px 0 0;">
+      Для вступления подтвердите приглашение в своём аккаунте.<br>
+      Sign in to your account to accept the invitation.
+    </p>
+  </div>
+</body>
+</html>

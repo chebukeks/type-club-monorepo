@@ -1,7 +1,9 @@
-"""Project membership grants ordinary collaboration access, never publication rights."""
+"""Project roles govern editing. Administrative permissions are independent."""
+from datetime import datetime, timezone
+from secrets import token_urlsafe
 import json
 from uuid import uuid4
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -9,9 +11,12 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
+from app.config import settings as config
+from app.reader import attribute_local_notes
+from app.collab_reload import notify_collab_server_reload
 from app.replies import previews, reply_target
-from app.models import Notification, Article, CollaborationMember, Project, ProjectArticle, ProjectMember, ProjectMessage, User
-from app.routers.auth import get_account_user, get_verified_user
+from app.models import Notification, Article, CollaborationMember, Project, ProjectArticle, ProjectLink, ProjectMember, ProjectMessage, User
+from app.routers.auth import get_account_user, get_verified_user, get_optional_user
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 DB = Annotated[AsyncSession, Depends(get_session)]
@@ -43,9 +48,28 @@ class Draft(BaseModel):
     content: str = ""
 
 
+Role = Literal["co_author", "editor"]
+Permission = Literal["create_articles", "create_folders", "manage_articles", "manage_folders", "invite", "manage_members"]
+
+
+class Membership(Input):
+    role: Role
+    permissions: set[Permission]
+
+
+class Metadata(Input):
+    title: str = Field(min_length=1, max_length=500)
+    access_state: Literal["private", "link", "public"]
+
+
+class Folder(Input):
+    path: str = Field(min_length=1, max_length=320)
+    name: str | None = Field(default=None, min_length=1, max_length=320, pattern="^[^/]+$")
+
+
 class Invitation(Input):
     nickname: str = Field(min_length=1, max_length=255)
-    role: Literal["co_author", "editor"]
+    role: Role
 
 
 class Message(Input):
@@ -53,37 +77,52 @@ class Message(Input):
     body: str = Field(min_length=1, max_length=4000)
 
 
-async def access(db, pid, user, *, owner=False, lock=False, pending=False):
+async def access(db, pid, user, *, owner=False, permission=None, lock=False, pending=False):
     project = await db.get(Project, pid, with_for_update=lock)
     if project and project.owner_id == user.id:
         return project
     if project and not owner:
         member = await db.get(ProjectMember, (pid, user.id))
         if member and (pending or member.accepted):
+            if permission and permission not in member.permissions:
+                raise HTTPException(403, "Missing project permission")
             return project
     raise HTTPException(404, "Project unavailable")
 
 
-async def reconcile(db, pid, article_id=None, user_id=None):
-    # Lock in article order, just like individual invitations. Never revoke independent grants.
-    query = select(Article.id).join(ProjectArticle).where(ProjectArticle.project_id == pid)
+async def rights(db, project, user):
+    if user.id == project.owner_id:
+        return set(get_args(Permission))
+    member = await db.get(ProjectMember, (project.id, user.id))
+    return set(member.permissions) if member and member.accepted else set()
+
+
+async def reconcile(db, project, article_id=None, user_id=None):
+    # Keep direct invitations separate so leaving the project restores their exact scope.
+    query = select(Article.id, Article.author_id).join(ProjectArticle).where(ProjectArticle.project_id == project.id)
     if article_id is not None:
         query = query.where(Article.id == article_id)
-    ids = list(await db.scalars(query.order_by(Article.id).with_for_update()))
-    if not ids:
+    authors = dict((await db.execute(query.order_by(Article.id).with_for_update())).all())
+    if not authors:
         return
-    members = select(ProjectMember).where(ProjectMember.project_id == pid, ProjectMember.accepted.is_(True))
-    grants = select(CollaborationMember.article_id, CollaborationMember.user_id).where(
-        CollaborationMember.article_id.in_(ids))
+    members = select(ProjectMember).where(ProjectMember.project_id == project.id, ProjectMember.accepted.is_(True))
+    grants = select(CollaborationMember).where(CollaborationMember.article_id.in_(authors.keys()),
+                                                CollaborationMember.source == "project")
     if user_id is not None:
         members = members.where(ProjectMember.user_id == user_id)
         grants = grants.where(CollaborationMember.user_id == user_id)
-    existing = set((await db.execute(grants)).all())
-    for member in await db.scalars(members):
-        for aid in ids:
-            if (aid, member.user_id) not in existing:
-                db.add(CollaborationMember(article_id=aid, user_id=member.user_id,
-                                           role=member.role, accepted=True, source="project"))
+    existing = {(g.article_id, g.user_id): g for g in await db.scalars(grants)}
+    roles = {m.user_id: m.role for m in await db.scalars(members)}
+    if user_id is None:
+        roles[project.owner_id] = "co_author"
+    for uid, role in roles.items():
+        for aid, author in authors.items():
+            if author == uid:
+                continue
+            if grant := existing.get((aid, uid)):
+                grant.role = role
+            else:
+                db.add(CollaborationMember(article_id=aid, user_id=uid, role=role, accepted=True, source="project"))
 
 
 @router.get("")
@@ -114,13 +153,13 @@ async def available(db: DB, user: Account):
     return rows.mappings().all()
 
 
-async def contents(db, pid, public=False):
+async def contents(db, pid, public=False, include_links=False):
     query = select(Article.id, Article.title, Article.slug, User.nickname, ProjectArticle.folder,
                    Article.access_state).join(User, User.id == Article.author_id).join(
         ProjectArticle, Article.id == ProjectArticle.article_id).where(
         ProjectArticle.project_id == pid, Article.access_state != "blocked")
     if public:
-        query = query.where(Article.access_state == "public")
+        query = query.where(Article.access_state.in_(["public", "link"] if include_links else ["public"]))
     return (await db.execute(query.order_by(ProjectArticle.folder, Article.title))).mappings().all()
 
 
@@ -129,22 +168,80 @@ async def public_project(pid: int, db: DB):
     project = await db.get(Project, pid)
     if not project or not project.listed:
         raise HTTPException(404, "Project unavailable")
-    return {"name": project.name, "articles": await contents(db, pid, True)}
+    return {"name": project.name, "articles": await contents(db, pid, True, project.include_links)}
+
+
+@router.post("/{pid}/links/{role}")
+async def generate_link(pid: int, role: Role, db: DB, user: Account):
+    await access(db, pid, user, permission="invite", lock=True)
+    token = token_urlsafe(32)
+    await db.merge(ProjectLink(project_id=pid, role=role, token=token))
+    await db.commit()
+    return {"token": token}
+
+
+@router.delete("/{pid}/links/{role}")
+async def revoke_link(pid: int, role: Role, db: DB, user: Account):
+    await access(db, pid, user, permission="invite", lock=True)
+    await db.execute(delete(ProjectLink).where(ProjectLink.project_id == pid, ProjectLink.role == role))
+    await db.commit()
+    return True
+
+
+async def shared(db, token, lock=False):
+    query = select(Project, ProjectLink.role, User.nickname).join(ProjectLink, ProjectLink.project_id == Project.id).join(
+        User, User.id == Project.owner_id).where(ProjectLink.token == token)
+    row = (await db.execute(query.with_for_update(of=(Project, ProjectLink)) if lock else query)).first()
+    if not row:
+        raise HTTPException(404, "Invitation unavailable")
+    return row
+
+
+@router.get("/shared/{token}")
+async def preview_link(token: str, db: DB, user: User | None = Depends(get_optional_user)):
+    project, role, nickname = await shared(db, token)
+    member = await db.get(ProjectMember, (project.id, user.id)) if user else None
+    return {"project_id": project.id, "name": project.name, "nickname": nickname,
+            "role": member.role if member else role,
+            "already_joined": bool(user and (project.owner_id == user.id or (member and member.accepted)))}
+
+
+@router.post("/shared/{token}/join")
+async def join_link(token: str, db: DB, user: Account):
+    project, role, _ = await shared(db, token, True)
+    if user.id != project.owner_id:
+        member = await db.get(ProjectMember, (project.id, user.id))
+        if not member:
+            member = ProjectMember(project_id=project.id, user_id=user.id, role=role)
+            db.add(member)
+        member.accepted = True
+        member.email_due_at = None
+        await db.flush()
+        await reconcile(db, project, user_id=user.id)
+    await db.commit()
+    return True
 
 
 @router.get("/{pid}")
 async def detail(pid: int, db: DB, user: Account):
     project = await access(db, pid, user)
     members = await db.execute(select(ProjectMember.user_id, User.nickname, ProjectMember.role,
-        ProjectMember.accepted).join(User).where(ProjectMember.project_id == pid))
-    return {"name": project.name, "listed": project.listed, "articles": await contents(db, pid),
+        ProjectMember.accepted, ProjectMember.permissions).join(User).where(ProjectMember.project_id == pid))
+    permissions = await rights(db, project, user)
+    links = {}
+    if "invite" in permissions:
+        links = dict((await db.execute(select(ProjectLink.role, ProjectLink.token).where(ProjectLink.project_id == pid))).all())
+    return {"name": project.name, "listed": project.listed, "include_links": project.include_links,
+            "folders": project.folders, "permissions": permissions, "links": links, "articles": await contents(db, pid),
             "members": members.mappings().all()}
 
 
 @router.post("/{pid}/visibility")
-async def visibility(pid: int, listed: bool, db: DB, user: Account):
+async def visibility(pid: int, listed: bool, db: DB, user: Account, include_links: bool | None = None):
     project = await access(db, pid, user, owner=True, lock=True)
     project.listed = listed
+    if include_links is not None:
+        project.include_links = include_links
     await db.commit()
     return True
 
@@ -153,9 +250,89 @@ def folder_path(value: str) -> str:
     return "/".join(part.strip() for part in value.split("/") if part.strip())
 
 
+def paths(folder):
+    parts = folder.split("/")
+    return {"/".join(parts[:i]) for i in range(1, len(parts) + 1)} if folder else set()
+
+
+async def folders(db, project):
+    result = set(project.folders)
+    for folder in await db.scalars(select(ProjectArticle.folder).where(ProjectArticle.project_id == project.id).distinct()):
+        result.update(paths(folder))
+    return result
+
+
+async def destination(db, project, user, value):
+    folder = folder_path(value)
+    if folder:
+        known = await folders(db, project)
+        if folder not in known and "create_folders" not in await rights(db, project, user):
+            raise HTTPException(403, "Cannot create folders")
+        project.folders = sorted(known | paths(folder))
+    return folder
+
+
+@router.post("/{pid}/folders")
+async def create_folder(pid: int, data: Placement, db: DB, user: Account):
+    project = await access(db, pid, user, permission="create_folders", lock=True)
+    folder = folder_path(data.folder)
+    known = await folders(db, project)
+    if not folder or folder in known:
+        raise HTTPException(409, "Invalid folder")
+    project.folders = sorted(known | paths(folder))
+    await db.commit()
+    return True
+
+
+@router.post("/{pid}/folders/change")
+async def change_folder(pid: int, data: Folder, db: DB, user: Account):
+    project = await access(db, pid, user, permission="manage_folders", lock=True)
+    known = await folders(db, project)
+    if data.path not in known:
+        raise HTTPException(404, "Folder unavailable")
+    parent = data.path.rpartition("/")[0]
+    target = folder_path(parent + "/" + (data.name or ""))
+
+    def moved(path):
+        return folder_path(target + path[len(data.path):])
+
+    affected = {f for f in known if f == data.path or f.startswith(data.path + "/")}
+    new = {moved(f) for f in affected if data.name or f != data.path}
+    if new & (known - affected) or any(len(f) > 320 for f in new):
+        raise HTTPException(409, "Folder conflict")
+    project.folders = sorted((known - affected) | new)
+    for item in await db.scalars(select(ProjectArticle).where(ProjectArticle.project_id == pid)):
+        if item.folder in affected:
+            item.folder = moved(item.folder)
+    await db.commit()
+    return True
+
+
+@router.post("/{pid}/articles/{aid}/settings")
+async def settings(pid: int, aid: int, data: Metadata, db: DB, user: Account):
+    await access(db, pid, user, permission="manage_articles", lock=True)
+    article = await db.scalar(select(Article).join(ProjectArticle).where(
+        ProjectArticle.project_id == pid, Article.id == aid, Article.access_state != "blocked").with_for_update(of=Article))
+    if not article:
+        raise HTTPException(404, "Article unavailable")
+    article.title = data.title
+    if data.access_state == "public" and article.access_state != "public":
+        article.published_at = datetime.now(timezone.utc)
+    article.access_state = data.access_state
+    updated = None
+    if data.access_state in ("link", "public"):
+        content = attribute_local_notes(article.content, user.id, user.nickname)
+        if content != article.content:
+            article.content = updated = content
+    await db.commit()
+    if updated is not None:
+        await notify_collab_server_reload(aid, updated)
+    return True
+
+
 @router.post("/{pid}/articles")
 async def draft(pid: int, data: Draft, db: DB, user: Account):
-    await access(db, pid, user, owner=True, lock=True)
+    project = await access(db, pid, user, permission="create_articles", lock=True)
     if not data.title.strip():
         raise HTTPException(422, "Missing title")
     article = Article(author_id=user.id, title=data.title.strip(), content=data.content,
@@ -163,40 +340,46 @@ async def draft(pid: int, data: Draft, db: DB, user: Account):
     db.add(article)
     await db.flush()
     aid = article.id
-    db.add(ProjectArticle(project_id=pid, article_id=aid, folder=folder_path(data.folder)))
+    db.add(ProjectArticle(project_id=pid, article_id=aid, folder=await destination(db, project, user, data.folder)))
     await db.flush()
-    await reconcile(db, pid, article_id=aid)
+    await reconcile(db, project, article_id=aid)
     await db.commit()
     return {"id": aid}
 
 
 @router.post("/{pid}/articles/{aid}")
 async def place(pid: int, aid: int, data: Placement, db: DB, user: Account):
-    await access(db, pid, user, owner=True, lock=True)
-    if not await db.scalar(select(Article.id).where(Article.id == aid, Article.author_id == user.id,
-                                                     Article.access_state != "blocked").with_for_update()):
-        raise HTTPException(404, "Article unavailable")
+    project = await access(db, pid, user, lock=True)
+    author = await db.scalar(select(Article.author_id).where(Article.id == aid,
+                             Article.access_state != "blocked").with_for_update())
     item = await db.get(ProjectArticle, aid)
-    if item and item.project_id != pid:
-        raise HTTPException(409, "Already in another project")
+    if not author or (item and item.project_id != pid) or (not item and author != user.id):
+        raise HTTPException(404, "Article unavailable")
+    required = "manage_articles" if item else "create_articles"
+    if required not in await rights(db, project, user):
+        raise HTTPException(403, "Missing project permission")
+    folder = await destination(db, project, user, data.folder)
     if not item:
         item = ProjectArticle(project_id=pid, article_id=aid)
         db.add(item)
-    item.folder = folder_path(data.folder)
+    if item.folder and item.folder != folder:
+        project.folders = sorted(set(project.folders) | paths(item.folder))
+    item.folder = folder
     await db.flush()
-    await reconcile(db, pid, article_id=aid)
+    await reconcile(db, project, article_id=aid)
     await db.commit()
     return True
 
 
 @router.delete("/{pid}/articles/{aid}")
 async def remove(pid: int, aid: int, db: DB, user: Account):
-    await access(db, pid, user, owner=True, lock=True)
+    project = await access(db, pid, user, permission="manage_articles", lock=True)
     item = await db.get(ProjectArticle, aid)
     if not item or item.project_id != pid:
         raise HTTPException(404, "Article unavailable")
     await db.execute(delete(CollaborationMember).where(CollaborationMember.article_id == aid,
                                                        CollaborationMember.source == "project"))
+    project.folders = sorted(set(project.folders) | paths(item.folder))
     await db.delete(item)
     await db.commit()
     return True
@@ -204,31 +387,73 @@ async def remove(pid: int, aid: int, db: DB, user: Account):
 
 @router.post("/{pid}/members")
 async def invite(pid: int, data: Invitation, db: DB, user: Account):
-    await access(db, pid, user, owner=True, lock=True)
+    project = await access(db, pid, user, permission="invite", lock=True)
     uid = await db.scalar(select(User.id).where(User.nickname == data.nickname))
-    if not uid or uid == user.id or await db.get(ProjectMember, (pid, uid)):
+    if not uid or uid in (user.id, project.owner_id) or await db.get(ProjectMember, (pid, uid)):
         raise HTTPException(409, "Cannot invite user")
-    db.add(ProjectMember(project_id=pid, user_id=uid, role=data.role))
+    db.add(ProjectMember(project_id=pid, user_id=uid, role=data.role, invited_by=user.nickname,
+                         email_due_at=datetime.now(timezone.utc) if config.smtp_host else None))
     await db.commit()
     return True
 
 
+@router.get("/{pid}/invitation")
+async def invitation(pid: int, db: DB, user: User = Depends(get_account_user)):
+    member = await db.get(ProjectMember, (pid, user.id))
+    if not member or not member.invited_by:
+        raise HTTPException(404, "Invitation unavailable")
+    project = await db.get(Project, pid)
+    return {"project_id": pid, "name": project.name, "nickname": member.invited_by,
+            "role": member.role, "already_joined": member.accepted}
+
+
 @router.post("/{pid}/accept")
 async def accept(pid: int, db: DB, user: Account):
-    await access(db, pid, user, pending=True, lock=True)
+    project = await access(db, pid, user, pending=True, lock=True)
     member = await db.get(ProjectMember, (pid, user.id))
     if not member:
         raise HTTPException(404, "Invitation unavailable")
     member.accepted = True
+    member.email_due_at = None
     await db.flush()
-    await reconcile(db, pid, user_id=user.id)
+    await reconcile(db, project, user_id=user.id)
+    await db.commit()
+    return True
+
+
+async def manageable(db, pid, uid, user):
+    project = await access(db, pid, user, permission="manage_members", lock=True)
+    member = await db.get(ProjectMember, (pid, uid))
+    if not member or uid in (project.owner_id, user.id):
+        raise HTTPException(403, "Cannot manage user")
+    allowed = await rights(db, project, user)
+    if not allowed.issuperset(member.permissions):
+        raise HTTPException(403, "Cannot manage higher privileges")
+    return project, member, allowed
+
+
+@router.post("/{pid}/members/{uid}")
+async def update_member(pid: int, uid: int, data: Membership, db: DB, user: Account):
+    project, member, allowed = await manageable(db, pid, uid, user)
+    if not data.permissions <= allowed:
+        raise HTTPException(403, "Cannot grant higher privileges")
+    member.role = data.role
+    member.permissions = sorted(data.permissions)
+    await db.flush()
+    if member.accepted:
+        await reconcile(db, project, user_id=uid)
     await db.commit()
     return True
 
 
 @router.delete("/{pid}/members/{uid}")
 async def revoke(pid: int, uid: int, db: DB, user: Account):
-    await access(db, pid, user, owner=uid != user.id, pending=True, lock=True)
+    if uid == user.id:
+        project = await access(db, pid, user, pending=True, lock=True)
+        if project.owner_id == user.id:
+            raise HTTPException(403, "Cannot remove owner")
+    else:
+        await manageable(db, pid, uid, user)
     await db.execute(delete(CollaborationMember).where(CollaborationMember.source == "project",
         CollaborationMember.user_id == uid, CollaborationMember.article_id.in_(
             select(ProjectArticle.article_id).where(ProjectArticle.project_id == pid))))

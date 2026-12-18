@@ -245,6 +245,16 @@ class Project(Base):
     owner_id: Mapped[int] = mapped_column(ForeignKey("typeclub_users.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(120))
     listed: Mapped[bool] = mapped_column(default=False)
+    include_links: Mapped[bool] = mapped_column(default=False)
+    folders: Mapped[list[str]] = mapped_column(JSON, default=list)
+
+
+class ProjectLink(Base):
+    __tablename__ = "typeclub_project_links"
+
+    project_id: Mapped[int] = mapped_column(ForeignKey("typeclub_projects.id", ondelete="CASCADE"), primary_key=True)
+    role: Mapped[str] = mapped_column(String(20), primary_key=True)
+    token: Mapped[str] = mapped_column(String(64), unique=True)
 
 
 class ProjectArticle(Base):
@@ -262,6 +272,9 @@ class ProjectMember(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("typeclub_users.id", ondelete="CASCADE"), primary_key=True)
     role: Mapped[str] = mapped_column(String(20))
     accepted: Mapped[bool] = mapped_column(default=False)
+    permissions: Mapped[list[str]] = mapped_column(JSON, default=list)
+    invited_by: Mapped[Optional[str]] = mapped_column(String(255))
+    email_due_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), index=True)
 
 
 class ProjectMessage(Base):

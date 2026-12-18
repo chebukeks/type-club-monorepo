@@ -231,6 +231,7 @@ class ArticleUpdateRequest(BaseModel):
 
 
 class ArticleResponse(BaseModel):
+    can_rename: bool | None = None
     id: int
     author_id: int
     title: str

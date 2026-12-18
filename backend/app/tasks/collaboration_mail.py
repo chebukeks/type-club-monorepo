@@ -8,8 +8,8 @@ from sqlalchemy import select
 
 from app.config import settings
 from app.database import async_session
-from app.mail import send_email
-from app.models import Notification
+from app.mail import send_email, send_project_invitation
+from app.models import Notification, Project, ProjectMember, User
 
 logger = logging.getLogger(__name__)
 
@@ -42,13 +42,40 @@ async def _send_due_email() -> bool:
         return True
 
 
+async def _send_project_invitation(session) -> bool:
+    # The pending membership is the queue item. Revocation deletes it and
+    # acceptance clears the due date, including acceptance via a shared link.
+    row = (await session.execute(
+        select(ProjectMember, User.email, Project.name)
+        .join(User, User.id == ProjectMember.user_id)
+        .join(Project, Project.id == ProjectMember.project_id)
+        .where(ProjectMember.accepted.is_(False), ProjectMember.email_due_at <= datetime.now(timezone.utc))
+        .order_by(ProjectMember.email_due_at)
+        .limit(1)
+        .with_for_update(of=ProjectMember, skip_locked=True)
+    )).first()
+    if not row:
+        return False
+    member, email, project = row
+    try:
+        await send_project_invitation(email, member.invited_by, project, member.role, member.project_id)
+        member.email_due_at = None
+    except Exception:
+        member.email_due_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+    await session.commit()
+    return True
+
+
 async def run_collaboration_mail() -> None:
     if not settings.smtp_host:
         return
     while True:
         try:
-            while await _send_due_email():
-                pass
+            while True:
+                async with async_session() as session:
+                    invited = await _send_project_invitation(session)
+                if not await _send_due_email() and not invited:
+                    break
         except Exception:
             logger.exception("Could not process collaboration email queue")
         await asyncio.sleep(15)
