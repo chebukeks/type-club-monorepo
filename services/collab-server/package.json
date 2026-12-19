@@ -20,7 +20,7 @@
     "prosemirror-model": "^1",
     "prosemirror-schema-list": "^1",
     "prosemirror-tables": "^1",
-    "ws": "^8.18.0",
+    "ws": "^8.23.0",
     "y-protocols": "^1.0.6",
     "y-prosemirror": "^1.2",
     "yjs": "^13.6.18"

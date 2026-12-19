@@ -26,7 +26,7 @@ async function renderDiagrams() {
         USE_PROFILES: { svg: true, svgFilters: true },
         FORBID_TAGS: ['foreignObject', 'image', 'script', 'animate', 'set'],
       })
-      if (!graphic.querySelector('svg')) throw new Error('Missing diagram')
+      if (!graphic?.querySelector('svg')) throw new Error('Missing diagram')
       block.replaceChildren(graphic)
     } catch {
       const code = document.createElement('pre')
@@ -55,6 +55,7 @@ async function prepare() {
     FORBID_TAGS: ['style', 'form', 'base', 'link', 'meta', 'iframe', 'object', 'embed'],
     FORBID_ATTR: ['srcset', 'autofocus'],
   })
+  if (!fragment) throw new Error('Unable to sanitize print document')
   for (const img of Array.from(fragment.querySelectorAll('img'))) {
     const src = img.getAttribute('src')
     if (!src || src.startsWith('data:')) continue

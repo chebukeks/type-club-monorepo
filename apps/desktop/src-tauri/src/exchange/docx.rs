@@ -36,7 +36,7 @@ fn package(
     const CORE: &str = "docProps/core.xml";
     for i in 0..template.len() {
         let entry = template.by_index(i)?;
-        if !entry.is_dir() && !matches!(entry.name(), DOC | NUM | CORE) {
+        if !entry.is_dir() && !matches!(entry.name()?.as_ref(), DOC | NUM | CORE) {
             zip.raw_copy_file(entry)?;
         }
     }
