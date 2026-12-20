@@ -4,6 +4,8 @@ export { ContextPopup, clearInlineAction } from './ContextPopup'
 export { EditorCore, injectEditorStyles } from "./EditorCore";
 
 export { schema } from "./editor/schema";
+export { indentInCode, insertCodeSymbol } from "./editor/codeEditing";
+export { createEmptyTable, listAndQuoteActions, wrapInTaskList } from "./editor/blockActions";
 export { parseMarkdown, serializeMarkdown, generateExportHtml } from "./editor/markdownConfig";
 export type { ExportHtmlOptions } from "./editor/markdownConfig";
 export { htmlToMarkdown, isMeaningfulHtml } from "./editor/htmlToMarkdown";

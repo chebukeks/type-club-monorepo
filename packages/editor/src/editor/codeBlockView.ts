@@ -150,6 +150,7 @@ export class CodeBlockView implements NodeView {
 
     this.updateLangBadgeState()
 
+    this.langBtn.addEventListener('pointerdown', e => e.preventDefault())
     this.langBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
@@ -163,6 +164,7 @@ export class CodeBlockView implements NodeView {
             detail: {
               pos,
               currentLang: this.node.attrs.params || '',
+              anchor: this.langBtn,
               rect,
               node: this.node,
             },
@@ -200,6 +202,9 @@ export class CodeBlockView implements NodeView {
     this.preElement = document.createElement('pre')
     this.contentDOM = document.createElement('code')
     this.contentDOM.className = 'code-block-content'
+    this.contentDOM.spellcheck = false
+    this.contentDOM.setAttribute('autocorrect', 'off')
+    this.contentDOM.setAttribute('autocapitalize', 'off')
     if (suggestionPluginKey.getState(this.view.state)?.active) {
       this.contentDOM.contentEditable = 'false'
     }

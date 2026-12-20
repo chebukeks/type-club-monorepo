@@ -114,6 +114,19 @@ function isClosedTextSlice(slice: Slice): boolean {
 
 
 
+// Convert TeX before Markdown consumes backslash escapes. Keep code literal.
+function normalizePastedMath(text: string): string {
+  if (!text.includes('\\[') && !text.includes('\\(')) return text
+  return text.replace(
+    /(\x60+|~{3,})[\s\S]*?\1|(?<!\\)\\\[([\s\S]+?)\\\]|(?<!\\)\\\(([^\r\n]+?)\\\)/g,
+    (match, code, display, inline) => {
+      if (code || !(display ?? inline).trim()) return match
+      if (display) return '\n\n$$\n' + display.trim() + '\n$$\n\n'
+      return '$' + inline.trim() + '$'
+    },
+  )
+}
+
 /** Проверка: содержит ли текст явные маркеры Markdown-синтаксиса */
 export function hasMarkdownSyntax(text: string): boolean {
   if (!text) return false
@@ -122,6 +135,7 @@ export function hasMarkdownSyntax(text: string): boolean {
   if (/```[\s\S]*?```/.test(text) || /^```[a-zA-Z0-9_-]*\s*$/m.test(text)) return true
 
   // LaTeX math: $$...$$ или $...$
+  if (normalizePastedMath(text) !== text) return true
   if (/\$\$[\s\S]+?\$\$/.test(text)) return true
   if (/(?:^|\s)\$[^\$\n\s]+(?:\$[^\$\n\s]*)*\$(?:$|\s|[.,;:!?])/m.test(text)) return true
 
@@ -253,9 +267,10 @@ function pasteContent(view: EditorView, plainText: string, htmlText: string, sli
 
   if (isUrl(trimmedText)) return pasteUrl(view, trimmedText)
 
-  let markdownToParse = ''
+  const normalized = normalizePastedMath(plainText)
+  let markdownToParse = normalized !== plainText ? normalized : ''
 
-  if (htmlText && isMeaningfulHtml(htmlText)) {
+  if (!markdownToParse && htmlText && isMeaningfulHtml(htmlText)) {
     const converted = htmlToMarkdown(htmlText)
     if (converted) {
       markdownToParse = converted

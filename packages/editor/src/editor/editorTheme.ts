@@ -13,6 +13,7 @@ export function getEditorStyles(): string {
   font-family: 'Inter', 'SF Pro Text', -apple-system, sans-serif;
   font-size: var(--editor-font-size, 15px);
   line-height: 1.75;
+  overflow-wrap: anywhere;
   color: var(--editor-text);
   padding: 24px calc(48px * var(--doc-scale, 1));
   padding-bottom: 70vh;
@@ -24,11 +25,19 @@ export function getEditorStyles(): string {
   box-shadow: inset 1px 0 0 0 var(--border-subtle, rgba(128,128,128,0.12)), inset -1px 0 0 0 var(--border-subtle, rgba(128,128,128,0.12));
 }
 
+/* Keep spaces typed next to inline decorations as regular, breakable spaces. */
+.ProseMirror[contenteditable="true"] {
+  white-space: pre-wrap;
+  white-space: break-spaces;
+}
+
 /* Проверка орфографии: мгновенное выделение ошибок */
 .ProseMirror .spelling-error {
-  text-decoration: underline wavy var(--theme-spelling-color, var(--text-danger, #ef4444));
-  text-decoration-thickness: 1.5px;
-  text-underline-offset: 3.5px;
+  text-decoration-line: underline;
+  text-decoration-style: wavy;
+  text-decoration-color: var(--theme-spelling-color, var(--text-danger, #ef4444));
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
   text-decoration-skip-ink: none;
 }
 
@@ -840,12 +849,22 @@ html[data-lang="ru"] figure[data-sug-delete]::after {
   font-size: 11px;
   color: var(--codeblock-copied);
 }
-.ProseMirror .code-block-wrapper pre { margin: 0; padding: 16px; overflow-x: auto; }
-.code-block-content {
+.ProseMirror .code-block-wrapper pre {
+  margin: 0;
+  padding: 16px;
+  overflow-x: auto;
   font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
-  font-size: 14px;
   line-height: 1.5;
   color: var(--codeblock-text);
+}
+/* WebKit uses the containing line box for the caret on a trailing break. */
+.ProseMirror .code-block-wrapper pre > code.code-block-content {
+  display: block;
+  min-height: 1.5em;
+  font: inherit;
+}
+.ProseMirror .code-block-content br.ProseMirror-trailingBreak {
+  font: inherit;
 }
 .ProseMirror pre { background: transparent; padding: 0; margin: 0; border: none; }
 .ProseMirror pre code { color: inherit; padding: 0; background: none; border-radius: 0; font-family: inherit; font-size: inherit; }
@@ -888,6 +907,15 @@ html[data-lang="ru"] figure[data-sug-delete]::after {
   color: var(--math-text); white-space: pre-wrap;
 }
 .math-block-preview-wrapper { background: transparent; padding: 12px; text-align: center; position: relative; }
+.math-block-render .katex-display {
+  overflow-x: auto;
+  padding-block: 0.25em;
+}
+/* Center short equations but keep both ends of a wide equation reachable. */
+.math-block-render .katex-display > .katex {
+  width: max-content;
+  min-width: 100%;
+}
 .math-block-preview-header {
   display: none; justify-content: space-between; align-items: center;
   background: var(--math-block-header-bg); padding: 6px 12px;

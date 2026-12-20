@@ -15,7 +15,7 @@ export default function Layout() {
     (location.pathname === "/" && (view === "landing" || (!user && !hasVisited && view !== "home")));
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className={`flex flex-col ${isEditor ? "md:min-h-screen" : "min-h-screen"}`}>
       {!isEditor && !isLanding && <SiteHeader />}
 
       <main className="flex-1">

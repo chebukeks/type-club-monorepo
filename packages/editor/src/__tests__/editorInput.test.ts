@@ -3,7 +3,8 @@ import { describe, it } from 'node:test'
 import { EditorState, TextSelection, type Transaction } from 'prosemirror-state'
 import type { EditorView } from 'prosemirror-view'
 import { parseMarkdown, serializeMarkdown } from '../editor/markdownConfig'
-import { getKeymapPlugins } from '../editor/keymap'
+import { getKeymapPlugins, universalExitCommand } from '../editor/keymap'
+import { indentInCode, insertCodeSymbol } from '../editor/codeEditing'
 import { insertImageNode } from '../editor/imageInsert'
 import { Doc } from 'yjs'
 import { seedYFragmentFromMarkdown, setTaskState, yFragmentToMarkdown } from '../editor/collabSync'
@@ -33,7 +34,79 @@ function editor(markdown: string, text?: string): EditorView {
   return view as unknown as EditorView
 }
 
+it('places the caret in a new paragraph after leaving a list or code block', () => {
+  for (const markdown of ['- item', '1. item', '- [ ] item', '```js\ncode\n```']) {
+    const view = editor(markdown)
+    assert.ok(universalExitCommand(view.state, view.dispatch))
+    view.dispatch(view.state.tr.insertText('next'))
+    assert.equal(view.state.doc.lastChild!.type.name, 'paragraph')
+    assert.equal(view.state.doc.lastChild!.textContent, 'next')
+    assert.equal(view.state.selection.$head.parent, view.state.doc.lastChild)
+  }
+})
+
 describe('Code block input', () => {
+  it('inserts explicit pairs before text, wraps selections and inserts punctuation literally', () => {
+    const view = editor('```js\nabc\n```')
+    const insert = (key: string) => assert.ok(insertCodeSymbol(key)(view.state, view.dispatch))
+    insert('{}')
+    assert.equal(view.state.selection.from, 2)
+    insert('=>')
+    insert(';')
+    assert.equal(view.state.doc.textContent, '{=>;}abc')
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 6, 9)))
+    for (const pair of ['[]', '()', '""']) insert(pair)
+    assert.equal(view.state.doc.textContent, '{=>;}[("abc")]')
+    assert.equal(view.state.doc.textBetween(view.state.selection.from, view.state.selection.to), 'abc')
+    assert.equal(insertCodeSymbol(';')(editor('text').state), false)
+  })
+
+  it('uses the language indentation for both toolbar directions', () => {
+    const view = editor('```python\npass\n```')
+    assert.ok(indentInCode()(view.state, view.dispatch))
+    assert.equal(view.state.doc.textContent, '    pass')
+    assert.ok(indentInCode(true)(view.state, view.dispatch))
+    assert.equal(view.state.doc.textContent, 'pass')
+  })
+  function input(view: EditorView, event: ReturnType<typeof beforeInput>) {
+    return getKeymapPlugins().some(plugin =>
+      plugin.props.handleDOMEvents?.beforeinput?.call(plugin, view, event as InputEvent))
+  }
+
+  it('handles virtual keyboard line breaks once without splitting the code block', () => {
+    for (const event of [beforeInput('insertParagraph'), beforeInput('insertLineBreak'), beforeInput('insertText', '\n')]) {
+      const view = editor('```txt\nabc\n```')
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 2)))
+      assert.equal(input(view, event), true)
+      assert.equal(event.defaultPrevented, true)
+      assert.equal(view.state.doc.childCount, 1)
+      assert.equal(view.state.doc.firstChild!.textContent, 'a\nbc')
+      assert.equal(view.state.selection.from, 3)
+    }
+  })
+
+  it('replaces an empty code block with a paragraph on mobile and desktop Backspace', () => {
+    for (const mobile of [true, false]) {
+      const view = editor('```js\n```')
+      const deletion = beforeInput('deleteContentBackward')
+      assert.ok(mobile ? input(view, deletion) : key(view, 'Backspace'))
+      assert.equal(deletion.defaultPrevented, mobile)
+      assert.equal(view.state.doc.childCount, 1)
+      assert.equal(view.state.selection.$head.parent.type.name, 'paragraph')
+      assert.equal(view.state.doc.textContent, '')
+    }
+  })
+
+  it('leaves normal typing, composition and non-code line breaks to the browser', () => {
+    const view = editor('```txt\na\n```')
+    assert.equal(input(view, beforeInput('deleteContentBackward')), false)
+    assert.equal(input(view, beforeInput('insertText', 'b')), false)
+    assert.equal(input(view, { ...beforeInput('insertParagraph'), isComposing: true }), false)
+    assert.equal(input(view, { ...beforeInput('insertLineBreak'), cancelable: false }), false)
+    assert.equal(input(editor('text'), beforeInput('insertParagraph')), false)
+    assert.equal(view.state.doc.textContent, 'a')
+  })
+
   function key(view: EditorView, character: string, shiftKey = false) {
     return getKeymapPlugins().some((keymap) =>
       keymap.props.handleKeyDown?.call(keymap, view, { key: character, shiftKey } as KeyboardEvent),
@@ -230,6 +303,26 @@ describe('Keyboard clipboard input', () => {
     assert.equal(handle(code, beforeInput('insertText', url) as InputEvent), true)
     assert.equal(code.state.doc.firstChild!.textContent, url)
     assert.equal(code.state.doc.firstChild!.firstChild!.marks.length, 0)
+  })
+
+  it('pastes display and inline TeX without consuming backslashes', () => {
+    const view = editor('')
+    const formula = String.raw`\boxed{\sum_{\substack{i>0\\j>0}}\frac{1}{i!\,j!}}`
+    const text = '\\[\n' + formula + '\n\\]\n\nSize \\(n\\times n\\).'
+    assert.equal(handle(view, beforeInput('insertText', text) as InputEvent), true)
+    assert.equal(view.state.doc.firstChild!.type.name, 'math_block')
+    assert.equal(view.state.doc.firstChild!.textContent.trim(), formula)
+    const inline = view.state.doc.lastChild!.child(1)
+    assert.equal(inline.type.name, 'math_inline')
+    assert.equal(inline.textContent, 'n\\times n')
+  })
+
+  it('keeps TeX examples literal inside Markdown code', () => {
+    const view = editor('')
+    const text = '`\\(a\\)`\n\n\\(b\\)'
+    assert.equal(handle(view, beforeInput('insertText', text) as InputEvent), true)
+    assert.equal(view.state.doc.firstChild!.textContent, '\\(a\\)')
+    assert.equal(view.state.doc.lastChild!.firstChild!.type.name, 'math_inline')
   })
 
   it('uses smart Markdown paste for a table committed as one keyboard input', () => {

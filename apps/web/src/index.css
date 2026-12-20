@@ -313,3 +313,17 @@ body {
 input[type="checkbox"]:enabled {
   cursor: pointer;
 }
+
+/* Prevent focus zoom on iOS while keeping pinch zoom available. */
+@supports (-webkit-touch-callout: none) {
+  @media (pointer: coarse) {
+    input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="button"], [type="submit"]),
+    textarea, select {
+      font-size: 16px !important;
+    }
+
+    .ProseMirror[contenteditable="true"] {
+      font-size: max(16px, var(--editor-font-size, 16px));
+    }
+  }
+}

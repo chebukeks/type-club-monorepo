@@ -1,6 +1,6 @@
 import { selectionDrag } from '../selectionDrag'
 import { ContextPopup, clearInlineAction } from '@type-club/editor'
-import { editorShortcutCommands } from '@type-club/editor'
+import { createEmptyTable, listAndQuoteActions, editorShortcutCommands } from '@type-club/editor'
 import { runShortcut, useShortcuts } from '../context/ShortcutContext'
 import { eventShortcut, formatBinding, getBinding, shortcuts, type ShortcutId } from '../utils/shortcuts'
 /**
@@ -871,7 +871,7 @@ export function MarkdownEditor() {
 
   // ── Context menu ──
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null)
-  const [ctxSubmenu, setCtxSubmenu] = useState<'table' | 'code' | null>(null)
+  const [ctxSubmenu, setCtxSubmenu] = useState<'table' | 'code' | 'lists' | null>(null)
   const [ctxTable, setCtxTable] = useState<number | null>(null)
   const [tableCols, setTableCols] = useState(3)
   const [tableRows, setTableRows] = useState(3)
@@ -1200,23 +1200,11 @@ export function MarkdownEditor() {
   }
 
   const insertTable = () => {
-    const rowsNode = []
-    for (let r = 0; r < tableRows; r++) {
-      const cellsNode = []
-      for (let c = 0; c < tableCols; c++) {
-        const isHeader = r === 0
-        const cellType = isHeader ? schema.nodes.table_header : schema.nodes.table_cell
-        const text = isHeader ? t('editor.table.header', { col: c + 1 }) : t('editor.table.cell', { col: c + 1 })
-        cellsNode.push(cellType.createAndFill({}, schema.nodes.paragraph.create({}, schema.text(text)))!)
-      }
-      rowsNode.push(schema.nodes.table_row.create({}, cellsNode))
-    }
-    const table = schema.nodes.table.create({}, rowsNode)
-    insertBlockNode(table)
+    insertBlockNode(createEmptyTable(tableRows, tableCols))
   }
 
   const insertCodeBlock = (lang = codeLang) => {
-    const codeBlock = schema.nodes.code_block.create({ params: lang }, schema.text(' '))
+    const codeBlock = schema.nodes.code_block.create({ params: lang })
     insertBlockNode(codeBlock)
   }
 
@@ -1238,6 +1226,7 @@ export function MarkdownEditor() {
 
   const ctxMenuItem = (label: string, hotkey?: React.ReactNode, onClick?: () => void, extraClass?: string) => (
     <div
+      onPointerDown={(e) => e.preventDefault()}
       className={`menu-item enabled ${extraClass || ''}`}
       style={{ padding: '6px 12px' }}
       onClick={onClick}
@@ -1275,14 +1264,14 @@ export function MarkdownEditor() {
       for (let c = 0; c < tableCols; c++) {
         cells.push(
           <td key={c} className={`border border-[var(--border-strong)] px-2 py-0.5 text-[11px] ${r === 0 ? 'font-semibold bg-[var(--menu-hover-bg)]' : ''}`}>
-            {r === 0 ? t('editor.table.header', { col: c + 1 }) : t('editor.table.cell', { col: c + 1 })}
+            &nbsp;
           </td>
         )
       }
       rows.push(<tr key={r}>{cells}</tr>)
     }
     return rows
-  }, [tableCols, tableRows, t])
+  }, [tableCols, tableRows])
 
   const languagesList = useMemo(() => [
     { label: t('editor.noLanguage'), value: '' },
@@ -1496,6 +1485,7 @@ export function MarkdownEditor() {
                 </div>
               ))}
               {sep}
+              {ctxMenuItem(t('editor.menu.listsAndQuotes'), <ChevronRight size={13} className="text-[var(--text-dim)]" />, () => setCtxSubmenu('lists'))}
               {ctxMenuItem(t('editor.menu.createTable'), <ChevronRight size={13} className="text-[var(--text-dim)]" />, () => setCtxSubmenu('table'))}
               {ctxMenuItem(t('editor.menu.createCodeBlock'), <ChevronRight size={13} className="text-[var(--text-dim)]" />, () => setCtxSubmenu('code'))}
               {ctxMenuItem(t('editor.menu.createMathBlock'), undefined, insertMathBlock)}
@@ -1510,6 +1500,39 @@ export function MarkdownEditor() {
               })}
             </>
           )}
+        </ContextPopup>
+      )}
+
+      {ctxMenuMounted && ctxSubmenu === 'lists' && (
+        <ContextPopup
+          ref={ctxMenuRef}
+          className={`fixed bg-[var(--bg-elevated)] backdrop-blur-xl border border-[var(--border-strong)] rounded-lg shadow-xl z-50 py-1 flex flex-col text-[12px] text-[var(--text-secondary)] ${
+            ctxMenu ? 'animate-in fade-in zoom-in-95 duration-100 ease-out' : 'animate-out fade-out zoom-out-95 duration-100 ease-in fill-mode-forwards'
+          }`}
+          style={ctxMenuStyle ?? undefined}
+          onContextMenu={(e) => e.preventDefault()}
+          onClick={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          {ctxMenuItem(t('common.back'), undefined, () => setCtxSubmenu(null))}
+          {sep}
+          {listAndQuoteActions.map(({ label, command }) => (
+            <button
+              key={label}
+              type="button"
+              className="menu-item enabled"
+              style={{ padding: '6px 12px' }}
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={() => {
+                closeCtxMenu()
+                if (!editorView) return
+                command(editorView.state, editorView.dispatch)
+                editorView.focus()
+              }}
+            >
+              {t(label)}
+            </button>
+          ))}
         </ContextPopup>
       )}
 

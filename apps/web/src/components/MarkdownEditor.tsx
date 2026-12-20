@@ -1,5 +1,5 @@
-import { ContextPopup, clearInlineAction, createSuggestionId } from '@type-club/editor'
-import { useState, useRef, useMemo, useEffect } from "react";
+import { createEmptyTable, listAndQuoteActions, ContextPopup, clearInlineAction, createSuggestionId } from '@type-club/editor'
+import { useState, useRef, useMemo, useEffect, useLayoutEffect } from "react";
 import { MessageCircleMore, Copy, Link2, HardDriveDownload, CloudUpload, Trash2, X, RefreshCw } from "lucide-react";
 import { ChangeImageSourceModal } from "./ChangeImageSourceModal";
 import { toggleMark } from "prosemirror-commands";
@@ -33,6 +33,7 @@ interface MarkdownEditorProps {
   content: string;
   editorMode: EditorMode;
   onChange: (content: string) => void;
+  onCameraBusy?: (busy: boolean) => void;
   textZoom?: number;
   documentZoom?: number;
   readOnly?: boolean;
@@ -52,6 +53,7 @@ export function MarkdownEditor({
   content,
   editorMode,
   onChange,
+  onCameraBusy,
   textZoom = 100,
   documentZoom = 100,
   readOnly = false,
@@ -68,7 +70,7 @@ export function MarkdownEditor({
 }: MarkdownEditorProps) {
   const { t } = useLanguage();
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
-  const [ctxSubmenu, setCtxSubmenu] = useState<"table" | "code" | null>(null);
+  const [ctxSubmenu, setCtxSubmenu] = useState<"table" | "code" | "lists" | null>(null);
   const [ctxTable, setCtxTable] = useState<number | null>(null);
   const [tableCols, setTableCols] = useState(3);
   const [tableRows, setTableRows] = useState(3);
@@ -78,7 +80,7 @@ export function MarkdownEditor({
   const [codeLangPicker, setCodeLangPicker] = useState<{
     pos: number;
     currentLang: string;
-    rect: { top: number; left: number; bottom: number; right: number };
+    anchor: HTMLButtonElement;
   } | null>(null);
   
   const [showTableSheet, setShowTableSheet] = useState(false);
@@ -102,8 +104,8 @@ export function MarkdownEditor({
   useEffect(() => {
     const handleCodeBlockLang = (e: Event) => {
       if (readOnly || editorMode !== "seamless" || isSuggestionActive) return;
-      const { pos, currentLang, rect } = (e as CustomEvent).detail;
-      setCodeLangPicker({ pos, currentLang, rect });
+      const { pos, currentLang, anchor } = (e as CustomEvent).detail;
+      setCodeLangPicker(previous => previous?.anchor === anchor ? null : { pos, currentLang, anchor });
     };
     window.addEventListener("editor-change-code-block-lang", handleCodeBlockLang);
 
@@ -595,27 +597,19 @@ export function MarkdownEditor({
     if (node.type === schema.nodes.math_block && tr.doc.nodeAt(pos)?.type === node.type) {
       tr.setSelection(TextSelection.create(tr.doc, pos + 1));
     }
+    if ((node.type === schema.nodes.table || node.type === schema.nodes.code_block) &&
+        tr.doc.nodeAt(pos)?.type === node.type) {
+      tr.setSelection(Selection.near(tr.doc.resolve(pos + 1)));
+    }
     dispatch(tr.scrollIntoView());
   };
 
   const insertTable = () => {
-    const rowsNode = [];
-    for (let r = 0; r < tableRows; r++) {
-      const cellsNode = [];
-      for (let c = 0; c < tableCols; c++) {
-        const isHeader = r === 0;
-        const cellType = isHeader ? schema.nodes.table_header : schema.nodes.table_cell;
-        const text = isHeader ? t('editor.table.header', { col: c + 1 }) : t('editor.table.cell', { col: c + 1 });
-        cellsNode.push(cellType.createAndFill({}, schema.nodes.paragraph.create({}, schema.text(text)))!);
-      }
-      rowsNode.push(schema.nodes.table_row.create({}, cellsNode));
-    }
-    const table = schema.nodes.table.create({}, rowsNode);
-    insertBlockNode(table);
+    insertBlockNode(createEmptyTable(tableRows, tableCols));
   };
 
   const insertCodeBlock = (lang = codeLang) => {
-    const codeBlock = schema.nodes.code_block.create({ params: lang }, schema.text(" "));
+    const codeBlock = schema.nodes.code_block.create({ params: lang });
     insertBlockNode(codeBlock);
   };
 
@@ -660,14 +654,14 @@ export function MarkdownEditor({
       for (let c = 0; c < tableCols; c++) {
         cells.push(
           <td key={c} className={`border border-gray-300 dark:border-gray-600 px-2 py-0.5 text-[11px] ${r === 0 ? "font-semibold bg-gray-100 dark:bg-gray-800" : ""}`}>
-            {r === 0 ? t('editor.table.header', { col: c + 1 }) : t('editor.table.cell', { col: c + 1 })}
+            &nbsp;
           </td>
         );
       }
       rows.push(<tr key={r}>{cells}</tr>);
     }
     return rows;
-  }, [tableCols, tableRows, t]);
+  }, [tableCols, tableRows]);
 
   const languagesList = useMemo(() => [
     { label: t('editor.noLanguage'), value: "" },
@@ -719,14 +713,11 @@ export function MarkdownEditor({
         <MobileToolbar
           view={editorView || viewRef.current}
           onOpenTableSheet={() => setShowTableSheet(true)}
-          onInsertTable={() => {
-            setTableRows(3);
-            setTableCols(3);
-            insertTable();
-          }}
+          onInsertTable={() => insertBlockNode(createEmptyTable(3, 3))}
           onInsertCodeBlock={() => insertCodeBlock()}
           onInsertMathBlock={insertMathBlock}
           onInsertImageFile={handleInsertImageFile}
+          onCameraBusy={onCameraBusy}
         />
       )}
 
@@ -900,6 +891,10 @@ export function MarkdownEditor({
                 </button>
               ))}
               <div className={sepClass} />
+              <button className={btnClass} style={{ padding: '6px 12px' }} onPointerDown={(e) => e.preventDefault()} onClick={() => setCtxSubmenu("lists")}>
+                <span>{t('editor.menu.listsAndQuotes')}</span>
+                <span className="text-[10px] text-gray-400">▸</span>
+              </button>
               <button className={btnClass} style={{ padding: '6px 12px' }} onClick={() => setCtxSubmenu("table")}>
                 <span>{t('editor.menu.createTable')}</span>
                 <span className="text-[10px] text-gray-400">▸</span>
@@ -932,6 +927,37 @@ export function MarkdownEditor({
               </button>
             </>
           )}
+        </ContextPopup>
+      )}
+
+      {ctxMenu && ctxSubmenu === "lists" && (
+        <ContextPopup
+          className="fixed bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg shadow-xl z-50 py-1 flex flex-col text-xs"
+          style={ctxMenuStyle ?? undefined}
+          onContextMenu={(e) => e.preventDefault()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button className={btnClass} style={{ padding: '6px 12px' }} onPointerDown={(e) => e.preventDefault()} onClick={() => setCtxSubmenu(null)}>
+            <span>{t('common.back')}</span>
+          </button>
+          <div className={sepClass} />
+          {listAndQuoteActions.map(({ label, command }) => (
+            <button
+              key={label}
+              type="button"
+              className={btnClass}
+              style={{ padding: '6px 12px' }}
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={() => {
+                closeCtxMenu();
+                if (!editorView) return;
+                command(editorView.state, editorView.dispatch);
+                editorView.focus();
+              }}
+            >
+              {t(label)}
+            </button>
+          ))}
         </ContextPopup>
       )}
 
@@ -1022,7 +1048,7 @@ export function MarkdownEditor({
       {codeLangPicker && (
         <WebCodeBlockLangPopover
           currentLang={codeLangPicker.currentLang}
-          rect={codeLangPicker.rect}
+          anchor={codeLangPicker.anchor}
           onSelect={handleSelectCodeLang}
           onClose={() => setCodeLangPicker(null)}
           t={t}
@@ -1238,44 +1264,57 @@ export function MarkdownEditor({
 
 function WebCodeBlockLangPopover({
   currentLang,
-  rect,
+  anchor,
   onSelect,
   onClose,
   t,
 }: {
   currentLang: string;
-  rect: { top: number; left: number; bottom: number; right: number };
+  anchor: HTMLButtonElement;
   onSelect: (lang: string) => void;
   onClose: () => void;
   t: (key: any) => string;
 }) {
-  const [search, setSearch] = useState(currentLang || "");
+  const [search, setSearch] = useState("");
   const popoverRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    const handleDown = (e: MouseEvent) => {
-      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
-        onClose();
-      }
+  useLayoutEffect(() => {
+    const popup = popoverRef.current!;
+    const viewport = window.visualViewport;
+    const reposition = () => {
+      if (!anchor.isConnected) return onClose();
+      const rect = anchor.getBoundingClientRect();
+      const top = viewport?.offsetTop ?? 0;
+      const left = viewport?.offsetLeft ?? 0;
+      const height = viewport?.height ?? window.innerHeight;
+      const width = viewport?.width ?? window.innerWidth;
+      popup.style.maxHeight = Math.max(0, height - 24) + "px";
+      popup.style.top = Math.max(top + 12, Math.min(rect.bottom + 6, top + height - popup.offsetHeight - 12)) + "px";
+      popup.style.left = Math.max(left + 12, Math.min(rect.left, left + width - popup.offsetWidth - 12)) + "px";
+    };
+    const handleDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (!popup.contains(target) && !anchor.contains(target)) onClose();
     };
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
-    const handleScroll = (e: Event) => {
-      if (popoverRef.current && popoverRef.current.contains(e.target as Node)) {
-        return;
-      }
-      onClose();
-    };
-    window.addEventListener("mousedown", handleDown);
+    reposition();
+    window.addEventListener("pointerdown", handleDown, true);
     window.addEventListener("keydown", handleKey);
-    window.addEventListener("scroll", handleScroll, true);
+    window.addEventListener("scroll", reposition, true);
+    window.addEventListener("resize", reposition);
+    viewport?.addEventListener("resize", reposition);
+    viewport?.addEventListener("scroll", reposition);
     return () => {
-      window.removeEventListener("mousedown", handleDown);
+      window.removeEventListener("pointerdown", handleDown, true);
       window.removeEventListener("keydown", handleKey);
-      window.removeEventListener("scroll", handleScroll, true);
+      window.removeEventListener("scroll", reposition, true);
+      window.removeEventListener("resize", reposition);
+      viewport?.removeEventListener("resize", reposition);
+      viewport?.removeEventListener("scroll", reposition);
     };
-  }, [onClose]);
+  }, [anchor, onClose, search]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -1283,14 +1322,12 @@ function WebCodeBlockLangPopover({
     return CODE_LANGUAGES.filter((l) => l.toLowerCase().includes(q));
   }, [search]);
 
-  const top = Math.min(window.innerHeight - 280, rect.bottom + 6);
-  const left = Math.max(12, Math.min(window.innerWidth - 230, rect.left));
-
   return (
     <div
       ref={popoverRef}
       className="fixed z-50 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg shadow-2xl p-2 flex flex-col gap-1.5 backdrop-blur-xl animate-in fade-in zoom-in-95 duration-100"
-      style={{ top, left, width: "210px" }}
+      style={{ width: "min(210px, calc(100vw - 24px))" }}
+      onPointerDown={(e) => { if ((e.target as HTMLElement).closest("button")) e.preventDefault(); }}
       onClick={(e) => e.stopPropagation()}
     >
       <div className="text-[11px] font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider px-1">
@@ -1298,7 +1335,7 @@ function WebCodeBlockLangPopover({
       </div>
       <input
         type="text"
-        autoFocus
+        autoFocus={window.matchMedia("(pointer: fine)").matches && navigator.maxTouchPoints === 0}
         value={search}
         placeholder={t("editor.noLanguage")}
         onChange={(e) => setSearch(e.target.value)}
@@ -1308,9 +1345,9 @@ function WebCodeBlockLangPopover({
             onSelect(search.trim());
           }
         }}
-        className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded px-2 py-1 text-xs text-gray-800 dark:text-gray-200 outline-none focus:border-blue-500"
+        className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded px-2 py-1 text-base md:text-xs text-gray-800 dark:text-gray-200 outline-none focus:border-blue-500"
       />
-      <div className="max-h-40 overflow-y-auto flex flex-col gap-0.5">
+      <div className="min-h-0 max-h-40 overflow-y-auto overscroll-contain flex flex-col gap-0.5">
         <button
           type="button"
           className={`text-left text-xs rounded hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors ${

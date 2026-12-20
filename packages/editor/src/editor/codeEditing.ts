@@ -65,22 +65,31 @@ export function indentInCode(outdent = false): Command {
   }
 }
 
-export function pairInCode(character: string): Command {
+export function insertCodeSymbol(symbol: string): Command {
+  if (symbol.length === 2 && pairs[symbol[0]] === symbol[1]) return pairInCode(symbol[0], true)
+  return (state, dispatch) => {
+    if (!codeSelection(state)) return false
+    dispatch?.(state.tr.insertText(symbol).scrollIntoView())
+    return true
+  }
+}
+
+export function pairInCode(character: string, explicitPair = false): Command {
   return (state, dispatch) => {
     const code = codeSelection(state)
     if (!code) return false
     const { text, from, to, start } = code
     const closing = pairs[character]
     const next = text[to] ?? ''
-    if (from === to && next === character && Object.values(pairs).includes(character)) {
+    if (!explicitPair && from === to && next === character && Object.values(pairs).includes(character)) {
       if (dispatch) dispatch(state.tr.setSelection(TextSelection.create(state.doc, start + to + 1)))
       return true
     }
-    if (!closing || (from === to && next && !/[\s)\]},;:]/.test(next))) return false
-    if (from === to && character === closing && /[\w\\]/.test(text[from - 1] ?? '')) return false
+    if (!closing || (!explicitPair && from === to && next && !/[\s)\]},;:]/.test(next))) return false
+    if (!explicitPair && from === to && character === closing && /[\w\\]/.test(text[from - 1] ?? '')) return false
     if (dispatch) {
       const tr = state.tr.insertText(character + text.slice(from, to) + closing)
-      dispatch(tr.setSelection(TextSelection.create(tr.doc, start + from + 1, start + to + 1)))
+      dispatch(tr.setSelection(TextSelection.create(tr.doc, start + from + 1, start + to + 1)).scrollIntoView())
     }
     return true
   }

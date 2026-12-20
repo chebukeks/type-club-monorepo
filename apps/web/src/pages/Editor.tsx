@@ -8,6 +8,7 @@ import TableOfContents from "../components/TableOfContents";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { useCollaboration } from "../hooks/useCollaboration";
+import { trackEditorViewport } from "../utils/keyboardOffset";
 import { defaultPublication, type PublicationOptions, type TocItem, type SuggestionItem } from "@type-club/editor";
 
 export function GuestEditor() {
@@ -57,6 +58,11 @@ export default function Editor({ guest }: { guest?: GuestCollaboration }) {
   const [suggestions, setSuggestions] = useState<SuggestionItem[]>([]);
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const viewportCleanup = useRef<(() => void) | undefined>();
+  const attachViewport = useCallback((element: HTMLDivElement | null) => {
+    viewportCleanup.current?.();
+    viewportCleanup.current = element ? trackEditorViewport(element) : undefined;
+  }, []);
   const [containerWidth, setContainerWidth] = useState(0);
 
   useEffect(() => {
@@ -79,6 +85,7 @@ export default function Editor({ guest }: { guest?: GuestCollaboration }) {
   const showRightSidebar = availableWidth >= 180 && containerWidth >= 900;
 
   const { user } = useAuth();
+  const accountId = user?.id;
   const editorUser = guest ?? user;
   const collab = useCollaboration(loaded && userRole ? articleId : null, editorUser, userRole, guest?.token);
   // Collaboration is active for any saved article; the collab-server then owns
@@ -86,6 +93,8 @@ export default function Editor({ guest }: { guest?: GuestCollaboration }) {
   const collabActive = collab.config !== null;
 
   const autosaveRef = useRef(autosave);
+  const cameraBusy = useRef(false);
+  const onCameraBusy = useCallback((busy: boolean) => { cameraBusy.current = busy; }, []);
   autosaveRef.current = autosave;
   const contentRef = useRef(content);
   contentRef.current = content;
@@ -96,13 +105,13 @@ export default function Editor({ guest }: { guest?: GuestCollaboration }) {
 
   // Load existing article & determine user role
   useEffect(() => {
-    if (!articleId || (!guest && !user)) return;
+    if (!articleId || (!guest && !accountId)) return;
     let cancelled = false;
     const loadArticle = guest ? collaborationApi.guestArticle(guest) : articlesApi.get(articleId);
     loadArticle.then(async (a) => {
       if (cancelled) return;
-      const role = guest?.role ?? (a.author_id === user?.id ? "author" :
-        (await collaborationApi.list(articleId)).find((member) => member.user_id === user?.id && member.accepted)?.role);
+      const role = guest?.role ?? (a.author_id === accountId ? "author" :
+        (await collaborationApi.list(articleId)).find((member) => member.user_id === accountId && member.accepted)?.role);
       if (cancelled) return;
       if (!role) {
         navigate("/my-articles", { replace: true });
@@ -125,7 +134,7 @@ export default function Editor({ guest }: { guest?: GuestCollaboration }) {
       else navigate("/my-articles", { replace: true });
     });
     return () => { cancelled = true; };
-  }, [articleId, guest, user, navigate]);
+  }, [articleId, guest, accountId, navigate]);
 
   // Autosave
   const loadedRef = useRef(loaded);
@@ -134,6 +143,8 @@ export default function Editor({ guest }: { guest?: GuestCollaboration }) {
     if (guest || userRole === "editor") return;
     const interval = setInterval(async () => {
       if (!autosaveRef.current) return;
+      // Creating a draft navigates away from the file input waiting for Android.
+      if (!articleId && cameraBusy.current) return;
       if (articleId && !loadedRef.current) return;
       if (!titleRef.current.trim() && !contentRef.current.trim()) return;
       try {
@@ -188,7 +199,7 @@ export default function Editor({ guest }: { guest?: GuestCollaboration }) {
   }
 
   return (
-    <div className="h-screen flex flex-col overflow-hidden">
+    <div ref={attachViewport} className="flex flex-col overflow-hidden md:h-screen max-md:fixed max-md:inset-0 max-md:pb-[var(--editor-bottom,0px)] max-md:bg-white dark:max-md:bg-gray-950">
       <EditorHeader
         title={title}
         canRename={canRename}
@@ -223,6 +234,7 @@ export default function Editor({ guest }: { guest?: GuestCollaboration }) {
           content={content}
           editorMode={editorMode}
           onChange={setContent}
+          onCameraBusy={onCameraBusy}
           textZoom={100}
           documentZoom={100}
           collaboration={collab.config ?? undefined}

@@ -32,9 +32,12 @@ import {
 import { TextSelection } from "prosemirror-state";
 import {
   schema,
+  wrapInTaskList,
   universalExitCommand,
   undoCommand,
   redoCommand,
+  indentInCode,
+  insertCodeSymbol,
   indentListCommand,
   outdentListCommand,
   setHeadingLevel,
@@ -50,6 +53,8 @@ import {
   isInMath,
 } from "@type-club/editor";
 import { useLanguage } from "../context/LanguageContext";
+import { CameraDialog } from "./CameraDialog";
+import { prepareCameraFile } from "../utils/cameraPhoto";
 
 interface MobileToolbarProps {
   view: EditorView | null;
@@ -57,7 +62,8 @@ interface MobileToolbarProps {
   onInsertTable: () => void;
   onInsertCodeBlock: () => void;
   onInsertMathBlock: () => void;
-  onInsertImageFile: (fileOrUrl: File | string) => void;
+  onInsertImageFile: (fileOrUrl: File | string) => Promise<void>;
+  onCameraBusy?: (busy: boolean) => void;
 }
 
 type ActivePopup = "format" | "heading" | "list" | "insert" | null;
@@ -81,6 +87,42 @@ const MATH_BUTTONS: { label: string; snippet: string; cursorOffset?: number }[] 
   { label: "∞", snippet: "\\infty " },
 ];
 
+const codeKeys = ["{}", "()", "[]", ";", ":", "=", '""', "''", "``", "/", "_", "=>"];
+
+// WebKit can blur a contenteditable during the tap's compatibility mouse
+// events even after pointerdown was canceled. Cancel only completed taps,
+// keeping native horizontal scrolling and keyboard activation intact.
+function bindToolbarTaps(root: HTMLElement) {
+  let start: Touch | undefined;
+  const begin = (e: TouchEvent) => {
+    start = e.touches.length === 1 && (e.target as Element).closest("[data-editor-controls]")
+      ? e.touches[0] : undefined;
+  };
+  const cancel = () => { start = undefined; };
+  const move = (e: TouchEvent) => {
+    const point = e.changedTouches[0];
+    if (start && (point.identifier !== start.identifier ||
+      Math.hypot(point.clientX - start.clientX, point.clientY - start.clientY) > 10)) cancel();
+  };
+  const end = (e: TouchEvent) => {
+    move(e);
+    if (!start || !e.cancelable || e.defaultPrevented) return;
+    cancel();
+    e.preventDefault();
+    (e.target as Element).closest("button")?.click();
+  };
+  root.addEventListener("touchstart", begin, { passive: true });
+  root.addEventListener("touchmove", move, { passive: true });
+  root.addEventListener("touchcancel", cancel);
+  root.addEventListener("touchend", end, { passive: false });
+  return () => {
+    root.removeEventListener("touchstart", begin);
+    root.removeEventListener("touchmove", move);
+    root.removeEventListener("touchcancel", cancel);
+    root.removeEventListener("touchend", end);
+  };
+}
+
 export default function MobileToolbar({
   view,
   onOpenTableSheet,
@@ -88,15 +130,64 @@ export default function MobileToolbar({
   onInsertCodeBlock,
   onInsertMathBlock,
   onInsertImageFile,
+  onCameraBusy,
 }: MobileToolbarProps) {
   const { t, language } = useLanguage();
-  const [bottomOffset, setBottomOffset] = useState(0);
   const [activePopup, setActivePopup] = useState<ActivePopup>(null);
   const [insertSubmenu, setInsertSubmenu] = useState<"image" | null>(null);
   const [, setTick] = useState(0);
 
   const cameraInputRef = useRef<HTMLInputElement>(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const galleryInputRef = useRef<HTMLInputElement>(null);
+  const insertFile = useRef(onInsertImageFile);
+  insertFile.current = onInsertImageFile;
+  const nativePending = useRef(false);
+  const hasView = !!view;
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (toolbarRef.current) return bindToolbarTaps(toolbarRef.current);
+  }, [hasView]);
+
+  function openNativeCamera() {
+    const input = cameraInputRef.current;
+    if (!input) return onCameraBusy?.(false);
+    nativePending.current = true;
+    input.click();
+  }
+
+  useEffect(() => {
+    const input = cameraInputRef.current;
+    const finish = () => {
+      nativePending.current = false;
+      onCameraBusy?.(false);
+    };
+    // Older Android pickers may not emit cancel. Resume autosave on return
+    // to the editor, without interrupting an image already being processed.
+    const resume = () => { if (nativePending.current) finish(); };
+    input?.addEventListener("cancel", finish);
+    document.addEventListener("pointerdown", resume, true);
+    return () => {
+      document.removeEventListener("pointerdown", resume, true);
+      input?.removeEventListener("cancel", finish);
+      finish();
+    };
+  }, [onCameraBusy, hasView]);
+
+  async function insertPhoto(file?: File) {
+    nativePending.current = false;
+    setCameraOpen(false);
+    try {
+      if (!file) return;
+      const photo = /Android/i.test(navigator.userAgent) ? await prepareCameraFile(file) : file;
+      await insertFile.current(photo);
+      window.dispatchEvent(new CustomEvent("editor-flush-sync"));
+    } catch {
+      alert(t("toolbar.cameraFailed"));
+    } finally {
+      onCameraBusy?.(false);
+    }
+  }
 
   useEffect(() => {
     window.dispatchEvent(
@@ -106,25 +197,6 @@ export default function MobileToolbar({
     );
   }, [activePopup]);
 
-  // Sync toolbar position with virtual keyboard via visualViewport
-  useEffect(() => {
-    const vv = window.visualViewport;
-    if (!vv) return;
-
-    const handleViewportChange = () => {
-      const offset = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-      setBottomOffset(offset);
-    };
-
-    vv.addEventListener("resize", handleViewportChange);
-    vv.addEventListener("scroll", handleViewportChange);
-
-    return () => {
-      vv.removeEventListener("resize", handleViewportChange);
-      vv.removeEventListener("scroll", handleViewportChange);
-    };
-  }, []);
-
   // Update button active states when selection or doc changes
   useEffect(() => {
     const handleSelectionChange = () => {
@@ -132,7 +204,9 @@ export default function MobileToolbar({
     };
 
     document.addEventListener("selectionchange", handleSelectionChange);
+    window.addEventListener("editor-selection-change", handleSelectionChange);
     return () => {
+      window.removeEventListener("editor-selection-change", handleSelectionChange);
       document.removeEventListener("selectionchange", handleSelectionChange);
     };
   }, []);
@@ -260,14 +334,7 @@ export default function MobileToolbar({
         }
       }
     } else {
-      wrapInList(schema.nodes.bullet_list)(view.state, view.dispatch);
-      const { $head } = view.state.selection;
-      for (let d = $head.depth; d > 0; d--) {
-        if ($head.node(d).type.name === "list_item") {
-          view.dispatch(view.state.tr.setNodeMarkup($head.before(d), null, { checked: false }));
-          break;
-        }
-      }
+      wrapInTaskList(view.state, view.dispatch);
       view.focus();
     }
   };
@@ -293,8 +360,18 @@ export default function MobileToolbar({
   };
 
   return (
-    <>
+    <div ref={toolbarRef} className="relative shrink-0 md:hidden select-none" onMouseDown={(e) => {
+      if ((e.target as Element).closest("[data-editor-controls]")) e.preventDefault();
+    }}>
       {/* Hidden file inputs for Camera and Gallery */}
+      {cameraOpen && <CameraDialog
+        onClose={() => void insertPhoto()}
+        onNative={() => {
+          setCameraOpen(false);
+          openNativeCamera();
+        }}
+        onPhoto={insertPhoto}
+      />}
       <input
         ref={cameraInputRef}
         type="file"
@@ -304,12 +381,8 @@ export default function MobileToolbar({
         tabIndex={-1}
         onChange={(e) => {
           const file = e.target.files?.[0];
-          if (file) {
-            onInsertImageFile(file);
-          }
           e.target.value = "";
-          setActivePopup(null);
-          setInsertSubmenu(null);
+          void insertPhoto(file);
         }}
       />
       <input
@@ -330,7 +403,7 @@ export default function MobileToolbar({
       />
 
       {/* Backdrop to dismiss upward flyouts on outside touch */}
-      {!inMath && activePopup && (
+      {!inMath && !inCode && activePopup && (
         <div
           className="fixed inset-0 z-30"
           onPointerDown={(e) => {
@@ -342,12 +415,12 @@ export default function MobileToolbar({
       )}
 
       {/* Upward Flyout Menus */}
-      {!inMath && activePopup && (
+      {!inMath && !inCode && activePopup && (
         <div
-          className="md:hidden fixed left-2 right-2 z-50 flex justify-center pointer-events-none transition-all duration-75"
-          style={{ bottom: `${bottomOffset + 48}px` }}
+          className="absolute bottom-full left-2 right-2 z-50 flex justify-center pointer-events-none"
         >
           <div
+            data-editor-controls
             className="pointer-events-auto bg-white/95 dark:bg-gray-900/95 backdrop-blur-xl border border-gray-200/90 dark:border-gray-800/90 shadow-2xl rounded-2xl p-1.5 flex items-center gap-1 max-w-full overflow-x-auto no-scrollbar animate-in fade-in zoom-in-95 slide-in-from-bottom-2 duration-150 ease-out"
             onPointerDown={(e) => {
               // Keep focus inside editor
@@ -539,7 +612,15 @@ export default function MobileToolbar({
                     <button
                       type="button"
                       onClick={() => {
-                        cameraInputRef.current?.click();
+                        setActivePopup(null);
+                        setInsertSubmenu(null);
+                        window.dispatchEvent(new CustomEvent("editor-flush-sync"));
+                        if (/Android/i.test(navigator.userAgent)) onCameraBusy?.(true);
+                        if (/Android/i.test(navigator.userAgent) && window.isSecureContext && typeof navigator.mediaDevices?.getUserMedia === "function") {
+                          setCameraOpen(true);
+                        } else {
+                          openNativeCamera();
+                        }
                       }}
                       className={`${popupBtnBase} flex items-center gap-1 px-2.5 py-1.5 bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 font-medium shrink-0`}
                       title={t("toolbar.takePhoto")}
@@ -651,14 +732,14 @@ export default function MobileToolbar({
 
       {/* Main Bottom Toolbar */}
       <div
-        className="md:hidden fixed left-0 right-0 z-40 bg-white/95 dark:bg-gray-950/95 backdrop-blur-md border-t border-gray-200 dark:border-gray-800 shadow-lg px-2 py-1 flex items-center transition-all duration-75"
-        style={{ bottom: `${bottomOffset}px` }}
+        data-editor-controls
+        className="relative z-40 bg-white dark:bg-gray-950 border-t border-gray-200 dark:border-gray-800 px-2 py-1 flex items-center"
         onPointerDown={(e) => {
           // Prevent clicking toolbar from unfocusing editor
           e.preventDefault();
         }}
       >
-        <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar w-full py-0.5">
+        <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar min-w-0 flex-1 py-0.5">
           {/* History */}
           <button
             type="button"
@@ -681,7 +762,25 @@ export default function MobileToolbar({
 
           {sep}
 
-          {inMath ? (
+          {inCode ? (
+            <>
+              <button type="button" className={btnBase} title={t("toolbar.indent")} aria-label={t("toolbar.indent")}
+                onPointerDown={(e) => e.preventDefault()} onClick={() => runCommand(indentInCode())}>
+                <Indent size={17} />
+              </button>
+              <button type="button" className={btnBase} title={t("toolbar.outdent")} aria-label={t("toolbar.outdent")}
+                onPointerDown={(e) => e.preventDefault()} onClick={() => runCommand(indentInCode(true))}>
+                <Outdent size={17} />
+              </button>
+              {codeKeys.map(key => (
+                <button key={key} type="button" className={`${btnBase} font-mono text-sm`}
+                  onPointerDown={(e) => e.preventDefault()}
+                  onClick={() => runCommand(insertCodeSymbol(key))}>
+                  {key}
+                </button>
+              ))}
+            </>
+          ) : inMath ? (
             <>
               {MATH_BUTTONS.map((btn) => (
                 <button
@@ -754,10 +853,10 @@ export default function MobileToolbar({
           )}
 
           {/* Contextual Buttons (ONLY rendered when context applies and not in math) */}
-          {!inMath && (inList || inTable || exitAvailable) && sep}
+          {!inMath && !inCode && (inList || inTable) && sep}
 
           {/* List Indent / Outdent */}
-          {!inMath && inList && (
+          {!inMath && !inCode && inList && (
             <>
               <button
                 type="button"
@@ -781,7 +880,7 @@ export default function MobileToolbar({
           )}
 
           {/* Table Actions Sheet Trigger (Only inside Table) */}
-          {!inMath && inTable && (
+          {!inMath && !inCode && inTable && (
             <button
               type="button"
               onClick={onOpenTableSheet}
@@ -794,7 +893,8 @@ export default function MobileToolbar({
             </button>
           )}
 
-          {/* Universal Exit (Only inside exitable block, inline marks, or math) */}
+        </div>
+          {/* Keep Exit accessible even when the keys scroll horizontally. */}
           {exitAvailable && (
             <button
               type="button"
@@ -803,7 +903,7 @@ export default function MobileToolbar({
                 inTable || inCode || inMath
                   ? "bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300 font-medium"
                   : "bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200"
-              } px-2 ml-auto`}
+              } px-2 ml-1`}
               title={t("toolbar.exitTooltip")}
               aria-label={t("toolbar.exit")}
             >
@@ -813,8 +913,7 @@ export default function MobileToolbar({
               </span>
             </button>
           )}
-        </div>
       </div>
-    </>
+    </div>
   );
 }

@@ -64,8 +64,8 @@ export function createMobileTypewriterPlugin(): Plugin {
       vv ? vv.offsetTop + vv.height : window.innerHeight
     );
 
-    // Leave space for mobile toolbar at bottom (approx 48px)
-    const effectiveBottom = Math.max(visibleTop + 80, visibleBottom - 48);
+    // The toolbar occupies its own row outside the scroll container.
+    const effectiveBottom = Math.max(visibleTop + 80, visibleBottom);
     const visibleHeight = effectiveBottom - visibleTop;
 
     // Center caret around 42% of visible screen above keyboard

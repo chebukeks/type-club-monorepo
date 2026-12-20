@@ -11,7 +11,7 @@ import { splitListItem, sinkListItem, liftListItem } from 'prosemirror-schema-li
 import { addRowAfter, deleteRow, CellSelection } from 'prosemirror-tables'
 import { Command, TextSelection, NodeSelection, EditorState } from 'prosemirror-state'
 import { schema } from './schema'
-import type { Plugin } from 'prosemirror-state'
+import { Plugin } from 'prosemirror-state'
 
 /**
  * Универсальная команда выхода:
@@ -268,6 +268,7 @@ const createCodeBlockOnEnter: Command = (state, dispatch) => {
 
 // Команда: удаление пустого блока кода по Backspace
 const codeBlockBackspaceCommand: Command = (state, dispatch) => {
+  if (!state.selection.empty) return false
   const { $head } = state.selection
   if ($head.parent.type.name !== 'code_block') return false
   if ($head.parent.textContent.length === 0) {
@@ -276,12 +277,44 @@ const codeBlockBackspaceCommand: Command = (state, dispatch) => {
       const end = $head.after()
       const tr = state.tr.replaceWith(start, end, schema.nodes.paragraph.create())
       tr.setSelection(TextSelection.near(tr.doc.resolve(start + 1)))
-      dispatch(tr)
+      dispatch(tr.scrollIntoView())
     }
     return true
   }
   return false
 }
+
+// Virtual keyboards often send beforeinput without a usable keydown. Keep
+// native paragraph splitting out of the nested pre/code DOM.
+const codeInput = new Plugin({
+  props: {
+    handleDOMEvents: {
+      keydown(view, event) {
+        if (event.keyCode !== 13 || event.ctrlKey || event.altKey || event.metaKey ||
+            !view.editable || view.state.selection.$from.parent.type !== schema.nodes.code_block) return false
+        // Let iOS deliver beforeinput, but skip ProseMirror's delayed Enter
+        // fallback, which would otherwise fire again after preventDefault.
+        return /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+          (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+      },
+      beforeinput(view, event) {
+        if (!view.editable || !event.cancelable || event.isComposing || event.defaultPrevented) return false
+        const { state, dispatch } = view
+        const { $from, $to } = state.selection
+        if ($from.parent.type !== schema.nodes.code_block || !$from.sameParent($to)) return false
+        const { inputType, data } = event
+        if (inputType === 'insertParagraph' || inputType === 'insertLineBreak' ||
+            (inputType === 'insertText' && /^(?:\r\n|\r|\n)$/.test(data ?? ''))) {
+          if (!enterInCode(state, dispatch)) return false
+        } else if (inputType === 'deleteContentBackward') {
+          if (!codeBlockBackspaceCommand(state, dispatch) && !deleteCodePair(state, dispatch)) return false
+        } else return false
+        event.preventDefault()
+        return true
+      },
+    },
+  },
+})
 
 // ===== ИНЛАЙН МАТЕМАТИКА (TYPORA STYLE) =====
 
@@ -717,7 +750,7 @@ const baseKeys = keymap(baseKeymap)
 
 /** Все клавиатурные плагины в правильном порядке */
 export function getKeymapPlugins(useDefaultCommands = true): Plugin[] {
-  return [useDefaultCommands ? customKeymap : editKeymap, bracketKeymap, baseKeys]
+  return [useDefaultCommands ? customKeymap : editKeymap, bracketKeymap, baseKeys, codeInput]
 }
 
 export const undoCommand: Command = chainCommands(pmUndo, yUndo)
