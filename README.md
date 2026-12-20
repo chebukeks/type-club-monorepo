@@ -24,12 +24,12 @@ A modern Markdown editing platform — WYSIWYG editor, desktop app, web publishi
 
 ## Quick start
 
-Desktop builds require stable Rust and the system WebView. See the [desktop build instructions](apps/desktop/rust/README.md) for platform dependencies.
+Desktop development targets Tauri 2. Use Node.js 24, stable Rust and the system WebView. See the [desktop build instructions](apps/desktop/rust/README.md) for platform dependencies.
 
 ```bash
 git clone https://github.com/chebukeks/type-club-monorepo.git
 cd type-club-monorepo
-npm install
+npm ci
 
 # Start desktop app (connected to production type-club.ru)
 npm run dev:desktop
@@ -115,7 +115,7 @@ The `.npmrc` files use `registry.npmmirror.com` (a mirror that works reliably fr
 - [Development Guide](DEVELOPMENT_GUIDE.md) — architecture, conventions, editor internals
 - [Deployment Guide](DEPLOY.md) — production deployment and desktop release publishing
 - [Security Policy](SECURITY.md) — vulnerability reporting and security measures
-- [Project Status](PROJECT_STATUS.md) — feature roadmap and implementation status
+- [Project Status](PROJECT_STATUS.md) — historical snapshot before the Tauri migration
 
 ## License
 

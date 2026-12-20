@@ -32,12 +32,20 @@ Type Club is an npm workspaces monorepo:
 
 - `packages/editor/`: Core ProseMirror WYSIWYG editor package (`@type-club/editor`), shared across web & desktop.
 - `apps/web/`: Web application (React 18, TypeScript, Vite, Tailwind CSS v4).
-- `apps/desktop/`: Desktop application (Electron, React, TypeScript, Vite).
+- `apps/desktop/`: Desktop application (Tauri 2, Rust, React, TypeScript, Vite).
 - `backend/`: FastAPI REST API (SQLAlchemy 2.0 async, PostgreSQL, bcrypt, JWT).
 - `services/collab-server/`: Real-time collaboration WebSocket server (Yjs CRDT).
 - `nginx/`: Production reverse proxy configuration.
 
 ---
+
+## Desktop development
+
+- Target Tauri for all new desktop features and fixes. Keep shared editor behavior in `packages/editor/`, desktop UI in `apps/desktop/src/` and native operations in `apps/desktop/src-tauri/src/`. Some Rust modules also use shared code under `apps/desktop/rust/`.
+- Follow `src/tauriMain.ts` → `src/tauri.ts` → `window.api`. Its historical type name `IElectronAPI` in `src/types.ts` is still used by Tauri. Register new Rust commands in `src-tauri/src/main.rs` and validate access in Rust.
+- Reserve `apps/desktop/electron/` for legacy compatibility and reference tests. Avoid duplicating new behavior there. Preserve profile migration and document comparison tests.
+- From the repository root, use `npm run dev:desktop:local` for local services or `npm run dev:desktop` for the production API. Check native interactions in the Tauri window.
+- Run `npm run tauri:ui -w apps/desktop` before `cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml`. See the [platform prerequisites and integration checks](apps/desktop/rust/README.md).
 
 ## Development Conventions
 

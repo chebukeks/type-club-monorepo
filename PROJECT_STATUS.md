@@ -1,4 +1,6 @@
-# Статус проекта Type-Club Monorepo
+# Архив состояния Type Club до перехода на Tauri
+
+> Здесь описана прежняя реализация на Electron. Для текущей разработки используйте [руководство](DEVELOPMENT_GUIDE.md) и [инструкции по Tauri](apps/desktop/rust/README.md).
 
 Дата обновления: 30 сентября 2026 г.
 

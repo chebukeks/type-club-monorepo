@@ -73,5 +73,6 @@ Type Club implements multiple defense-in-depth measures across its stack:
 - **Document Integrity**: Yjs document updates are synchronized incrementally and debounced before persistent storage, preventing race conditions or document overwrite bugs.
 
 ### 4. Client & Desktop Security
-- **Electron Security**: Context isolation is enabled in the desktop application, with restricted IPC channels exposed via `preload.ts`.
+- **Desktop (Tauri 2)**. Treat WebView input as untrusted. Rust commands are registered in [main.rs](apps/desktop/src-tauri/src/main.rs). Check filesystem access against the [native workspace](apps/desktop/src-tauri/src/files.rs) even when a path comes from the UI. The [Tauri configuration](apps/desktop/src-tauri/tauri.conf.json) limits core event permissions to listening and unlistening in the main window.
+- **Desktop updates**. The updater verifies signed releases using the configured public key. See the [release guide](DEPLOY.md) for signing and verification.
 - **CORS Configuration**: The backend restricts cross-origin resource sharing to prevent unauthorized cross-origin requests.
