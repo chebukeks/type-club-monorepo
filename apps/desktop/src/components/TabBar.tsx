@@ -9,7 +9,7 @@ export function TabBar() {
   const { state, dispatch, closeTab, t } = useEditor()
   const [dragIndex, setDragIndex] = useState<number | null>(null)
   const [dropIndex, setDropIndex] = useState<number | null>(null)
-  const dragNodeRef = useRef<HTMLDivElement | null>(null)
+  const press = useRef<{ x: number, y: number, id: string } | null>(null)
 
   const strip = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -24,37 +24,16 @@ export function TabBar() {
 
   if (state.tabs.length === 0) return null
 
-  const handleDragStart = (e: React.DragEvent, index: number) => {
-    setDragIndex(index)
-    dragNodeRef.current = e.currentTarget as HTMLDivElement
-    e.dataTransfer.effectAllowed = 'move'
-    // Делаем перетаскиваемый элемент полупрозрачным
-    requestAnimationFrame(() => {
-      if (dragNodeRef.current) dragNodeRef.current.style.opacity = '0.4'
-    })
+  // WebView2 can intercept native drag events for file drops.
+  const targetIndex = (event: React.PointerEvent) => {
+    const target = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-tab-index]')
+    return target && strip.current?.contains(target) ? Number(target.dataset.tabIndex) : null
   }
 
-  const handleDragEnd = () => {
-    if (dragNodeRef.current) dragNodeRef.current.style.opacity = '1'
+  const resetDrag = () => {
+    press.current = null
     setDragIndex(null)
     setDropIndex(null)
-    dragNodeRef.current = null
-  }
-
-  const handleDragOver = (e: React.DragEvent, index: number) => {
-    e.preventDefault()
-    e.dataTransfer.dropEffect = 'move'
-    if (dragIndex !== null && index !== dragIndex) {
-      setDropIndex(index)
-    }
-  }
-
-  const handleDrop = (e: React.DragEvent, index: number) => {
-    e.preventDefault()
-    if (dragIndex !== null && dragIndex !== index) {
-      dispatch({ type: 'REORDER_TABS', payload: { fromIndex: dragIndex, toIndex: index } })
-    }
-    handleDragEnd()
   }
 
   return (
@@ -69,13 +48,28 @@ export function TabBar() {
           <div
             key={tab.id}
             aria-current={isActive || undefined}
-            draggable
-            onDragStart={(e) => handleDragStart(e, index)}
-            onDragEnd={handleDragEnd}
-            onDragOver={(e) => handleDragOver(e, index)}
-            onDragEnter={(e) => { e.preventDefault(); setDropIndex(index) }}
-            onDragLeave={() => { if (dropIndex === index) setDropIndex(null) }}
-            onDrop={(e) => handleDrop(e, index)}
+            data-tab-index={index}
+            onPointerDown={event => {
+              if (event.button !== 0 || !event.isPrimary || (event.target as Element).closest('button')) return
+              press.current = { x: event.clientX, y: event.clientY, id: tab.id }
+              event.currentTarget.setPointerCapture(event.pointerId)
+            }}
+            onPointerMove={event => {
+              const start = press.current
+              if (!start || start.id !== tab.id || !event.isPrimary) return
+              if (dragIndex === null && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 5) return
+              setDragIndex(index)
+              setDropIndex(targetIndex(event))
+            }}
+            onPointerUp={event => {
+              if (press.current?.id !== tab.id || !event.isPrimary) return
+              const toIndex = targetIndex(event)
+              if (dragIndex !== null && toIndex !== null && index !== toIndex) {
+                dispatch({ type: 'REORDER_TABS', payload: { fromIndex: index, toIndex } })
+              }
+              resetDrag()
+            }}
+            onLostPointerCapture={resetDrag}
             onClick={() => dispatch({ type: 'SET_ACTIVE_TAB', payload: { tabId: tab.id } })}
             onMouseDown={(e) => {
               if (e.button === 1) {
@@ -91,6 +85,7 @@ export function TabBar() {
             }`}
             style={{
               height: 'min(30px, 100%)',
+              opacity: dragIndex === index ? 0.4 : 1,
               paddingBlock: '2px',
               paddingLeft: '14px',
               paddingRight: '10px',
@@ -159,8 +154,8 @@ export function TabBar() {
                   closeTab(tab.id)
                 }
               }}
-              className="ml-auto flex items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:bg-[var(--bg-active)] transition-all flex-shrink-0 -mr-1"
-              style={{ width: '22px', height: '22px' }}
+              className="flex items-center justify-center rounded opacity-0 group-hover:opacity-100 hover:bg-[var(--bg-active)] transition-all flex-shrink-0 -mr-1"
+              style={{ marginLeft: 'auto', width: '22px', height: '22px' }}
               title={t('titlebar.tabCloseOthers')}
             >
               <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5">

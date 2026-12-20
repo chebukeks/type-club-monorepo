@@ -128,7 +128,10 @@ const api: IElectronAPI = {
   openFile: () => file('open_file'),
   openFolder: () => file('open_folder'),
   saveFileAs: (content, defaultName) => file('save_as', { content, defaultName }),
-  readFile: filePath => file('read_file', { filePath }),
+  // A file can disappear between a watcher event and the background read.
+  readFile: (filePath, options) => options?.silent
+    ? invoke<string>('read_file', { filePath })
+    : file<string>('read_file', { filePath }),
   writeFile: (filePath, content, expectedContent) => file('write_file', { filePath, content, expectedContent }),
   exists: filePath => invoke('exists', { filePath }),
   readDir: async dirPath => buildTree(dirPath, await invoke<ScanEntry[]>('read_dir', { dirPath }), api.joinPath),

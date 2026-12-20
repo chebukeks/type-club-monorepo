@@ -105,6 +105,7 @@ export function Sidebar({ width }: { width: number }) {
   }
 
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({})
+  const [pinnedExpanded, setPinnedExpanded] = useState<Record<string, Record<string, boolean>>>({})
   const [isPinnedLocalCollapsed, setIsPinnedLocalCollapsed] = useState(false)
   const [isPinnedOnlineCollapsed, setIsPinnedOnlineCollapsed] = useState(false)
 
@@ -755,6 +756,16 @@ export function Sidebar({ width }: { width: number }) {
                       <div className="flex flex-col gap-0.5">
                         {state.pinnedLocalPaths.map((pinnedPath, idx) => {
                           const entry = resolveFileEntry(pinnedPath)
+                          const expanded = pinnedExpanded[pinnedPath] ?? { [entry.path]: false }
+                          const pinnedRows = sidebarRows([entry], expanded, true, '')
+                          const togglePinned = (path: string, defaultOpen: boolean) => {
+                            setPinnedExpanded(prev => {
+                              const current = prev[pinnedPath] ?? expanded
+                              return { ...prev, [pinnedPath]: {
+                                ...current, [path]: !(current[path] ?? defaultOpen),
+                              } }
+                            })
+                          }
                           return (
                             <div
                               key={`pinned-local-${pinnedPath}`}
@@ -792,7 +803,11 @@ export function Sidebar({ width }: { width: number }) {
                                 reorderPinnedLocalPaths(next)
                               }}
                             >
-                              <FileTreeItem {...rowProps(entry)} depth={0} isPinned />
+                              {pinnedRows.map(({ entry: item, depth }) => (
+                                <FileTreeItem key={item.path} {...rowProps(item)} depth={depth}
+                                  expandedFolders={expanded} toggleFolderExpanded={togglePinned}
+                                  isPinned={depth === 0} />
+                              ))}
                             </div>
                           )
                         })}

@@ -1,3 +1,4 @@
+import { config } from "../config";
 import React, { useState, useEffect, useRef } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useEditor } from "../context/EditorContext";
@@ -199,6 +200,13 @@ export function AuthModal({ onClose }: AuthModalProps) {
                 <label htmlFor="auth-remember-me" style={{ fontSize: '12px', color: 'var(--text-secondary)', cursor: 'pointer' }}>
                   {t('auth.rememberMe')}
                 </label>
+                <button
+                  type="button"
+                  style={{ marginLeft: 'auto', color: 'var(--accent)', fontSize: '12px' }}
+                  onClick={() => window.api.openExternal(config.siteUrl + '/forgot-password')}
+                >
+                  {t('auth.forgotPassword')}
+                </button>
               </div>
 
               <button type="submit" disabled={loading} className="btn-primary" style={{ marginTop: '4px' }}>

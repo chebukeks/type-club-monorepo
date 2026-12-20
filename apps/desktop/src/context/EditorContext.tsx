@@ -1136,7 +1136,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
     const request = { manual }
     localReads.current.set(previous.id, request)
     try {
-      const content = await window.api.readFile(previous.filePath)
+      const content = await window.api.readFile(previous.filePath, { silent: true })
       if (localReads.current.get(previous.id) !== request) return
       const current = stateRef.current.tabs.find(tab => tab.id === previous.id)
       if (!current || current.filePath !== previous.filePath || current.diskContent !== previous.diskContent) return

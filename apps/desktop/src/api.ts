@@ -1,6 +1,6 @@
 /**
  * api.ts — HTTP client for type-club.ru API.
- * Works from Electron renderer (fetch is available).
+ * Tauri uses the native API command for production and fetch for local servers.
  */
 
 import { config } from "./config";

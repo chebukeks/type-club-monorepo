@@ -313,13 +313,13 @@ export interface OpenFileResult {
   isImported?: boolean;
 }
 
-/** API, доступный из Renderer-процесса через contextBridge */
+/** Контракт window.api. Реализация Tauri находится в tauri.ts. Имя сохранено для совместимости. */
 export interface IElectronAPI {
   platform: string;
   dirname: (p: string) => string;
   joinPath: (...paths: string[]) => string;
   resolvePath: (...paths: string[]) => string;
-  readFile: (filePath: string) => Promise<string>;
+  readFile: (filePath: string, options?: { silent?: boolean }) => Promise<string>;
   readLocalImageAsDataUrl: (fileUrl: string) => Promise<string>;
   localImageUrl?: (fileUrl: string) => string;
   writeFile: (filePath: string, content: string, expectedContent?: string) => Promise<boolean>;
@@ -350,11 +350,11 @@ export interface IElectronAPI {
   exportDocx: (markdownContent: string, defaultName: string, options?: DocxExportOptions) => Promise<boolean>;
   exportHtml: (content: string, defaultName: string) => Promise<boolean>;
   exportPdf: (content: string, defaultName: string, options?: PdfExportParams) => Promise<boolean>;
-  /** Чтение всех настроек из electron-store за один вызов */
+  /** Чтение настроек и истории за один вызов */
   storeGetAll: () => Promise<Record<string, unknown>>;
-  /** Чтение настроек из electron-store */
+  /** Чтение настройки или значения из истории */
   storeGet: (key: string) => Promise<unknown>;
-  /** Запись настроек в electron-store */
+  /** Сохранение настройки или значения истории */
   storeSet: (key: string, value: unknown) => Promise<void>;
   /** Включить/выключить спеллчекер */
   setSpellcheck: (enabled: boolean) => Promise<void>;

@@ -231,10 +231,52 @@ mod tests {
         fs::write(&note, "Type Club Preview test").unwrap();
         let mut ws = Workspace::default();
         ws.select_folder(dir.path()).unwrap();
-        let target = ws.trash_target(&note).unwrap();
-        trash::delete(dunce::simplified(&target)).unwrap();
+        let desktop = tempfile::tempdir().unwrap();
+        let copy = desktop.path().join("copy.md");
+        fs::copy(ws.document(&note).unwrap(), &copy).unwrap();
+        #[cfg(windows)]
+        recycle_in_webview(ws, note.clone(), desktop.path().join("WebView2"));
+        #[cfg(not(windows))]
+        trash::delete(ws.trash_target(&note).unwrap()).unwrap();
         assert!(!note.exists());
+        assert_eq!(fs::read_to_string(copy).unwrap(), "Type Club Preview test");
         assert!(dir.path().exists());
+    }
+
+    #[cfg(windows)]
+    fn recycle_in_webview(ws: Workspace, path: PathBuf, profile: PathBuf) {
+        use std::sync::{Mutex, mpsc};
+        use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+
+        let (tx, rx) = mpsc::channel();
+        let mut context = tauri::generate_context!();
+        context.config_mut().app.windows.clear();
+        let app = tauri::Builder::default()
+            .any_thread()
+            .manage(Mutex::new(ws))
+            .setup(move |app| {
+                let window = WebviewWindowBuilder::new(
+                    app,
+                    "main",
+                    WebviewUrl::External("about:blank".parse().unwrap()),
+                )
+                .visible(false)
+                .data_directory(profile)
+                .build()?;
+                tauri::async_runtime::spawn(async move {
+                    let result = crate::trash_item(window.state(), path.clone()).await;
+                    let reload = crate::read_file(window.state(), path).await;
+                    let _ = tx.send((result, reload));
+                    window.app_handle().exit(0);
+                });
+                Ok(())
+            })
+            .build(context)
+            .unwrap();
+        app.run_return(|_, _| {});
+        let (result, reload) = rx.recv().unwrap();
+        result.unwrap();
+        assert!(reload.is_err());
     }
 
     #[test]
