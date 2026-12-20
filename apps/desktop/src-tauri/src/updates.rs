@@ -129,7 +129,8 @@ pub async fn check_update(app: AppHandle, state: State<'_, Pending>) -> Response
             json!({"currentVersion":current,"latestVersion":update.version,"updateAvailable":true,
                 "installType":kind,"downloadUrl":update.download_url.as_str(),
                 "fileInfo":{"file":update.version,"size":update.raw_json["sizes"][platform].as_u64().or_else(|| update.raw_json["size"].as_u64()).unwrap_or(0)},
-                "releaseNotes":update.body.as_deref().unwrap_or("").lines().collect::<Vec<_>>()})
+                "releaseNotes":update.body.as_deref().unwrap_or("").lines().collect::<Vec<_>>(),
+                "releaseNotesByLocale":update.raw_json.get("releaseNotesByLocale").cloned().unwrap_or(Value::Null)})
         }
     };
     if kind == "linux-package" {

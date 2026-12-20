@@ -191,6 +191,7 @@ def rust_manifest(manifest, tag, staging, destination, local_assets):
         "version": version,
         "pub_date": manifest["releaseDate"] + "T00:00:00Z",
         "notes": "\n".join(manifest["releaseNotes"]),
+        "releaseNotesByLocale": manifest["releaseNotesByLocale"],
         "size": sizes["windows-x86_64"],
         "sizes": sizes,
         "platforms": platforms,

@@ -138,6 +138,7 @@ class ReleaseSyncTest(unittest.TestCase):
         feed = release.read_json(self.destination / "rust/latest.json")
         self.assertEqual(feed["version"], "0.9.27")
         self.assertEqual(feed["size"], installer["size"])
+        self.assertEqual(feed["releaseNotesByLocale"], self.manifest["releaseNotesByLocale"])
         self.assertEqual(set(feed["platforms"]), {"windows-x86_64", "portable-x86_64",
                          "linux-x86_64", "linux-aarch64", "darwin-x86_64", "darwin-aarch64"})
         for target, entry in release.update_targets(self.manifest):

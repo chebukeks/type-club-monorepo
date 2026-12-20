@@ -2,6 +2,7 @@ import { buildTree, type ScanEntry } from './utils/workspaceTree'
 import type { IElectronAPI, AppTheme } from './types'
 import { desktopPaths } from './utils/desktopPaths'
 import { mergeThemeImport } from './utils/themePresets'
+import { readLocalizedReleaseNotes, readReleaseNotes } from './utils/releaseNotes'
 
 type WorkspaceChange = { tree: boolean; files: string[] }
 declare global {
@@ -193,7 +194,14 @@ const api: IElectronAPI = {
   zoomReset: () => zoom(1),
   getAppVersion: () => invoke('version'),
   checkUpdate: async () => {
-    try { return await invoke<import('./types').UpdateInfo>('check_update') }
+    try {
+      const info = await invoke<import('./types').UpdateInfo>('check_update')
+      return {
+        ...info,
+        releaseNotes: readReleaseNotes(info.releaseNotes),
+        releaseNotesByLocale: readLocalizedReleaseNotes(info.releaseNotesByLocale),
+      }
+    }
     catch { throw new Error(message('UPDATE_FAILED')) }
   },
   onUpdateProgress: callback => {
