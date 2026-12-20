@@ -31,6 +31,8 @@ The hosted server uses Streamable HTTP at `https://type-club.ru/api/mcp`. Client
 
 ## Tools Reference
 
+Existing client configurations and article scopes remain valid. Create a key with the additional scopes you need in Settings → API Keys & MCP. Project membership and role restrictions still apply. Team sharing, invitations and chat posts require `confirm: true`.
+
 | Tool | Scopes Required | Description |
 |---|---|---|
 | `search_articles` | `articles:read` | Search articles by query, author, and scope (`public` vs `my`) |
@@ -48,6 +50,16 @@ The hosted server uses Streamable HTTP at `https://type-club.ru/api/mcp`. Client
 | `list_comments` | `articles:read` | List comments for an article |
 | `add_comment` | `articles:write` | Add a comment to an article |
 | `delete_comment` | `articles:delete` | Delete a comment |
+| `list_projects`, `get_project` | `projects:read` | Projects, pending invitations, members and materials |
+| `create_project`, `create_project_folder` | `projects:write` | Create projects and folders |
+| `create_project_draft`, `place_project_article` | `projects:write` + `articles:manage` | Share a draft or existing article with the team, or move an article |
+| `invite_project_member` | `projects:invite` | Invite by nickname |
+| `list_project_messages` | `chat:read` | Read project chat history |
+| `send_project_message` | `chat:send` | Send a message or reply |
+| `list_notifications` | `notifications:read` | Read notifications |
+| `mark_notification_read` | `notifications:read` + `notifications:write` | Mark one notification as read |
+| `list_article_tasks` | `articles:read` | Get checkbox IDs and states |
+| `set_article_task` | `tasks:write` or `articles:write` | Change a shared checkbox in document mode |
 
 ---
 

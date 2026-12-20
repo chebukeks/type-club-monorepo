@@ -339,7 +339,7 @@ async def update_task_state(
     current_user: User = Depends(get_verified_user),
     session: AsyncSession = Depends(get_session),
 ):
-    check_scope(current_user, "articles:write")
+    check_scope(current_user, "tasks:write", "articles:write")
     article = await session.get(Article, article_id)
     if not article:
         raise HTTPException(status_code=404, detail="Article not found")

@@ -104,6 +104,55 @@ export class TypeClubApiClient {
     return (await res.json()) as T
   }
 
+  listProjects() {
+    return this.request('/api/projects')
+  }
+
+  getProject(id: number) {
+    return this.request('/api/projects/' + id)
+  }
+
+  createProject(name: string) {
+    return this.request('/api/projects', { method: 'POST', body: { name } })
+  }
+
+  createFolder(id: number, folder: string) {
+    return this.request('/api/projects/' + id + '/folders', { method: 'POST', body: { folder } })
+  }
+
+  createProjectDraft(id: number, body: { title: string; content?: string; folder?: string }) {
+    return this.request('/api/projects/' + id + '/articles', { method: 'POST', body })
+  }
+
+  placeArticle(id: number, articleId: number, folder: string) {
+    return this.request('/api/projects/' + id + '/articles/' + articleId, { method: 'POST', body: { folder } })
+  }
+
+  inviteProjectMember(id: number, nickname: string, role: 'editor' | 'co_author') {
+    return this.request('/api/projects/' + id + '/members', { method: 'POST', body: { nickname, role } })
+  }
+
+  projectMessages(id: number, before?: number) {
+    return this.request('/api/projects/' + id + '/messages', { query: { before } })
+  }
+
+  sendProjectMessage(id: number, body: string, reply_to_id?: number) {
+    return this.request('/api/projects/' + id + '/messages', { method: 'POST', body: { body, reply_to_id } })
+  }
+
+  notifications(page: number, size: number, unread_only: boolean) {
+    return this.request('/api/notifications', { query: { page, size, unread_only } })
+  }
+
+  markNotificationRead(id: number) {
+    return this.request('/api/notifications/' + id + '/read', { method: 'PATCH' })
+  }
+
+  async setTask(id: number, task_id: string, checked: boolean) {
+    await this.request('/api/articles/' + id + '/task-state', { method: 'PATCH', body: { task_id, checked } })
+    return { task_id, checked }
+  }
+
   async getMe(): Promise<UserProfile> {
     return this.request<UserProfile>('/api/auth/me')
   }

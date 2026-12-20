@@ -48,6 +48,47 @@ class Projects(unittest.IsolatedAsyncioTestCase):
             self.db.add(Article(author_id=self.owner.id, title=state, slug=state, access_state=state))
         self.pid = (await p.create(p.Name(name="Wiki"), self.db, self.owner))["id"]
 
+    async def test_project_key_scopes_and_invite_privacy(self):
+        from types import SimpleNamespace
+        from fastapi import FastAPI
+        from httpx import ASGITransport, AsyncClient
+        from app.routers.auth import get_current_user
+
+        await p.generate_link(self.pid, "editor", self.db, self.owner)
+        self.owner.email_verified = True
+        key = SimpleNamespace(scopes="articles:read,articles:write,articles:manage")
+        self.owner._api_key = key
+        app = FastAPI()
+        app.include_router(p.router)
+        app.dependency_overrides[get_current_user] = lambda: self.owner
+        app.dependency_overrides[p.get_session] = lambda: self.db
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
+            path = f"/api/projects/{self.pid}"
+            self.assertEqual((await client.get(path)).status_code, 403)
+            key.scopes = "projects:read"
+            self.assertEqual((await client.get(path)).json()["links"], {})
+            self.assertEqual((await client.get(path + "/messages")).status_code, 403)
+            self.assertEqual((await client.post(path + "/folders", json={"folder": "A"})).status_code, 403)
+            key.scopes = "projects:write"
+            self.assertEqual((await client.post(path + "/folders", json={"folder": "A"})).status_code, 200)
+            self.assertEqual((await client.post(path + "/articles/1", json={})).status_code, 403)
+            key.scopes = "chat:read"
+            self.assertEqual((await client.get(path + "/messages")).status_code, 200)
+            self.assertEqual((await client.post(path + "/messages", json={"body": "Hello"})).status_code, 403)
+
+    async def test_checkbox_scopes_preserve_existing_keys(self):
+        from types import SimpleNamespace
+        from app.schemas import TaskStateRequest
+
+        payload = TaskStateRequest(task_id="1:2:0", checked=True)
+        for scopes, expected in (("articles:read", 403), ("articles:read, articles:write", 404),
+                                 ("tasks:write", 404)):
+            self.owner._api_key = SimpleNamespace(scopes=scopes)
+            # Authorized keys reach the article lookup without contacting a live server.
+            with self.assertRaises(HTTPException) as error:
+                await articles.update_task_state(999, payload, self.owner, self.db)
+            self.assertEqual(error.exception.status_code, expected)
+
     async def test_reply_only_notifies_target(self):
         db, owner, member = self.db, self.owner, self.member
         reader = User(nickname="reader", email="support@example.com", password_hash="unused")
@@ -134,9 +175,14 @@ class Projects(unittest.IsolatedAsyncioTestCase):
             await p.send(other, reply, db, owner)
         await p.revoke(pid, member.id, db, owner)
         await p.send(pid, reply, db, owner)
-        notifications = list(await db.scalars(select(Notification)))
-        self.assertEqual([(n.type, n.user_id) for n in notifications], [("project_reply", member.id)])
-        self.assertEqual(_to_response(notifications[0]).link, f"/my-articles?chat={pid}&message={mid + 1}")
+        notifications = list(await db.scalars(select(Notification).order_by(Notification.id)))
+        self.assertEqual([(n.type, n.user_id) for n in notifications], [
+            ("project_invite", member.id), ("project_reply", member.id)])
+        invite = _to_response(notifications[0])
+        self.assertEqual(invite.link, f"/projects/invite/{pid}")
+        self.assertEqual(invite.message, "Wiki")
+        self.assertEqual(invite.sender_id, owner.id)
+        self.assertEqual(_to_response(notifications[1]).link, f"/my-articles?chat={pid}&message={mid + 1}")
 
     async def test_access_and_visibility(self):
         db, pid, owner, member = self.db, self.pid, self.owner, self.member

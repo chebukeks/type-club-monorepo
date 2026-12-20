@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { TypeClubApiClient } from './apiClient.js'
+import { registerWorkspaceTools } from './workspaceTools.js'
 import { CollabClient } from './collabClient.js'
 import {
   parseSuggestionsFromMarkdown,
@@ -46,6 +47,8 @@ export function registerTools(
       return updatedMarkdown
     }
   }
+
+  registerWorkspaceTools(server, api)
 
   // 1. search_articles
   server.tool(

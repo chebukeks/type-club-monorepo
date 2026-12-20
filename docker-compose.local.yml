@@ -23,6 +23,8 @@ services:
     container_name: type-club-backend
     restart: unless-stopped
     env_file: .env.local
+    environment:
+      COLLAB_INTERNAL_URL: ${COLLAB_INTERNAL_URL:-http://collab-server:8001}
     ports:
       - "8000:8000"
     volumes:

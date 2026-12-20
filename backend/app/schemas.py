@@ -505,6 +505,14 @@ VALID_API_KEY_SCOPES = {
     "articles:write",
     "articles:manage",
     "articles:delete",
+    "projects:read",
+    "projects:write",
+    "projects:invite",
+    "chat:read",
+    "chat:send",
+    "notifications:read",
+    "notifications:write",
+    "tasks:write",
 }
 
 

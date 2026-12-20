@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
 from app.models import Article, Notification, User
-from app.routers.auth import get_current_user
+from app.routers.auth import check_scope, get_account_user, require_scope
 from app.schemas import NotificationListResponse, NotificationResponse
 
 router = APIRouter(prefix="/api/notifications", tags=["notifications"])
@@ -47,6 +47,10 @@ def _to_response(notif: Notification) -> NotificationResponse:
             link = f"/{art_author}/{art_slug}#{anchor}"
         elif notif.article_id:
             link = f"/editor/{notif.article_id}"
+    elif notif.type == "project_invite":
+        title = f"{display_sender} приглашает вас в проект"
+        message = extra_data.get("project_name", "")
+        link = f"/projects/invite/{extra_data['project_id']}"
     elif notif.type == "project_reply":
         title = f"{display_sender} ответил(а) вам в чате проекта"
         message = extra_data.get("project_name", "")
@@ -96,7 +100,7 @@ async def list_notifications(
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
     unread_only: bool = Query(False),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scope("notifications:read")),
     session: AsyncSession = Depends(get_session),
 ):
     offset = (page - 1) * size
@@ -134,9 +138,10 @@ async def list_notifications(
 @router.patch("/{notification_id}/read", response_model=NotificationResponse)
 async def mark_as_read(
     notification_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scope("notifications:read")),
     session: AsyncSession = Depends(get_session),
 ):
+    check_scope(current_user, "notifications:write")
     notif = await session.get(Notification, notification_id)
     if not notif or notif.user_id != current_user.id:
         raise HTTPException(status_code=404, detail="Notification not found")
@@ -149,9 +154,10 @@ async def mark_as_read(
 
 @router.post("/read-all")
 async def mark_all_as_read(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_scope("notifications:read")),
     session: AsyncSession = Depends(get_session),
 ):
+    check_scope(current_user, "notifications:write")
     await session.execute(
         update(Notification)
         .where(Notification.user_id == current_user.id, Notification.read == False)
@@ -164,7 +170,7 @@ async def mark_all_as_read(
 @router.delete("/{notification_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_notification(
     notification_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_account_user),
     session: AsyncSession = Depends(get_session),
 ):
     notif = await session.get(Notification, notification_id)

@@ -53,9 +53,10 @@ export function ApiKeySettings() {
   }, []);
 
   const handleScopeToggle = (scope: string) => {
-    setSelectedScopes((prev) =>
-      prev.includes(scope) ? prev.filter((s) => s !== scope) : [...prev, scope]
-    );
+    setSelectedScopes((prev) => {
+      if (!prev.includes(scope)) return [...prev, scope];
+      return prev.filter(s => s !== scope && !(scope === "notifications:read" && s === "notifications:write"));
+    });
   };
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -72,6 +73,7 @@ export function ApiKeySettings() {
       setCreatedKey(res);
       setShowCreateModal(false);
       setKeyName("");
+      setSelectedScopes(["articles:read"]);
       loadKeys();
     } catch (err: any) {
       setError(err.message || t("settings.mcp.createFailed"));
@@ -161,6 +163,54 @@ export function ApiKeySettings() {
           title: t("settings.mcp.scopeDeleteTitle"),
           tag: "delete",
           desc: t("settings.mcp.scopeDeleteDesc"),
+        };
+      case "projects:read":
+        return {
+          title: t("settings.mcp.scopeProjectsTitle"),
+          tag: "projects:read",
+          desc: t("settings.mcp.scopeProjectsDesc"),
+        };
+      case "projects:write":
+        return {
+          title: t("settings.mcp.scopeProjectWriteTitle"),
+          tag: "projects:write",
+          desc: t("settings.mcp.scopeProjectWriteDesc"),
+        };
+      case "projects:invite":
+        return {
+          title: t("settings.mcp.scopeProjectInviteTitle"),
+          tag: "projects:invite",
+          desc: t("settings.mcp.scopeProjectInviteDesc"),
+        };
+      case "chat:read":
+        return {
+          title: t("settings.mcp.scopeChatReadTitle"),
+          tag: "chat:read",
+          desc: t("settings.mcp.scopeChatReadDesc"),
+        };
+      case "chat:send":
+        return {
+          title: t("settings.mcp.scopeChatSendTitle"),
+          tag: "chat:send",
+          desc: t("settings.mcp.scopeChatSendDesc"),
+        };
+      case "notifications:read":
+        return {
+          title: t("settings.mcp.scopeNotificationsTitle"),
+          tag: "notifications:read",
+          desc: t("settings.mcp.scopeNotificationsDesc"),
+        };
+      case "notifications:write":
+        return {
+          title: t("settings.mcp.scopeNotificationWriteTitle"),
+          tag: "notifications:write",
+          desc: t("settings.mcp.scopeNotificationWriteDesc"),
+        };
+      case "tasks:write":
+        return {
+          title: t("settings.mcp.scopeTasksTitle"),
+          tag: "tasks:write",
+          desc: t("settings.mcp.scopeTasksDesc"),
         };
       default:
         return { title: id, tag: id, desc: "" };
@@ -384,7 +434,7 @@ export function ApiKeySettings() {
       {/* Modal 1: Create Key Modal */}
       {showCreateModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-gray-900 rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-200 dark:border-gray-800 space-y-5 my-8">
+          <div className="bg-white dark:bg-gray-900 rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-200 dark:border-gray-800 space-y-5 my-auto">
             <div className="flex items-center justify-between pb-3 border-b border-gray-100 dark:border-gray-800">
               <div className="flex items-center gap-2">
                 <span className="p-1 rounded-md bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400">
@@ -429,13 +479,22 @@ export function ApiKeySettings() {
                     "articles:write",
                     "articles:manage",
                     "articles:delete",
+                    "projects:read",
+                    "projects:write",
+                    "projects:invite",
+                    "chat:read",
+                    "chat:send",
+                    "notifications:read",
+                    "notifications:write",
+                    "tasks:write",
                   ].map((scopeId) => {
                     const meta = getScopeMeta(scopeId);
                     const isChecked = selectedScopes.includes(scopeId);
+                    const disabled = scopeId === "notifications:write" && !selectedScopes.includes("notifications:read");
                     return (
                       <label
                         key={scopeId}
-                        className={`p-3 rounded-xl border transition-all cursor-pointer select-none flex items-start gap-3 ${
+                        className={`p-3 rounded-xl border transition-all select-none flex items-start gap-3 ${disabled ? "opacity-60 cursor-not-allowed" : "cursor-pointer"} ${
                           isChecked
                             ? "border-blue-500 bg-blue-50/40 dark:bg-blue-950/30"
                             : "border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-950 hover:border-gray-300 dark:hover:border-gray-700"
@@ -444,11 +503,12 @@ export function ApiKeySettings() {
                         <input
                           type="checkbox"
                           checked={isChecked}
+                          disabled={disabled}
                           onChange={() => handleScopeToggle(scopeId)}
                           className="mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 pointer-events-none"
                         />
                         <div className="space-y-0.5">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="text-xs font-bold text-gray-900 dark:text-gray-100">
                               {meta.title}
                             </span>

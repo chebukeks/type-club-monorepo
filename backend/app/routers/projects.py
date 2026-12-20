@@ -16,7 +16,7 @@ from app.reader import attribute_local_notes
 from app.collab_reload import notify_collab_server_reload
 from app.replies import previews, reply_target
 from app.models import Notification, Article, CollaborationMember, Project, ProjectArticle, ProjectLink, ProjectMember, ProjectMessage, User
-from app.routers.auth import get_account_user, get_verified_user, get_optional_user
+from app.routers.auth import check_scope, get_account_user, get_verified_user, get_optional_user
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 DB = Annotated[AsyncSession, Depends(get_session)]
@@ -27,6 +27,22 @@ async def verified(user: User = Depends(get_account_user)):
 
 
 Account = Annotated[User, Depends(verified)]
+
+
+def scoped(*scopes: str):
+    async def authorize(user: User = Depends(get_verified_user)):
+        for scope in scopes:
+            check_scope(user, scope)
+        return user
+    return authorize
+
+
+ProjectReader = Annotated[User, Depends(scoped("projects:read"))]
+ProjectWriter = Annotated[User, Depends(scoped("projects:write"))]
+ProjectContributor = Annotated[User, Depends(scoped("projects:write", "articles:manage"))]
+ProjectInviter = Annotated[User, Depends(scoped("projects:invite"))]
+ChatReader = Annotated[User, Depends(scoped("chat:read"))]
+ChatSender = Annotated[User, Depends(scoped("chat:send"))]
 
 
 class Input(BaseModel):
@@ -126,7 +142,7 @@ async def reconcile(db, project, article_id=None, user_id=None):
 
 
 @router.get("")
-async def projects(db: DB, user: Account):
+async def projects(db: DB, user: ProjectReader):
     items = await db.execute(select(Project.id, Project.name, Project.listed,
         (Project.owner_id == user.id).label("owner"), ProjectMember.accepted, ProjectMember.role,
         User.nickname).join(User, User.id == Project.owner_id).outerjoin(ProjectMember,
@@ -136,7 +152,7 @@ async def projects(db: DB, user: Account):
 
 
 @router.post("")
-async def create(data: Name, db: DB, user: Account):
+async def create(data: Name, db: DB, user: ProjectWriter):
     project = Project(name=data.name, owner_id=user.id)
     db.add(project)
     await db.flush()
@@ -223,13 +239,13 @@ async def join_link(token: str, db: DB, user: Account):
 
 
 @router.get("/{pid}")
-async def detail(pid: int, db: DB, user: Account):
+async def detail(pid: int, db: DB, user: ProjectReader):
     project = await access(db, pid, user)
     members = await db.execute(select(ProjectMember.user_id, User.nickname, ProjectMember.role,
         ProjectMember.accepted, ProjectMember.permissions).join(User).where(ProjectMember.project_id == pid))
     permissions = await rights(db, project, user)
     links = {}
-    if "invite" in permissions:
+    if "invite" in permissions and getattr(user, "_api_key", None) is None:
         links = dict((await db.execute(select(ProjectLink.role, ProjectLink.token).where(ProjectLink.project_id == pid))).all())
     return {"name": project.name, "listed": project.listed, "include_links": project.include_links,
             "folders": project.folders, "permissions": permissions, "links": links, "articles": await contents(db, pid),
@@ -273,7 +289,7 @@ async def destination(db, project, user, value):
 
 
 @router.post("/{pid}/folders")
-async def create_folder(pid: int, data: Placement, db: DB, user: Account):
+async def create_folder(pid: int, data: Placement, db: DB, user: ProjectWriter):
     project = await access(db, pid, user, permission="create_folders", lock=True)
     folder = folder_path(data.folder)
     known = await folders(db, project)
@@ -331,7 +347,7 @@ async def settings(pid: int, aid: int, data: Metadata, db: DB, user: Account):
 
 
 @router.post("/{pid}/articles")
-async def draft(pid: int, data: Draft, db: DB, user: Account):
+async def draft(pid: int, data: Draft, db: DB, user: ProjectContributor):
     project = await access(db, pid, user, permission="create_articles", lock=True)
     if not data.title.strip():
         raise HTTPException(422, "Missing title")
@@ -348,7 +364,7 @@ async def draft(pid: int, data: Draft, db: DB, user: Account):
 
 
 @router.post("/{pid}/articles/{aid}")
-async def place(pid: int, aid: int, data: Placement, db: DB, user: Account):
+async def place(pid: int, aid: int, data: Placement, db: DB, user: ProjectContributor):
     project = await access(db, pid, user, lock=True)
     author = await db.scalar(select(Article.author_id).where(Article.id == aid,
                              Article.access_state != "blocked").with_for_update())
@@ -386,13 +402,15 @@ async def remove(pid: int, aid: int, db: DB, user: Account):
 
 
 @router.post("/{pid}/members")
-async def invite(pid: int, data: Invitation, db: DB, user: Account):
+async def invite(pid: int, data: Invitation, db: DB, user: ProjectInviter):
     project = await access(db, pid, user, permission="invite", lock=True)
     uid = await db.scalar(select(User.id).where(User.nickname == data.nickname))
     if not uid or uid in (user.id, project.owner_id) or await db.get(ProjectMember, (pid, uid)):
         raise HTTPException(409, "Cannot invite user")
     db.add(ProjectMember(project_id=pid, user_id=uid, role=data.role, invited_by=user.nickname,
                          email_due_at=datetime.now(timezone.utc) if config.smtp_host else None))
+    db.add(Notification(user_id=uid, sender_id=user.id, type="project_invite",
+                        data=json.dumps({"project_id": pid, "project_name": project.name})))
     await db.commit()
     return True
 
@@ -463,7 +481,7 @@ async def revoke(pid: int, uid: int, db: DB, user: Account):
 
 
 @router.get("/{pid}/messages")
-async def messages(pid: int, db: DB, user: Account, before: int | None = None):
+async def messages(pid: int, db: DB, user: ChatReader, before: int | None = None):
     await access(db, pid, user)
     query = select(ProjectMessage.id, ProjectMessage.reply_to_id, User.nickname, ProjectMessage.body, ProjectMessage.sent_at).join(
         User).where(ProjectMessage.project_id == pid)
@@ -476,7 +494,7 @@ async def messages(pid: int, db: DB, user: Account, before: int | None = None):
 
 
 @router.post("/{pid}/messages")
-async def send(pid: int, data: Message, db: DB, user: Account):
+async def send(pid: int, data: Message, db: DB, user: ChatSender):
     project = await access(db, pid, user, lock=data.reply_to_id is not None)
     target = await reply_target(db, ProjectMessage, ProjectMessage.project_id == pid, data.reply_to_id)
     message = ProjectMessage(project_id=pid, user_id=user.id, body=data.body, reply_to_id=data.reply_to_id)
