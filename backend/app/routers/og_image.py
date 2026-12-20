@@ -13,6 +13,7 @@ import hashlib
 import io
 import logging
 import os
+import re
 from pathlib import Path
 
 import httpx
@@ -88,6 +89,24 @@ def _get_font(size: int, weight: str = "Regular") -> ImageFont.FreeTypeFont:
             return ImageFont.truetype(sys_font, size)
 
     return ImageFont.load_default()
+
+
+def _title_font(text: str, size: int) -> ImageFont.FreeTypeFont:
+    # Noto Sans CJK collections contain JP, KR and SC faces in that order.
+    korean = re.search(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]", text)
+    kana = re.search(r"[\u3040-\u30ff\uff65-\uff9f]", text)
+    if korean or kana or re.search(r"[\u3400-\u9fff\uf900-\ufaff]", text):
+        face = 1 if korean else 0 if kana else 2
+        for path, index in (
+            ("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc", face),
+            ("malgunbd.ttf" if korean else "meiryob.ttc" if kana else "msyhbd.ttc", 0),
+        ):
+            try:
+                return ImageFont.truetype(path, size, index=index)
+            except OSError:
+                continue
+        logger.warning("Missing CJK preview font")
+    return _get_font(size, weight="SemiBold")
 
 
 # ── Cache helpers ────────────────────────────────────────────
@@ -202,6 +221,42 @@ def _create_base_card() -> tuple[Image.Image, ImageDraw.ImageDraw]:
     return img, draw
 
 
+def _title_lines(title: str, title_font: ImageFont.FreeTypeFont, max_w: int) -> list[str]:
+    # Word wrapping (up to 3 lines)
+    words = title.split()
+    lines: list[str] = []
+    curr = ""
+    for w in words:
+        test = f"{curr} {w}".strip() if curr else w
+        bbox = title_font.getbbox(test)
+        if (bbox[2] - bbox[0]) <= max_w:
+            curr = test
+        else:
+            if curr:
+                lines.append(curr)
+            curr = ""
+            # CJK titles often have no spaces. Split an overlong word to fit.
+            for char in w:
+                if curr and title_font.getlength(curr + char) > max_w:
+                    lines.append(curr)
+                    curr = ""
+                curr += char
+    if curr:
+        lines.append(curr)
+
+    # Truncate to 3 lines if needed
+    if len(lines) > 3:
+        lines = lines[:3]
+        last = lines[-1]
+        bbox = title_font.getbbox(last + "…")
+        while last and (bbox[2] - bbox[0]) > max_w:
+            last = last[:-1]
+            bbox = title_font.getbbox(last + "…")
+        lines[-1] = last + "…"
+
+    return lines
+
+
 async def _render_article_card(
     title: str,
     author_name: str,
@@ -221,33 +276,8 @@ async def _render_article_card(
     else:
         font_size = 44
 
-    title_font = _get_font(font_size, weight="SemiBold")
-
-    # Word wrapping (up to 3 lines)
-    words = title.split()
-    lines: list[str] = []
-    curr = ""
-    for w in words:
-        test = f"{curr} {w}".strip() if curr else w
-        bbox = title_font.getbbox(test)
-        if (bbox[2] - bbox[0]) <= max_w:
-            curr = test
-        else:
-            if curr:
-                lines.append(curr)
-            curr = w
-    if curr:
-        lines.append(curr)
-
-    # Truncate to 3 lines if needed
-    if len(lines) > 3:
-        lines = lines[:3]
-        last = lines[-1]
-        bbox = title_font.getbbox(last + "…")
-        while last and (bbox[2] - bbox[0]) > max_w:
-            last = last[:-1]
-            bbox = title_font.getbbox(last + "…")
-        lines[-1] = last + "…"
+    title_font = _title_font(title, font_size)
+    lines = _title_lines(title, title_font, max_w)
 
     # Draw Title
     title_x = INNER_LEFT + 56
@@ -363,7 +393,7 @@ async def og_image_article(
 
     # Check cache
     cache_key = _cache_key(
-        f"article:{article.id}",
+        f"article:v3:{article.id}",
         str(article.updated_at),
     )
     cached = _get_cached(cache_key)

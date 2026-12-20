@@ -66,3 +66,4 @@ tests/
 !backend/tests/
 backend/tests/*
 !backend/tests/test_projects.py
+!backend/tests/test_og_image.py
