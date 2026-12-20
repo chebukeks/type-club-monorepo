@@ -1,0 +1,8 @@
+Mobile editing is improved: the editor accounts for the keyboard, the toolbar responds better, code input gets helpers, and tables plus lists and quotes are available from context actions.
+Fixed photo capture and insertion behavior on mobile: the camera, retake, gallery choice and returning to the editor now work more reliably.
+Projects can be refreshed, let you select multiple articles when adding them (search keeps the selection) and show invitation notifications in the bell and on mobile.
+API keys and MCP now have separate permissions for projects, invitations, reading and sending chat messages, notifications and shared checkboxes.
+The desktop sign-in dialog now has a "Forgot password?" link that opens password recovery on the website.
+The Tauri client restores tab dragging and navigation into nested pinned folders; deleted or missing files no longer interfere with work.
+Article preview images for social networks render better, including proper fonts for Chinese, Japanese and Korean titles.
+Updated npm and Rust dependencies with security fixes; DOCX export was adapted, and update release notes now follow the interface language.
