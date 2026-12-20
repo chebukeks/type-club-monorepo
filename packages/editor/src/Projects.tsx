@@ -257,14 +257,17 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message, initia
   const [list, setList] = useState<Project[]>([])
   const [id, select] = useState<number | undefined>(chat ?? initialProject)
   const [data, setData] = useState<Detail>()
-  const [available, setAvailable] = useState<Pick<Article, 'id' | 'title'>[]>([])
+  const [optionsList, setAvailable] = useState<Pick<Article, 'id' | 'title'>[]>()
+  const available = optionsList ?? []
   const [tab, switchTab] = useState<'articles' | 'people' | 'chat' | 'share'>(chat ? 'chat' : 'articles')
   const [error, fail] = useState(false)
   const [busy, working] = useState(false)
   const [version, refresh] = useState(0)
   const [moving, move] = useState<Article>()
   const [folder, setFolder] = useState('')
-  const [selectedArticle, selectArticle] = useState<number>()
+  const [selectedArticles, selectArticles] = useState<number[]>([])
+  const selectedIds = new Set(selectedArticles)
+  const selected = available.filter(a => selectedIds.has(a.id))
   const [articleQuery, filterArticles] = useState('')
   const matches = available.filter(a => a.title.toLowerCase().includes(articleQuery.trim().toLowerCase()))
   const [creating, setCreating] = useState(false)
@@ -276,12 +279,14 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message, initia
   const [targetFolder, setTargetFolder] = useState('')
   type Action = 'settings' | 'newFolder' | 'folderSettings' | 'choose' | 'move' | 'existing' | 'draft' | 'import'
   const [action, setAction] = useState<Action>()
+  const pickingArticles = action === 'existing'
   const fileInput = useRef<HTMLInputElement>(null)
   const dirInput = useRef<HTMLInputElement>(null)
   const [picked, markPicked] = useState(false)
   function start(next?: Action, article?: Article) {
+    if (next === 'existing') setAvailable(undefined)
     setAction(next); move(article); setFolder(article?.folder ?? currentFolder); setSubfolder('')
-    choose([]); markPicked(false); fail(false); filterArticles(''); selectArticle(undefined)
+    choose([]); markPicked(false); fail(false); filterArticles(''); selectArticles([])
   }
   const [files, choose] = useState<File[]>([])
   const pick = (items: FileList | null) => { markPicked(true); choose(Array.from(items ?? []).filter(file =>
@@ -303,16 +308,36 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message, initia
       if (!id) return
       if (!rows.some(p => p.id === id && (p.owner || p.accepted))) { select(undefined); setData(undefined); return }
       const detail = await api.get<Detail>(path)
-      const options = detail.permissions.includes('create_articles')
+      if (!current) return
+      const options = pickingArticles && detail.permissions.includes('create_articles')
         ? await api.get<Pick<Article, 'id' | 'title'>[]>('/projects/available') : []
       if (current) {
         setData(detail); setAvailable(options)
         browse(prev => ancestors(prev).reverse().find(f => detail.folders.includes(f) || detail.articles.some(a => a.folder === f || a.folder.startsWith(f + '/'))) ?? '')
       }
     }
-    load().catch(() => { if (current) { fail(true); setData(undefined) } })
-    return () => { current = false }
-  }, [api, id, path, version])
+    let pending = false
+    async function update(background = false) {
+      if (pending || (background && document.hidden)) return
+      pending = true
+      try {
+        await load()
+      } catch {
+        if (current && !background) { fail(true); setData(undefined) }
+      } finally {
+        pending = false
+      }
+    }
+    const sync = () => { void update(true) }
+    void update()
+    const timer = window.setInterval(sync, 10000)
+    document.addEventListener('visibilitychange', sync)
+    return () => {
+      current = false
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', sync)
+    }
+  }, [api, id, path, version, pickingArticles])
   async function run(action: () => Promise<unknown>) {
     if (busy) return
     working(true); fail(false)
@@ -447,7 +472,7 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message, initia
             </div>
             {action === 'choose' ? choices : <form className="tc-stack" onSubmit={event => {
               event.preventDefault()
-              if (action === 'existing' && !matches.some(a => a.id === selectedArticle)) return
+              if (action === 'existing' && !selected.length) return
               const values = new FormData(event.currentTarget)
               void run(async () => {
                 if (action === 'draft') {
@@ -463,20 +488,25 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message, initia
                     choose(rest => rest.slice(1))
                   }
                 } else {
-                  await api.post(path + '/articles/' + (moving?.id ?? selectedArticle), { folder: destination })
+                  for (const article of moving ? [moving] : selected) {
+                    await api.post(path + '/articles/' + article.id, { folder: destination })
+                    selectArticles(ids => ids.filter(id => id !== article.id))
+                  }
                 }
                 browse(destination); start()
               })
             }}>
               {action === 'draft' && <label>{t('project.draftTitle')}<input autoFocus required pattern=".*\S.*" name="title" maxLength={500}/></label>}
               {action === 'existing' && <>
-                {available.length ? <>
-                  <label>{t('project.pick')}
-                    <input type="search" autoFocus placeholder={t('project.find')} value={articleQuery} onChange={e => { filterArticles(e.target.value); selectArticle(undefined) }}/>
+                {!optionsList ? <p>{t('common.loading')}</p> : available.length ? <>
+                  <label>{t('project.pick')} ({selected.length})
+                    <input type="search" autoFocus placeholder={t('project.find')} value={articleQuery} onChange={e => filterArticles(e.target.value)}/>
                   </label>
                   {matches.length ? <div className="tc-picker">
                     {matches.map(a => <label key={a.id}>
-                      <input type="radio" name="article" checked={selectedArticle === a.id} onChange={() => selectArticle(a.id)}/>
+                      <input type="checkbox" disabled={busy} checked={selectedIds.has(a.id)}
+                        onChange={() => selectArticles(ids => ids.includes(a.id)
+                          ? ids.filter(id => id !== a.id) : [...ids, a.id])}/>
                       {a.title}
                     </label>)}
                   </div> : <p>{t('project.noMatches')}</p>}
@@ -503,7 +533,7 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message, initia
               <div className="tc-actions">
                 <button type="button" onClick={() => start()}>{t('common.cancel')}</button>
                 <button className="tc-primary" disabled={destination.length > 320 || moving?.folder === destination ||
-                  (action === 'existing' && !matches.some(a => a.id === selectedArticle)) || (action === 'import' && !files.length)}>
+                  (action === 'existing' && !selected.length) || (action === 'import' && !files.length)}>
                   {t(action === 'move' ? 'project.move' : action === 'draft' ? 'project.createOpen' : action === 'import' ? 'project.upload' : 'project.add')}
                   {action === 'import' && ' (' + files.length + ')'}
                 </button>

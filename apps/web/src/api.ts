@@ -442,7 +442,9 @@ export function formatNotificationItem(
   let message = n.message;
   let link = n.link;
 
-  if (n.type === "project_reply") {
+  if (n.type === "project_invite") {
+    title = t("notifications.projectInvite", { user });
+  } else if (n.type === "project_reply") {
     title = t("notifications.projectReply", { user });
   } else if (n.type === "comment" || n.type === "comment_reply") {
     title = t(n.type === "comment" ? "notifications.comment" : "notifications.commentReply", { user, article });

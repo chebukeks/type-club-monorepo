@@ -35,15 +35,19 @@ export default function Home() {
       .finally(() => setLoadingCommunity(false));
   }, []);
 
+  const userId = user?.id;
   useEffect(() => {
-    if (!user) return;
+    setMyRecentArticles([]);
+    if (!userId) return;
+    let current = true;
     setLoadingMy(true);
     articlesApi
       .myList(1, 4)
-      .then((items) => setMyRecentArticles(items))
+      .then(items => { if (current) setMyRecentArticles(items); })
       .catch(() => {})
-      .finally(() => setLoadingMy(false));
-  }, [user]);
+      .finally(() => { if (current) setLoadingMy(false); });
+    return () => { current = false; };
+  }, [userId]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
