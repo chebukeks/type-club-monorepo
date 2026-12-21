@@ -72,6 +72,8 @@ class LoginRequest(BaseModel):
 
 
 class AuthSessionResponse(BaseModel):
+    last_sync: datetime | None = None
+    connections: int | None = None
     id: str
     ip_address: str | None
     operating_system: str
@@ -215,7 +217,20 @@ class ArticleCreateRequest(BaseModel):
     publication: PublicationOptions | None = None
 
 
+class PublicationSnapshot(BaseModel):
+    title: str = Field(min_length=1, max_length=500)
+    content: str
+
+
+class RestorePublication(BaseModel):
+    working_content: str
+    published_content: str
+
+
 class ArticleUpdateRequest(BaseModel):
+    publication_project: int | None = None
+    expected_access: Literal["private", "link", "public"] | None = None
+    publish_snapshot: PublicationSnapshot | None = None
     title: Optional[str] = None
     content: Optional[str] = None
     access_state: Optional[str] = None
@@ -231,6 +246,10 @@ class ArticleUpdateRequest(BaseModel):
 
 
 class ArticleResponse(BaseModel):
+    shared_tasks: dict[str, bool] | None = None
+    published_snapshot: PublicationSnapshot | None = None
+    publication_status: Literal["draft", "published", "changed", "withdrawn", "blocked"] | None = None
+    publication_updated_at: datetime | None = None
     can_rename: bool | None = None
     id: int
     author_id: int
@@ -258,6 +277,7 @@ class ArticleListItem(BaseModel):
     access_state: str
     slug: str
     author_nickname: str
+    cover_url: str | None = None
     view_count: int = 0
     like_count: int = 0
     comment_count: int = 0

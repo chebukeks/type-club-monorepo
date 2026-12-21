@@ -25,6 +25,9 @@ services:
     env_file: .env.local
     environment:
       COLLAB_INTERNAL_URL: ${COLLAB_INTERNAL_URL:-http://collab-server:8001}
+      FILE_SYNC_ENABLED: ${FILE_SYNC_ENABLED:-true}
+      PROJECT_SYNC_ENABLED: ${PROJECT_SYNC_ENABLED:-true}
+      PARTICIPANT_SYNC_ENABLED: ${PARTICIPANT_SYNC_ENABLED:-true}
     ports:
       - "8000:8000"
     volumes:
@@ -38,6 +41,8 @@ services:
       context: .
       dockerfile: services/collab-server/Dockerfile
     container_name: type-club-collab
+    volumes:
+      - collabdata:/app/storage
     restart: unless-stopped
     ports:
       - "8001:8001"
@@ -50,3 +55,4 @@ services:
 
 volumes:
   pgdata:
+  collabdata:

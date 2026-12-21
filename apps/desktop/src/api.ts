@@ -3,12 +3,14 @@
  * Tauri uses the native API command for production and fetch for local servers.
  */
 
+import { isOffline } from "./utils/offlineMode";
 import { config } from "./config";
 import type { PublicationOptions } from "@type-club/editor";
 
 const BASE = config.apiUrl;
 
 async function apiFetch(url: string, options: RequestInit) {
+  if (isOffline() && !url.startsWith(BASE + "/auth/")) throw new ApiError("Offline", 0);
   if (!window.__TAURI__ || BASE !== "https://type-club.ru/api") return fetch(url, options);
   // WebKit cannot read Request.arrayBuffer() for a FormData body with files.
   // Materialize the parts before sending the raw bytes over Tauri IPC.
@@ -64,6 +66,7 @@ let token: string | null =
   (typeof sessionStorage !== "undefined" ? sessionStorage.getItem("access_token") : null);
 
 export function setToken(t: string | null, remember: boolean = true) {
+  if (t !== token) localStorage.removeItem("sync-last-account");
   token = t;
   if (t) {
     if (remember) {
@@ -94,6 +97,8 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   }
 
   const res = await apiFetch(`${BASE}${path}`, { ...options, headers });
+  if (res.status === 401 && path.startsWith('/file-sync/') && token && getToken() === token)
+    window.dispatchEvent(new Event('sync-session-expired'));
   if (res.status === 204) return undefined as T;
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
@@ -162,7 +167,9 @@ export const authApi = {
 
 // ── Articles ──
 
-export interface Article {
+import type { Edition, PublicationInfo } from '@type-club/editor'
+
+export interface Article extends PublicationInfo {
   id: number;
   author_id: number;
   title: string;
@@ -202,21 +209,25 @@ export const articlesApi = {
   download: (id: number, includeNotes = true) => api.get<{ content: string }>(`/articles/${id}/download?include_notes=${includeNotes}`),
   create: (data: { title: string; content?: string; slug?: string; access_state?: string; publication?: PublicationOptions }) =>
     api.post<Article>("/articles", data),
-  update: (id: number, data: { title?: string; content?: string; access_state?: string; slug?: string; publication?: PublicationOptions }) =>
+  update: (id: number, data: { title?: string; content?: string; access_state?: string; slug?: string; publication?: PublicationOptions; publish_snapshot?: Edition }) =>
     api.patch<Article>(`/articles/${id}`, data),
   delete: (id: number) => api.delete<void>(`/articles/${id}`),
-  uploadImage: async (articleId: number, file: File | Blob) => {
+  uploadImage: async (articleId: number, file: File | Blob, sync?: { role?: string; placement?: object }) => {
     const formData = new FormData();
     formData.append("file", file);
+    if (sync) {
+      formData.append("role", sync.role || "author");
+      if (sync.placement) formData.append("placement", JSON.stringify(sync.placement));
+    }
     const headers: Record<string, string> = {};
     const t = getToken();
     if (t) headers["Authorization"] = `Bearer ${t}`;
-    const res = await apiFetch(`${config.apiUrl}/articles/${articleId}/images`, {
+    const res = await apiFetch(`${config.apiUrl}${sync ? '/file-sync' : ''}/articles/${articleId}/images`, {
       method: "POST",
       headers,
       body: formData,
     });
-    if (!res.ok) throw new Error("Upload failed");
+    if (!res.ok) throw new ApiError("Upload failed", res.status);
     return res.json() as Promise<{ url: string }>;
   },
   uploadImageFromUrl: async (articleId: number, url: string) => {

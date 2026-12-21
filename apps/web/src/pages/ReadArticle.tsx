@@ -199,6 +199,7 @@ export default function ReadArticle() {
             readOnly
             interactiveTasks={canSaveTasks || checkboxMode === "temporary" || checkboxMode === "persistent"}
             onSaveTask={canSaveTasks ? saveTask : undefined}
+            sharedTasks={article.shared_tasks}
             taskProgressKey={checkboxMode === "persistent"
               ? `type-club:tasks:${article.id}:${user?.id ?? "guest"}`
               : undefined}

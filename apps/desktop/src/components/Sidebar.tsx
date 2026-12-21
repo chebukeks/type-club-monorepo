@@ -1,9 +1,13 @@
+import { useArticleSearch } from '../hooks/useArticleSearch'
 import { api } from '../api'
-import { ContextPopup, Projects } from '@type-club/editor'
+import { SyncIndicator } from './SyncIndicator'
+import { ArticleTrash, ContextPopup } from '@type-club/editor'
 import { SidebarRows } from './SidebarRows'
 import { folderOpen, sidebarRows } from '../utils/sidebarRows'
 import { memo, useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useEditor } from '../context/EditorContext'
+import { useOnlineProjects } from './OnlineProjects'
+import { useDesktopSync, SyncMenu, SyncDelete } from './SyncCenter'
 import { config } from '../config'
 import { useAuth } from '../context/AuthContext'
 import type { FileEntry, TocItem } from '../types'
@@ -83,6 +87,7 @@ export function Sidebar({ width }: { width: number }) {
     fetchOnlineArticles,
     openOnlineArticle,
     deleteOnlineArticle,
+    confirmDelete,
     renameOnlineArticle,
     duplicateOnlineArticle,
     pinLocalPath,
@@ -172,7 +177,11 @@ export function Sidebar({ width }: { width: number }) {
     state.fileTree, expandedFolders, state.showEmptyFolders, searchQuery,
   ), [state.fileTree, expandedFolders, state.showEmptyFolders, searchQuery])
 
-  const filteredOnlineArticles = state.onlineArticles.filter((article) => {
+  const controller = useDesktopSync()
+  const projects = useOnlineProjects(isOnline ? user?.id : undefined)
+  const searching = isOnline && !!searchQuery.trim()
+  const lookup = useArticleSearch(searching, searchQuery, user?.id)
+  const visible = (article: ArticleListItem) => {
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase()
       if (!article.title.toLowerCase().includes(q)) return false
@@ -186,7 +195,23 @@ export function Sidebar({ width }: { width: number }) {
       : (user && article.author_nickname === user.nickname ? ['author'] : ['author'])
 
     return articleRoles.some((r) => selectedRoles.includes(r as any))
-  })
+  }
+  const filteredOnlineArticles = (searching ? lookup.results : state.onlineArticles).filter(visible)
+  const renderArticle = (article: ArticleListItem) => (
+    <OnlineArticleItem
+      key={article.id}
+      article={article}
+      activeTabArticleId={activeTab?.articleId}
+      activeToc={activeTab?.articleId === article.id ? state.activeToc : []}
+      onOpen={() => openOnlineArticle(article.id)}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        setOnlineMenu({ x: e.clientX, y: e.clientY, article })
+      }}
+      onRename={(title) => renameOnlineArticle(article.id, title)}
+    />
+  )
 
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null)
   const copyFile = useCallback(async (filePath: string) => {
@@ -234,13 +259,20 @@ export function Sidebar({ width }: { width: number }) {
   }, [onlineMenu])
 
   useEffect(() => {
-    const handleGlobalClick = () => { setContextMenu(null); setOnlineMenu(null) }
+    const handleGlobalClick = (event: Event) => {
+      if (event.type === 'scroll' && event.target instanceof Element && event.target.closest('[data-file-menu]')) return
+      setContextMenu(null)
+      setOnlineMenu(null)
+    }
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') handleGlobalClick(event) }
     if (contextMenu || onlineMenu) {
       document.addEventListener('click', handleGlobalClick)
+      document.addEventListener('keydown', escape)
       window.addEventListener('scroll', handleGlobalClick, true)
     }
     return () => {
       document.removeEventListener('click', handleGlobalClick)
+      document.removeEventListener('keydown', escape)
       window.removeEventListener('scroll', handleGlobalClick, true)
     }
   }, [contextMenu, onlineMenu])
@@ -351,11 +383,11 @@ export function Sidebar({ width }: { width: number }) {
   return (
     <div style={{ width: `${width}px`, minWidth: '140px', maxWidth: '500px' }} className="workspace-sidebar flex flex-col h-full flex-shrink-0 select-none">
       <div
-        className="flex shrink-0 items-center justify-between"
-        style={{ height: '36px', paddingLeft: '16px', paddingRight: '12px' }}
+        className="flex shrink-0 items-center gap-1"
+        style={{ height: '36px', paddingLeft: '12px', paddingRight: '6px' }}
       >
         <span
-          className="text-[11px] font-semibold uppercase tracking-widest text-[var(--text-dim)] truncate cursor-pointer select-none"
+          className="min-w-0 flex-1 text-[11px] font-semibold uppercase tracking-widest text-[var(--text-dim)] truncate cursor-pointer select-none"
           title={isOnline ? 'Type Club' : (state.folderPath || t('sidebar.explorer'))}
           onClick={() => {
             if (!isOnline && state.folderPath) {
@@ -369,11 +401,15 @@ export function Sidebar({ width }: { width: number }) {
             isOnline ? 'Type Club' : (state.folderPath ? state.folderPath.replace(/^.*[\\/]/, '') : t('sidebar.explorer'))
           )}
         </span>
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-0.5">
+          {isOnline && user && <>
+            {projects.create}
+            <ArticleTrash desktop key={user.id} api={api} t={t} refresh={async () => { projects.reload(); await fetchOnlineArticles() }} />
+          </>}
           {user && (
             <button
               onClick={() => setSidebarMode(isOnline ? 'local' : 'online')}
-              className={`p-1 rounded transition-colors ${isOnline ? 'text-[var(--accent)] bg-[var(--bg-active)]' : 'text-[var(--text-dim)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-muted)]'}`}
+              className="sidebar-icon-button" aria-pressed={isOnline}
               title={isOnline ? t('sidebar.localFiles') : t('sidebar.onlineArticles')}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -384,11 +420,9 @@ export function Sidebar({ width }: { width: number }) {
             </button>
           )}
 
-          {!isOnline && (
-            <>
               <button
                 onClick={() => setShowEmptyFolders(!state.showEmptyFolders)}
-                className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-dim)] hover:text-[var(--text-muted)] transition-colors"
+                className="sidebar-icon-button"
                 title={state.showEmptyFolders ? t('sidebar.hideEmptyFolders') : t('sidebar.showEmptyFolders')}
               >
                 {state.showEmptyFolders ? (
@@ -401,10 +435,13 @@ export function Sidebar({ width }: { width: number }) {
                   </svg>
                 )}
               </button>
+          {!isOnline && (
+            <>
+
 
               <button
                 onClick={refreshFileTree}
-                className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-dim)] hover:text-[var(--text-muted)] transition-colors"
+                className="sidebar-icon-button"
                 title={t('common.refresh')}
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-rotate-cw">
@@ -414,7 +451,7 @@ export function Sidebar({ width }: { width: number }) {
 
               <button
                 onClick={openFolder}
-                className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-dim)] hover:text-[var(--text-muted)] transition-colors"
+                className="sidebar-icon-button"
                 title={t('sidebar.openFolder')}
               >
                 <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-folder-open-icon lucide-folder-open">
@@ -427,7 +464,7 @@ export function Sidebar({ width }: { width: number }) {
           {isOnline && (
             <button
               onClick={fetchOnlineArticles}
-              className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-dim)] hover:text-[var(--text-muted)] transition-colors"
+              className="sidebar-icon-button"
               title={t('common.refresh')}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -439,7 +476,6 @@ export function Sidebar({ width }: { width: number }) {
       </div>
 
       <div className="shrink-0" style={{ padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-        {isOnline && user && <Projects sidebar siteUrl={config.siteUrl} t={t} userId={user.id} api={api} open={id => void openOnlineArticle(id)} />}
         <div className="relative flex items-center">
           <Search size={13} className="absolute text-[var(--text-dim)] pointer-events-none" style={{ left: '10px' }} />
           <input
@@ -524,6 +560,7 @@ export function Sidebar({ width }: { width: number }) {
               />
             )}
 
+            {projects.tree(renderArticle, visible, searching)}
             {/* Pinned online articles */}
             {state.pinnedOnlineArticleIds.length > 0 && !searchQuery.trim() && (
               <div
@@ -620,34 +657,24 @@ export function Sidebar({ width }: { width: number }) {
               </div>
             )}
 
-            {state.onlineArticles.length === 0 && !state.creating ? (
+            {searching && lookup.failed ? <button className="p-3" onClick={lookup.next}>{t('articles.loadError')} · {t('articles.retry')}</button>
+            : searching && lookup.loading && !lookup.results.length ? <p className="p-3">{t('common.loading')}</p>
+            : !searching && !projects.hasProjects && state.onlineArticles.length === 0 && !state.creating ? (
               <EmptyState
                 isOnline
                 onCreateArticle={() => startCreating('file')}
               />
-            ) : filteredOnlineArticles.length === 0 ? (
+            ) : filteredOnlineArticles.length === 0 && (searching || !projects.hasProjects) ? (
               <div style={{ padding: '16px', textAlign: 'center' }} className="text-xs text-[var(--text-dim)] italic">
                 {t('sidebar.articlesNotFound')}
               </div>
             ) : (
               filteredOnlineArticles
                 .filter((article) => searchQuery.trim() ? true : !state.pinnedOnlineArticleIds.includes(article.id))
-                .map((article) => (
-                  <OnlineArticleItem
-                    key={article.id}
-                    article={article}
-                    activeTabArticleId={activeTab?.articleId}
-                    activeToc={activeTab?.articleId === article.id ? state.activeToc : []}
-                    onOpen={() => openOnlineArticle(article.id)}
-                    onContextMenu={(e) => {
-                      e.preventDefault()
-                      e.stopPropagation()
-                      setOnlineMenu({ x: e.clientX, y: e.clientY, article })
-                    }}
-                    onRename={(title) => renameOnlineArticle(article.id, title)}
-                  />
-                ))
+                .filter(article => searching || !projects.ids.has(article.id))
+                .map(renderArticle)
             )}
+            {searching && lookup.more && !lookup.failed && <button className="p-3" disabled={lookup.loading} onClick={lookup.next}>{t('toolbar.more')}</button>}
           </div>
         ) : (
           /* --- Local Files --- */
@@ -660,7 +687,7 @@ export function Sidebar({ width }: { width: number }) {
               ) : (
                 <div style={{ padding: '4px 6px' }}>
                   <SidebarRows rows={rows} viewport={viewport}>{({ entry: file }) => (
-                    <div
+                    <button type="button"
                       key={file.path}
                       data-sidebar-file={file.path}
                       draggable
@@ -670,7 +697,7 @@ export function Sidebar({ width }: { width: number }) {
                         openFile(file.path, file.name)
                       }}
                       onContextMenu={(e) => handleContextMenu(e, file.path, 'file', file.name)}
-                      style={{ height: 30, padding: '6px 10px', display: 'flex', alignItems: 'center', gap: '8px' }}
+                      style={{ width: '100%', height: 30, padding: '6px 10px', display: 'flex', alignItems: 'center', gap: '8px' }}
                       className={`rounded text-xs cursor-pointer hover:bg-[var(--bg-hover)] ${
                         activeTab?.filePath === file.path ? 'bg-[var(--bg-active)] text-[var(--accent)] font-medium' : 'text-[var(--text-primary)]'
                       }`}
@@ -681,7 +708,8 @@ export function Sidebar({ width }: { width: number }) {
                         <polyline points="14 2 14 8 20 8" />
                       </svg>
                       <span className="truncate">{file.name}</span>
-                    </div>
+                      {import.meta.env.VITE_FILE_SYNC === 'true' && <SyncIndicator path={file.path}/>}
+                    </button>
                   )}</SidebarRows>
                 </div>
               )
@@ -846,8 +874,9 @@ export function Sidebar({ width }: { width: number }) {
       {/* Context menu — local */}
       {contextMenuMounted && (contextMenu || savedCtxMenu) && (() => {
         const menu = contextMenu || savedCtxMenu!
+        const link = controller?.sync.links.find(item => item.path === menu.path)
         return (
-          <ContextPopup
+          <ContextPopup data-file-menu
             className={`fixed bg-[var(--bg-elevated)] backdrop-blur-xl border border-[var(--border-strong)] rounded-lg shadow-xl z-50 py-0.5 flex flex-col text-[12px] text-[var(--text-secondary)] ${
               contextMenu ? 'animate-in fade-in zoom-in-95 duration-100 ease-out' : 'animate-out fade-out zoom-out-95 duration-100 ease-in fill-mode-forwards'
             }`}
@@ -856,6 +885,11 @@ export function Sidebar({ width }: { width: number }) {
           >
             {menu.path === '__empty__' ? (
               <>
+                {state.folderPath && controller && import.meta.env.VITE_PROJECT_SYNC === 'true' &&
+                  <button className="menu-item enabled" onClick={() => {
+                    setContextMenu(null)
+                    controller?.request({ root: state.folderPath! })
+                  }}>{t('fileSync.linkFolder')}</button>}
                 <button className="menu-item enabled" onClick={() => { startCreating('file'); setContextMenu(null) }}>
                   {t('menu.file.newFile')}
                 </button>
@@ -863,12 +897,20 @@ export function Sidebar({ width }: { width: number }) {
                   {t('menu.file.newFolder')}
                 </button>
               </>
-            ) : menu.path === '__online_empty__' ? (
+            ) : menu.path === '__online_empty__' ? (<>
+              <button className="menu-item enabled" onClick={() => { projects.startCreating(); setContextMenu(null) }}>
+                {t('project.createProject')}
+              </button>
               <button className="menu-item enabled" onClick={() => { startCreating('file'); setContextMenu(null) }}>
                 {t('sidebar.newArticle')}
               </button>
-            ) : menu.type === 'folder' ? (
+            </>) : menu.type === 'folder' ? (
               <>
+                {controller && import.meta.env.VITE_PROJECT_SYNC === 'true' &&
+                  <button className="menu-item enabled" onClick={() => {
+                    setContextMenu(null)
+                    controller?.request({ root: menu.path })
+                  }}>{t('fileSync.linkFolder')}</button>}
                 <button className="menu-item enabled" onClick={() => {
                   startCreating('file', menu.path)
                   setContextMenu(null)
@@ -911,6 +953,12 @@ export function Sidebar({ width }: { width: number }) {
               </>
             ) : (
               <>
+                {link ? <SyncMenu from="local" link={link} dismiss={() => setContextMenu(null)}/> : controller && /\.(md|markdown)$/i.test(menu.name) &&
+                  <button className="menu-item enabled" onClick={async () => {
+                    setContextMenu(null)
+                    await openFile(menu.path, menu.name)
+                    controller?.request({ path: menu.path })
+                  }}>{t('fileSync.linkArticle')}</button>}
                 <button className="menu-item enabled" onClick={async () => {
                   setContextMenu(null)
                   await copyFile(menu.path)
@@ -973,9 +1021,10 @@ export function Sidebar({ width }: { width: number }) {
                   {state.pinnedLocalPaths.some(p => normalizePath(p) === normalizePath(menu.path)) ? t('sidebar.unpin') : t('sidebar.pin')}
                 </button>
                 <div className="border-t border-[var(--border-default)] my-1 mx-1.5 opacity-80" />
+                {link ? <SyncDelete link={link} dismiss={() => setContextMenu(null)}/> :
                 <button className="menu-item enabled" style={{ color: 'var(--text-danger)' }} onClick={() => { deleteItem(menu.path, menu.type, menu.name); setContextMenu(null) }}>
                   {t('common.delete')}
-                </button>
+                </button>}
                 <div className="border-t border-[var(--border-default)] my-1 mx-1.5 opacity-80" />
                 <button className="menu-item enabled" onClick={() => { showInExplorer(menu.path); setContextMenu(null) }}>
                   {t('sidebar.showInExplorer')}
@@ -989,16 +1038,23 @@ export function Sidebar({ width }: { width: number }) {
       {/* Context menu — online articles */}
       {isOnline && onlineMenuMounted && (onlineMenu || savedOnlineMenu) && (() => {
         const menu = onlineMenu || savedOnlineMenu!
+        const link = controller?.sync.links.find(item => item.article === menu.article.id)
         const isAuthor = !menu.article.my_roles || menu.article.my_roles.includes('author')
         const isPinned = state.pinnedOnlineArticleIds.includes(menu.article.id)
         return (
-          <ContextPopup
+          <ContextPopup data-file-menu
             className={`fixed bg-[var(--bg-elevated)] backdrop-blur-xl border border-[var(--border-strong)] rounded-lg shadow-xl z-50 py-0.5 flex flex-col text-[12px] text-[var(--text-secondary)] ${
               onlineMenu ? 'animate-in fade-in zoom-in-95 duration-100 ease-out' : 'animate-out fade-out zoom-out-95 duration-100 ease-in fill-mode-forwards'
             }`}
             style={{ top: menu.y, left: menu.x, minWidth: '150px' }}
             onContextMenu={(e) => e.preventDefault()}
           >
+            {link ? <SyncMenu from="online" link={link} dismiss={() => setOnlineMenu(null)}/> : controller &&
+              <button className="menu-item enabled" disabled={!menu.article.can_download && !menu.article.my_roles?.includes('author')}
+                onClick={async () => {
+                  setOnlineMenu(null)
+                  controller?.request({ article: menu.article.id, title: menu.article.title })
+                }}>{t('fileSync.linkLocal')}</button>}
             <button className="menu-item enabled" onClick={() => {
               if (isPinned) unpinOnlineArticle(menu.article.id)
               else pinOnlineArticle(menu.article.id)
@@ -1036,12 +1092,12 @@ export function Sidebar({ width }: { width: number }) {
                 {t('sidebar.duplicate')}
               </button>
             )}
-            {isAuthor && (
+            {link ? <SyncDelete link={link} dismiss={() => setOnlineMenu(null)}/> : isAuthor && (
               <>
                 <div className="border-t border-[var(--border-default)] my-1 mx-1.5 opacity-80" />
-                <button className="menu-item enabled" style={{ color: 'var(--text-danger)' }} onClick={() => {
-                  deleteOnlineArticle(menu.article.id)
+                <button className="menu-item enabled" style={{ color: 'var(--text-danger)' }} onClick={async () => {
                   setOnlineMenu(null)
+                  if (await confirmDelete(menu.article.title, t('fileSync.cloudConfirm'))) await deleteOnlineArticle(menu.article.id)
                 }}>
                   {t('common.delete')}
                 </button>
@@ -1179,7 +1235,7 @@ function OnlineArticleItem({ article, activeTabArticleId, activeToc, onOpen, onC
   return (
     <div>
       <div className={`w-full flex items-center gap-1.5 text-[13px] rounded transition-colors group ${
-        isActive ? 'bg-[var(--bg-hover)] text-[var(--text-primary)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)]'
+        isActive ? 'bg-[var(--bg-hover)] text-[var(--text-primary)]' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
       }`} style={{ paddingLeft: isActive && state.tocLayoutMode === 'separate' && activeToc.length > 0 ? '8px' : '26px', paddingRight: '8px' }}>
         {isActive && state.tocLayoutMode === 'separate' && activeToc.length > 0 && (
           <button onClick={() => setIsTocOpen(!isTocOpen)} className="p-1 rounded hover:bg-[var(--border-default)]">
@@ -1489,7 +1545,7 @@ const FileTreeItem = memo(function FileTreeItem({
               toggleFolderExpanded(entry.path, defaultOpen)
             }}
             className={`w-full flex items-center gap-1.5 text-[13px] rounded transition-colors ${
-               isDragOver ? 'bg-[var(--accent)] text-white' : isFolderActive ? 'bg-[var(--bg-hover)] text-[var(--text-primary)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)]'
+               isDragOver ? 'bg-[var(--accent)] text-white' : isFolderActive ? 'bg-[var(--bg-hover)] text-[var(--text-primary)]' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
               }`}
             style={{ height: 30, paddingLeft: `${depth * 12 + 8}px`, paddingRight: '8px' }}
             title={`${entry.name}\n${entry.path}`}
@@ -1501,6 +1557,7 @@ const FileTreeItem = memo(function FileTreeItem({
               <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
             </svg>
             <span className="truncate">{entry.name}</span>
+            {import.meta.env.VITE_FILE_SYNC === 'true' && <SyncIndicator path={entry.path}/>}
           </button>
         )}
         {isOpen && (
@@ -1526,7 +1583,7 @@ const FileTreeItem = memo(function FileTreeItem({
     <div>
       {isRenaming ? (
         <InlineRenameInput
-          initialValue={entry.name.replace(/\.md$/i, '')}
+          initialValue={entry.name.replace(/\.(md|markdown)$/i, '')}
           depth={depth}
           iconType="file"
           onSubmit={(name) => renameItem(entry.path, name, 'file')}
@@ -1542,7 +1599,7 @@ const FileTreeItem = memo(function FileTreeItem({
           onDragLeave={!isPinned ? handleDragLeave : undefined}
           onDrop={!isPinned ? handleDrop : undefined}
           className={`w-full flex items-center gap-1.5 text-[13px] rounded transition-colors group ${
-            isDragOver ? 'bg-[var(--accent)] text-white' : isActiveFile ? 'bg-[var(--bg-hover)] text-[var(--text-primary)]' : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)]'
+            isDragOver ? 'bg-[var(--accent)] text-white' : isActiveFile ? 'bg-[var(--bg-hover)] text-[var(--text-primary)]' : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
           }`} style={{ height: 30, paddingLeft: `${depth * 12 + (isActiveFile && activeToc.length > 0 ? 8 : 26)}px`, paddingRight: '8px' }}>
           {isActiveFile && activeToc.length > 0 && (
             <button onClick={() => setIsTocOpen(!isTocOpen)} className={`p-1 rounded ${isDragOver ? 'hover:bg-white/20' : 'hover:bg-[var(--border-default)]'}`}>
@@ -1563,6 +1620,7 @@ const FileTreeItem = memo(function FileTreeItem({
             <polyline points="14 2 14 8 20 8" />
           </svg>
           <span className="truncate">{entry.name}</span>
+          {import.meta.env.VITE_FILE_SYNC === 'true' && <SyncIndicator path={entry.path}/>}
         </button>
       </div>
       )}

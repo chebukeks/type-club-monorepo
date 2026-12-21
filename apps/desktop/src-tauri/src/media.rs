@@ -44,15 +44,34 @@ fn read(ws: &Workspace, url: &str) -> io::Result<(&'static str, Vec<u8>)> {
     Ok((mime(&path, &bytes)?, bytes))
 }
 
-fn save(ws: &Workspace, document: &Path, filename: &str, data: &str) -> io::Result<String> {
+fn asset_dir(ws: &Workspace, document: &Path, folder: &str) -> io::Result<PathBuf> {
+    let doc = ws.document(document)?;
+    let parent = doc.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    if folder.is_empty() {
+        return Ok(parent.to_path_buf());
+    }
+    if folder.starts_with('.') || folder.contains(['/', '\\', ':']) || folder.trim() != folder {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let dir = parent.join(folder);
+    if !dir.exists() {
+        std::fs::create_dir(&dir)?;
+    }
+    let target = crate::files::resolved(&dir)?;
+    if target.parent() != Some(parent) || !target.is_dir() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(target)
+}
+
+fn save(ws: &Workspace, document: &Path, filename: &str, data: &str, folder: &str) -> io::Result<String> {
     if !filename.starts_with("image-")
         || filename.contains(['/', '\\', ':'])
         || data.len() > MAX_IMAGE.div_ceil(3) * 4
     {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    let doc = ws.document(document)?;
-    let dir = doc.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let dir = asset_dir(ws, document, folder)?;
     let target = dir.join(filename);
     let bytes = STANDARD
         .decode(data)
@@ -61,10 +80,11 @@ fn save(ws: &Workspace, document: &Path, filename: &str, data: &str) -> io::Resu
         return Err(io::ErrorKind::InvalidData.into());
     }
     mime(&target, &bytes)?;
-    let mut file = NamedTempFile::new_in(dir)?;
+    let mut file = NamedTempFile::new_in(&dir)?;
     file.write_all(&bytes)?;
+    file.as_file().sync_all()?;
     file.persist_noclobber(target).map_err(|e| e.error)?;
-    Ok(format!("./{filename}"))
+    Ok(if folder.is_empty() { format!("./{filename}") } else { format!("./{folder}/{filename}") })
 }
 
 pub fn protocol(
@@ -94,18 +114,46 @@ pub async fn read_image(state: Session<'_>, file_url: String) -> Response<String
 }
 
 #[tauri::command]
+pub async fn read_sync_image(
+    state: Session<'_>,
+    file_path: PathBuf,
+    file_url: String,
+) -> Response<String> {
+    let (mime, bytes) = access(&state, |ws| {
+        let doc = ws.document(&file_path)?;
+        let parent = doc.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        let path = Url::parse(&file_url)
+            .ok()
+            .filter(|url| url.scheme() == "file" && url.host().is_none())
+            .and_then(|url| url.to_file_path().ok())
+            .ok_or(io::ErrorKind::InvalidInput)?;
+        let relative = crate::files::resolved(&path)?;
+        let relative = relative.strip_prefix(parent).map_err(|_| io::ErrorKind::PermissionDenied)?;
+        if relative.iter().any(|name| name.to_string_lossy().starts_with('.') || name == "node_modules") {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        read(ws, &file_url)
+    })?;
+    Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+}
+
+#[tauri::command]
 pub async fn save_image(
     state: Session<'_>,
     file_path: PathBuf,
     filename: String,
     base64: String,
+    folder: Option<String>,
 ) -> Response<String> {
-    access(&state, |ws| save(ws, &file_path, &filename, &base64))
+    access(&state, |ws| save(ws, &file_path, &filename, &base64, folder.as_deref().unwrap_or("")))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn save(ws: &Workspace, doc: &Path, name: &str, data: &str) -> io::Result<String> {
+        super::save(ws, doc, name, data, "")
+    }
     #[test]
     fn images_stay_beside_granted_documents() {
         let dir = tempfile::tempdir().unwrap();
@@ -116,6 +164,8 @@ mod tests {
         let mut ws = Workspace::default();
         assert!(save(&ws, &doc, name, &data).is_err());
         ws.select_file(&doc).unwrap();
+        assert!(super::save(&ws, &doc, name, &data, "../other").is_err());
+        assert_eq!(super::save(&ws, &doc, name, &data, "assets").unwrap(), format!("./assets/{name}"));
         assert_eq!(save(&ws, &doc, name, &data).unwrap(), format!("./{name}"));
         assert_eq!(read(&ws, url.as_str()).unwrap().0, "image/png");
         assert!(save(&ws, &doc, name, &data).is_err());

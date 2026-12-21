@@ -6,11 +6,13 @@ import { visitTasks } from './taskIdentity'
 type TaskStates = Record<string, boolean>
 const key = new PluginKey<TaskStates>('task-progress')
 
-export function taskProgressPlugin(storageKey?: string, saveTask?: (id: string, checked: boolean) => Promise<void>) {
+export function taskProgressPlugin(storageKey?: string, saveTask?: (id: string, checked: boolean) => Promise<void>,
+  sharedTasks?: TaskStates | null, disabled = false) {
   return new Plugin<TaskStates>({
     key,
     state: {
       init() {
+        if (sharedTasks) return sharedTasks
         if (!storageKey) return {}
         try {
           const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null')
@@ -37,6 +39,7 @@ export function taskProgressPlugin(storageKey?: string, saveTask?: (id: string, 
           decorations.push(Decoration.widget(pos + 1, (view) => {
             const input = document.createElement('input')
             input.type = 'checkbox'
+            input.disabled = disabled
             input.className = 'reader-task-checkbox'
             input.checked = checked
             const locale = document.documentElement.lang === 'ru' ? 'ru' : 'en'
@@ -63,7 +66,7 @@ export function taskProgressPlugin(storageKey?: string, saveTask?: (id: string, 
               }
             })
             return input
-          }, { key: taskId, stopEvent: () => true }))
+          }, { key: taskId + ':' + checked, stopEvent: () => true }))
         })
         return DecorationSet.create(state.doc, decorations)
       },

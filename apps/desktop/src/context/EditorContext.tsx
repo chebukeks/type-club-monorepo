@@ -2,15 +2,21 @@
  * EditorContext.tsx — Централизованное управление состоянием приложения.
  */
 import React, { createContext, useContext, useReducer, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { closeAfterSync, trayEvents } from '../utils/syncPolicy'
 import { flushSync } from 'react-dom'
 import type { AppState, AppAction, FileEntry, ThemeMode, EditorMode, WordLimit, FocusMode, TocLayoutMode, StatsLayoutMode, AppTheme, Tab } from '../types'
+import { syncStore } from '../utils/syncStore'
+import { diskFormat, markdownText } from '../utils/fileExchange'
+import { reconcileMarkdown, type MergePart } from '../../../../packages/editor/src/editor/reconcileMarkdown'
+import { projectImages } from '../utils/syncImages'
 import { articlesApi, getToken } from '../api'
 import { useAuth } from './AuthContext'
 import { useArticleRole, type ArticleRole } from '../hooks/useArticleRole'
-import { Locale, TranslationKey, getTranslation } from '@type-club/editor'
+import { Locale, TranslationKey, getTranslation, isMarkdownFile } from '@type-club/editor'
 import { DARK_THEME, LIGHT_THEME, BUILTIN_THEMES, applyThemeToDOM as applyCustomThemeToDOM } from '../utils/themePresets'
 import { suggestFileName } from '../utils/fileUtils'
 import { movedPath } from '../utils/movedPath'
+import { MergeBlocks } from '../components/MergeBlocks'
 import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal'
 import { ConfirmExitModal } from '../components/ConfirmExitModal'
 
@@ -82,6 +88,7 @@ function appReducer(state: AppState, action: AppAction): AppState {
         filePath, fileName, content,
         isModified: false,
         diskContent: articleId === undefined ? content : undefined,
+        edition: action.payload.edition,
         scrollTop: 0,
       }
       if (articleId !== undefined) newTab.articleId = articleId
@@ -197,6 +204,11 @@ function appReducer(state: AppState, action: AppAction): AppState {
     }
     case 'REFRESH_FILE_TREE':
       return state.folderPath === action.payload.folderPath ? { ...state, fileTree: action.payload.fileTree } : state
+    case 'SET_PUBLICATION': {
+      const { articleId, title, edition } = action.payload
+      return { ...state, tabs: state.tabs.map(tab => tab.articleId === articleId
+        ? { ...tab, fileName: title, edition } : tab) }
+    }
     case 'MARK_SAVED': {
       const { tabId, filePath, content } = action.payload
       return { ...state, tabs: state.tabs.map((t) =>
@@ -489,7 +501,7 @@ interface EditorContextValue {
   exportTheme: (theme: AppTheme) => Promise<boolean>
   importThemes: () => Promise<AppTheme[] | null>
   applyLiveTheme: (theme: AppTheme) => void
-  confirmDelete: (itemName: string) => Promise<boolean>
+  confirmDelete: (itemName: string, detail?: string) => Promise<boolean>
   confirmExit: (fileNames: string[]) => Promise<'save' | 'discard' | 'cancel'>
 }
 
@@ -503,7 +515,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(appReducer, initialState)
   const stateRef = useRef(state)
   stateRef.current = state
-  // Both editor modes buffer input. Commit pending updates before deciding
+  // The visual editor buffers input. Commit pending updates before deciding
   // whether the current document needs saving, even within the same click.
   const flushEditor = useCallback(() => {
     flushSync(() => { window.dispatchEvent(new Event('editor-flush-sync')) })
@@ -817,16 +829,37 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
 
   const saveActiveFileAs = useCallback(async () => { await saveTabAs(state.activeTabId) }, [saveTabAs, state.activeTabId])
 
+  const [diskConflict, setDiskConflict] = React.useState<{ tab: Tab; disk: string; parts: MergePart[] }>()
+  const [diskChoices, chooseDisk] = React.useState<Record<number, string>>({})
+  const [resolution, setResolution] = React.useState<string>()
   const saveLocalTab = useCallback(async (tab: Tab, automatic: boolean) => {
     const { id: tabId, filePath, content, diskContent } = tab
     const saved = await window.api.writeFile(filePath, content, diskContent)
     if (!saved) {
+      if (import.meta.env.VITE_FILE_SYNC === 'true' && userId && diskContent !== undefined &&
+          await syncStore.byPath(userId, filePath)) {
+        const disk = await window.api.readFile(filePath, { silent: true })
+        const parts = reconcileMarkdown(markdownText(diskContent), markdownText(content), markdownText(disk))
+        if (parts.every(part => 'text' in part)) {
+          const value = diskFormat(disk, parts.map(part => 'text' in part ? part.text : '').join(''))
+          if (stateRef.current.tabs.find(item => item.id === tabId)?.content !== content ||
+              !await window.api.writeFile(filePath, value, disk)) return false
+          dispatch({ type: 'RELOAD_LOCAL_TAB', payload: { previous: tab, content: value } })
+          return true
+        }
+        if (!automatic) {
+          chooseDisk({})
+          setResolution(undefined)
+          setDiskConflict({ tab, disk, parts })
+        }
+        return false
+      }
       if (automatic || !window.confirm(getTranslation(stateRef.current.language, 'files.overwriteExternal'))) return false
       await window.api.writeFile(filePath, content)
     }
     dispatch({ type: 'MARK_SAVED', payload: { tabId, filePath, content } })
     return true
-  }, [])
+  }, [userId])
 
   // --- Сохранить ---
   const saveCurrentTab = useCallback(async (automatic: boolean) => {
@@ -894,7 +927,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
   // --- Создать .md файл ---
   const createFile = useCallback(async (fileName: string, targetPath: string) => {
     try {
-      const fullName = fileName.endsWith('.md') ? fileName : fileName + '.md'
+      const fullName = isMarkdownFile(fileName) ? fileName : fileName + '.md'
       const sep = targetPath.includes('/') ? '/' : '\\'
       const filePath = targetPath + sep + fullName
       await window.api.writeFile(filePath, '')
@@ -1257,7 +1290,8 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
     try {
       const sep = oldPath.includes('/') ? '/' : '\\'
       const dirPath = oldPath.substring(0, oldPath.lastIndexOf(sep))
-      const finalName = (type === 'file' && !/\.(md|markdown)$/i.test(newName)) ? newName + '.md' : newName
+      const extension = oldPath.match(/\.(md|markdown)$/i)?.[0] ?? '.md'
+      const finalName = type === 'file' && !isMarkdownFile(newName) ? newName + extension : newName
       const newPath = dirPath + sep + finalName
       
       if (oldPath === newPath) {
@@ -1266,6 +1300,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
       }
 
       await window.api.renameItem(oldPath, newPath)
+      window.dispatchEvent(new CustomEvent('sync-path-moved', { detail: { from: oldPath, to: newPath } }))
       dispatch({ type: 'RENAME_TAB_PATHS', payload: { oldPath, newPath } })
       refreshFileTree()
       dispatch({ type: 'STOP_RENAMING' })
@@ -1286,6 +1321,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
       if (targetDirPath.startsWith(sourcePath + sep) || targetDirPath === sourcePath) return
 
       await window.api.renameItem(sourcePath, newPath)
+      window.dispatchEvent(new CustomEvent('sync-path-moved', { detail: { from: sourcePath, to: newPath } }))
       dispatch({ type: 'RENAME_TAB_PATHS', payload: { oldPath: sourcePath, newPath } })
       refreshFileTree()
     } catch (err) {
@@ -1297,6 +1333,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
   const [confirmDeleteDialog, setConfirmDeleteDialog] = React.useState<{
     isOpen: boolean
     itemName: string
+    detail?: string
     resolve: (value: boolean) => void
   } | null>(null)
 
@@ -1306,11 +1343,11 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
     resolve: (value: 'save' | 'discard' | 'cancel') => void
   } | null>(null)
 
-  const confirmDelete = useCallback((itemName: string): Promise<boolean> => {
+  const confirmDelete = useCallback((itemName: string, detail?: string): Promise<boolean> => {
     return new Promise((resolve) => {
       setConfirmDeleteDialog({
         isOpen: true,
-        itemName,
+        itemName, detail,
         resolve: (val) => {
           setConfirmDeleteDialog(null)
           resolve(val)
@@ -1432,11 +1469,13 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
 
   // --- Диалог при закрытии окна (#16) ---
   useEffect(() => {
+    const cleanupTray = trayEvents()
+    const close = () => closeAfterSync(t('fileSync.trayOnce'), t('fileSync.open'), t('fileSync.quit'))
     const unsubscribe = window.api.onBeforeClose(async () => {
       const currentState = flushEditor()
       const modifiedTabs = currentState.tabs.filter(t => t.isModified)
       if (modifiedTabs.length === 0) {
-        window.api.confirmClose()
+        await close()
         return
       }
       const fileNames = modifiedTabs.map(t => t.fileName)
@@ -1457,14 +1496,14 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
             return
           }
         }
-        window.api.confirmClose()
+        await close()
       } else if (result === 'discard') {
-        window.api.confirmClose()
+        await close()
       }
       // 'cancel' — ничего не делаем, окно не закроется
     })
-    return unsubscribe
-  }, [flushEditor, confirmExit, saveTabAs, saveLocalTab])
+    return () => { cleanupTray(); unsubscribe() }
+  }, [flushEditor, confirmExit, saveTabAs, saveLocalTab, t])
 
   // --- Закрытие вкладки с проверкой несохранённых изменений ---
   const closeTab = useCallback(async (tabId: string) => {
@@ -1523,6 +1562,21 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
       }
       const article = await articlesApi.get(id)
       if (getToken() !== session) return
+      if (userId && import.meta.env.VITE_FILE_SYNC === 'true') {
+        const link = await syncStore.byArticle(userId, id)
+        if (link && !link.pending && !link.paused && link.mode === 'auto' &&
+            localStorage.getItem('sync-pause-' + userId) !== '1') {
+          const disk = await window.api.readFile(link.path, { silent: true }).catch(() => undefined)
+          if (getToken() !== session) return
+          const local = stateRef.current.tabs.find(tab => tab.filePath === link.path)
+          if (disk !== undefined && (!local || local.content === disk) && markdownText(disk) === link.base &&
+              projectImages(link.base, link.images) === markdownText(article.content)) {
+            dispatch({ type: 'OPEN_FILE', payload: { filePath: link.path,
+              fileName: link.path.split(/[/\\]/).pop()!, content: disk } })
+            return
+          }
+        }
+      }
       dispatch({
         type: 'OPEN_FILE',
         payload: {
@@ -1530,10 +1584,11 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
           fileName: article.title,
           content: article.content,
           articleId: article.id,
+          edition: article,
         }
       })
     } catch (err) { console.error('Ошибка открытия статьи:', err) }
-  }, [state.tabs])
+  }, [state.tabs, userId])
 
   // saveOnlineArticle defined earlier (before saveActiveFile)
 
@@ -1699,10 +1754,47 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
       confirmDelete, confirmExit,
     }}>
       {children}
+      {diskConflict && <dialog aria-label={t("fileSync.resolve")} className="tc-sync tc-merge" ref={el => { if (el && !el.open) el.showModal() }}
+          onCancel={() => setDiskConflict(undefined)}>
+        <h2>{diskConflict.tab.fileName}</h2>
+        <MergeBlocks disk showBase parts={diskConflict.parts} choices={diskChoices} t={t} pickPart={(i, value) => {
+          const selected = { ...diskChoices, [i]: value }
+          if (diskConflict.parts.every((part, index) => 'text' in part || index in selected)) {
+            const result = diskConflict.parts.map((part, index) => 'text' in part ? part.text : selected[index]).join('')
+            if (resolution !== undefined && resolution !== result && !window.confirm(t('fileSync.replace'))) return
+            setResolution(result)
+          }
+          chooseDisk(selected)
+        }}/>
+        <details><summary>{t('desktop.versions')}</summary>
+        <div className="tc-sync-sides">
+          <label>{t('fileSync.editor')}<textarea value={diskConflict.tab.content} readOnly/>
+            <button onClick={() => setResolution(diskConflict.tab.content)}>{t('fileSync.editor')}</button></label>
+          <label>{t('fileSync.disk')}<textarea value={diskConflict.disk} readOnly/>
+            <button onClick={() => setResolution(diskConflict.disk)}>{t('fileSync.disk')}</button></label>
+        </div></details>
+        <label>{t('fileSync.result')}<textarea value={resolution ?? ''} onChange={event => setResolution(event.target.value)}/></label>
+        <footer>
+        <button onClick={() => setDiskConflict(undefined)}>{t('fileSync.later')}</button>
+        <button className="primary" disabled={resolution === undefined} onClick={async () => {
+          if (resolution === undefined) return
+          const { tab, disk } = diskConflict
+          const next = diskFormat(disk, markdownText(resolution))
+          if (stateRef.current.tabs.find(item => item.id === tab.id)?.content !== tab.content ||
+              !await window.api.writeFile(tab.filePath, next, disk)) {
+            window.alert(t('fileSync.stale'))
+            return
+          }
+          dispatch({ type: 'RELOAD_LOCAL_TAB', payload: { previous: tab, content: next } })
+          setDiskConflict(undefined)
+        }}>{t('fileSync.apply')}</button>
+        </footer>
+      </dialog>}
       {confirmDeleteDialog && (
         <ConfirmDeleteModal
           isOpen={confirmDeleteDialog.isOpen}
           itemName={confirmDeleteDialog.itemName}
+          detail={confirmDeleteDialog.detail}
           onConfirm={() => confirmDeleteDialog.resolve(true)}
           onCancel={() => confirmDeleteDialog.resolve(false)}
         />

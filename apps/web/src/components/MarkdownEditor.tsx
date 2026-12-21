@@ -17,6 +17,7 @@ import type { EditorView } from "prosemirror-view";
 
 import { EditorCore, schema, tableEditPluginKey, universalExitCommand, insertImageNode, PASTE_IMAGE_FILES_EVENT } from "@type-club/editor";
 import type { EditorMode, CollaborationConfig, TocItem, SuggestionItem, PasteImageFilesDetail } from "@type-club/editor";
+import { api } from '../api'
 import { useLanguage } from "../context/LanguageContext";
 import AddNoteModal from "./AddNoteModal";
 import MobileToolbar from "./MobileToolbar";
@@ -38,6 +39,7 @@ interface MarkdownEditorProps {
   documentZoom?: number;
   readOnly?: boolean;
   interactiveTasks?: boolean;
+  sharedTasks?: Record<string, boolean> | null;
   taskProgressKey?: string;
   onSaveTask?: (id: string, checked: boolean) => Promise<void>;
   collaboration?: CollaborationConfig;
@@ -58,6 +60,7 @@ export function MarkdownEditor({
   documentZoom = 100,
   readOnly = false,
   interactiveTasks,
+  sharedTasks,
   taskProgressKey,
   onSaveTask,
   collaboration,
@@ -98,6 +101,30 @@ export function MarkdownEditor({
   } | null>(null);
 
   const viewRef = useRef<EditorView | null>(null);
+  useEffect(() => {
+    if (!articleId) return;
+    const handler = async (event: Event) => {
+      if (!viewRef.current?.dom.contains(event.target as Node)) return;
+      const { href } = (event as CustomEvent<{href: string}>).detail;
+      const hash = href.includes('#') ? href.slice(href.indexOf('#')) : '';
+      try {
+        const result = await api.get<{ path: string }>('/articles/' + articleId + '/relative?working=' +
+          (!readOnly) + '&href=' + encodeURIComponent(href));
+        const url = new URL(result.path + hash, window.location.origin);
+        if (url.origin === window.location.origin) window.location.assign(url.href);
+      } catch { window.alert(t('projectSync.linkError')); }
+    };
+    const anchor = () => {
+      if (!window.location.hash) return;
+      try { document.getElementById(decodeURIComponent(window.location.hash.slice(1)))?.scrollIntoView(); } catch {}
+    };
+    window.addEventListener('editor-open-relative-link', handler);
+    window.addEventListener('editor-mode-ready', anchor);
+    return () => {
+      window.removeEventListener('editor-open-relative-link', handler);
+      window.removeEventListener('editor-mode-ready', anchor);
+    };
+  }, [articleId, readOnly, t]);
 
   const isSuggestionActive = userRole === "editor" || (suggestionModeActive ?? false);
 
@@ -695,6 +722,7 @@ export function MarkdownEditor({
         documentZoom={documentZoom}
         readOnly={readOnly}
         interactiveTasks={interactiveTasks}
+        sharedTasks={sharedTasks}
         taskProgressKey={taskProgressKey}
         onSaveTask={onSaveTask}
         collaboration={collaboration}

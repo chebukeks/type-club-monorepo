@@ -3,6 +3,7 @@
  * Поддерживает Drag & Drop для изменения порядка (#35).
  */
 import { useState, useRef, useLayoutEffect } from 'react'
+import { SyncIndicator } from './SyncIndicator'
 import { useEditor } from '../context/EditorContext'
 
 export function TabBar() {
@@ -139,6 +140,7 @@ export function TabBar() {
                 <polyline points="14 2 14 8 20 8" />
               </svg>
             )}
+            {!tab.articleId && import.meta.env.VITE_FILE_SYNC === 'true' && <SyncIndicator path={tab.filePath} tab/>}
             <span className="text-[13px] truncate">{tab.fileName}</span>
             {((!state.autosave && tab.isModified) || (tab.filePath === '__draft__' && tab.isModified)) && (
               <span className="w-2 h-2 rounded-full bg-[var(--accent)] flex-shrink-0" />

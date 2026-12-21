@@ -176,6 +176,44 @@ impl History {
     }
 }
 
+// A pinned document remains usable after it leaves the ten recent selections.
+// The renderer cannot grant a new path or expand an exact file to its parent.
+#[tauri::command]
+pub async fn sync_grant(
+    app: tauri::AppHandle,
+    state: Session<'_>,
+    id: String,
+    file_path: Option<PathBuf>,
+    remember: bool,
+    directory: Option<bool>,
+) -> Response<()> {
+    let folder = directory.unwrap_or(false);
+    if id.len() != 36 || !id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-') {
+        return Err("Invalid binding".into());
+    }
+    let grant = crate::profile::data_dir(&app)?.join("connections").join(format!("{id}.json"));
+    access(&state, |ws| {
+        let Some(path) = file_path else {
+            return match fs::remove_file(grant) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                result => result,
+            };
+        };
+        if remember {
+            let target = if folder { ws.root(&path)? } else { ws.document(&path)? };
+            if target.is_dir() != folder {
+                return Err(io::ErrorKind::NotFound.into());
+            }
+            return persist(&grant, &Selection { path, target });
+        }
+        let selection: Selection = serde_json::from_slice(&fs::read(grant)?)?;
+        if !selection.matches(&path, folder) || crate::files::resolved(&path)? != selection.target {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if folder { ws.select_folder(&path) } else { ws.select_file(&path) }
+    })
+}
+
 #[tauri::command]
 pub fn get_history(state: Session<'_>) -> Response<Value> {
     access(&state, |ws| Ok(ws.history.view()))

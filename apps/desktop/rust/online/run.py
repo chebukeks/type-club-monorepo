@@ -45,6 +45,27 @@ def postgres():
                        stdout=subprocess.DEVNULL)
 
 
+async def verify_publication_migration(conn):
+    from sqlalchemy import text
+    from app.publication import migrate_publications
+
+    # A connection-local legacy table shadows the new one until commit.
+    await conn.execute(text("""CREATE TEMP TABLE typeclub_articles (
+        id INTEGER PRIMARY KEY, title TEXT NOT NULL, content TEXT NOT NULL,
+        access_state TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    ) ON COMMIT DROP"""))
+    await conn.execute(text("""INSERT INTO typeclub_articles (id,title,content,access_state) VALUES
+        (1,'Public','Original','public'), (2,'Link','','link'),
+        (3,'Private','Secret','private'), (4,'Blocked','Hidden','blocked')"""))
+    await migrate_publications(conn)
+    await conn.execute(text("UPDATE typeclub_articles SET title='Edited', content='Later'"))
+    await migrate_publications(conn)
+    rows = (await conn.execute(text(
+        "SELECT published_title,published_content FROM typeclub_articles ORDER BY id"
+    ))).all()
+    assert rows == [('Public', 'Original'), ('Link', ''), (None, None), (None, None)]
+
+
 async def run(work, database):
     import uvicorn
     from fastapi import FastAPI
@@ -56,16 +77,21 @@ async def run(work, database):
         api_port = http.getsockname()[1]
         os.environ.update(
             DATABASE_URL=database, JWT_SECRET_KEY=secrets.token_hex(32),
+            FILE_SYNC_ENABLED="true",
+            PROJECT_SYNC_ENABLED="true",
+            PARTICIPANT_SYNC_ENABLED="true",
             SERVICE_TOKEN=secrets.token_hex(32), SMTP_HOST="", UPLOADS_DIR="uploads",
             COLLAB_INTERNAL_URL=f"http://127.0.0.1:{ws_port}", DEBUG="false",
         )
         from app.auth import hash_password
         from app.database import engine, async_session
         from app.models import Base, User
-        from app.routers import articles, auth, images, projects, notifications
+        from app.routers import articles, auth, file_sync, images, projects, notifications, trash
 
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+        async with engine.begin() as conn:
+            await verify_publication_migration(conn)
         async with async_session() as db:
             for nickname, email in [("author", "user@example.com"), ("partner", "test@example.com")]:
                 db.add(User(nickname=nickname, email=email, email_verified=True,
@@ -73,7 +99,7 @@ async def run(work, database):
             await db.commit()
 
         api = FastAPI()
-        for module in (auth, articles, images, projects, notifications):
+        for module in (auth, articles, file_sync, images, projects, notifications, trash):
             api.include_router(module.router)
         server = uvicorn.Server(uvicorn.Config(api, log_level="warning", access_log=False))
         task = asyncio.create_task(server.serve(sockets=[http]))

@@ -12,7 +12,11 @@ fn read_level(dirs: &[(PathBuf, u32)]) -> io::Result<Vec<Entry>> {
                 std::io::Error::new(std::io::ErrorKind::InvalidData, "Non-Unicode filename")
             })?;
             // DirEntry::file_type, unlike metadata on the path, does not follow symlinks.
-            let directory = item.file_type()?.is_dir();
+            let kind = item.file_type()?;
+            if !kind.is_dir() && !kind.is_file() {
+                continue;
+            }
+            let directory = kind.is_dir();
             if visible(&name, directory) {
                 entries.push(Entry {
                     parent: *parent,

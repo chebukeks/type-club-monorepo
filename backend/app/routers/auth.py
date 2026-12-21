@@ -20,7 +20,7 @@ from app.auth_sessions import client_details, issue_session, resolve_session, re
 from app.config import settings
 from app.database import get_session
 from app.mail import send_reset_password_email, send_verification_email
-from app.models import ApiKey, AuthSession, User, VerificationToken, QRSession
+from app.models import ApiKey, AuthSession, User, VerificationToken, QRSession, SyncActivity
 from app.schemas import (
     AuthSessionResponse,
     ForgotPasswordRequest,
@@ -306,8 +306,8 @@ async def list_sessions(
     current_user: User = Depends(get_account_user),
     session: AsyncSession = Depends(get_session),
 ):
-    rows = await session.scalars(
-        select(AuthSession).where(
+    rows = await session.execute(
+        select(AuthSession, SyncActivity).outerjoin(SyncActivity, SyncActivity.session_id == AuthSession.id).where(
             AuthSession.user_id == current_user.id,
             AuthSession.revoked_at.is_(None),
             AuthSession.expires_at > utcnow(),
@@ -321,8 +321,10 @@ async def list_sessions(
             client_type=row.client_type,
             created_at=row.created_at,
             current=row.id == current_user._auth_session_id,
+            last_sync=activity.last_sync if activity else None,
+            connections=activity.connections if activity else None,
         )
-        for row in rows
+        for row, activity in rows
     ]
 
 

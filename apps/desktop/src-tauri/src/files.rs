@@ -8,7 +8,13 @@ use tempfile::NamedTempFile;
 #[allow(dead_code)]
 #[path = "../../rust/workspace-fs/src/port.rs"]
 pub(crate) mod rules;
-use rules::visible;
+// The shared scanner also serves the legacy Electron adapter. Only Tauri
+// follows the same extension policy as the current project importer.
+fn visible(name: &str, directory: bool) -> bool {
+    !name.starts_with('.')
+        && !name.eq_ignore_ascii_case("node_modules")
+        && (directory || markdown(Path::new(name)))
+}
 #[path = "../../rust/workspace-scan/src/tree.rs"]
 mod tree;
 pub(crate) use tree::scan;
@@ -155,8 +161,26 @@ impl Workspace {
         fs::read_to_string(self.document(path)?)
     }
 
+    pub fn create_copy(&self, path: &Path, content: &str) -> io::Result<()> {
+        let target = self.document(path)?;
+        let mut temp = NamedTempFile::new_in(target.parent().ok_or_else(denied)?)?;
+        temp.write_all(content.as_bytes())?;
+        temp.as_file().sync_all()?;
+        temp.persist_noclobber(target).map_err(|e| e.error)?;
+        Ok(())
+    }
+
     pub fn write(&self, path: &Path, content: &str, expected: Option<&str>) -> io::Result<bool> {
         let target = self.document(path)?;
+        // A save without an edit must not change metadata or trigger a watcher.
+        // A missing or externally changed file is still a conflict.
+        if expected == Some(content) {
+            return match fs::read_to_string(&target) {
+                Ok(actual) => Ok(actual == content),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+                Err(e) => Err(e),
+            };
+        }
         let mut temp = NamedTempFile::new_in(target.parent().ok_or_else(denied)?)?;
         temp.write_all(content.as_bytes())?;
         temp.as_file().sync_all()?;
@@ -297,13 +321,38 @@ mod tests {
         assert_eq!(ws.trash_target(&doc).unwrap(), doc.canonicalize().unwrap());
     }
     #[test]
+    fn unchanged_source_keeps_original_bytes_and_file_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source.MARKDOWN");
+        let source = "\u{feff}---\r\ntitle: example\r\n---\r\n<aside>html</aside>\r\n::: unknown";
+        fs::write(&path, source).unwrap();
+        let mut ws = Workspace::default();
+        ws.select_file(&path).unwrap();
+        let opened = ws.read(&path).unwrap();
+        let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        assert!(ws.write(&path, &opened, Some(&opened)).unwrap());
+        assert_eq!(fs::read(&path).unwrap(), source.as_bytes());
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), stamp);
+        fs::write(&path, "external").unwrap();
+        assert!(!ws.write(&path, &opened, Some(&opened)).unwrap());
+        assert_eq!(ws.read(&path).unwrap(), "external");
+    }
+
+    #[test]
     fn file_grant_is_exact_and_conflicting_saves_do_not_touch_disk() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("Заметка.md");
         let mut ws = Workspace::default();
         assert!(ws.write(&file, "bad", None).is_err());
         ws.select_file(&file).unwrap();
-        assert!(ws.write(&file, "# Ёж", None).unwrap());
+        ws.create_copy(&file, "# Ёж").unwrap();
+        assert!(ws.create_copy(&file, "duplicate").is_err());
         assert_eq!(ws.read(&file).unwrap(), "# Ёж");
         assert!(ws.write(&file, "new", Some("# Ёж")).unwrap());
         fs::write(&file, "external").unwrap();
@@ -350,7 +399,18 @@ mod tests {
         let file = root.join("sub/test.md");
         ws.write(&file, "test", None).unwrap();
         fs::write(root.join(".ignore.md"), "hidden").unwrap();
-        assert_eq!(ws.list(&root).unwrap().len(), 2);
+        fs::create_dir(root.join("empty")).unwrap();
+        fs::create_dir(root.join("NODE_MODULES")).unwrap();
+        fs::write(root.join("NODE_MODULES/README.md"), "dependency").unwrap();
+        fs::write(root.join("README.MD"), "readme").unwrap();
+        fs::write(root.join("Guide.Markdown"), "guide").unwrap();
+        fs::write(root.join("test.md.bak"), "backup").unwrap();
+        let entries = ws.list(&root).unwrap();
+        let names: HashSet<_> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(
+            names,
+            HashSet::from(["empty", "sub", "test.md", "README.MD", "Guide.Markdown"])
+        );
         assert!(ws.write(&root.join("../outside.md"), "x", None).is_err());
         assert!(ws.write(&root.join("bad.exe"), "x", None).is_err());
         assert!(ws.rename(&file, &root.join("bad.txt")).is_err());

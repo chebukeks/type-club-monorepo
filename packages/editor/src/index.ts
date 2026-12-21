@@ -1,5 +1,5 @@
 export { createSuggestionId } from './editor/suggestionId'
-export { Projects, PublicProject } from './Projects'
+export { Projects, PublicProject, Workspace as ProjectWorkspace } from './Projects'
 export { ContextPopup, clearInlineAction } from './ContextPopup'
 export { EditorCore, injectEditorStyles } from "./EditorCore";
 
@@ -81,7 +81,12 @@ export type { ParsedSuggestion, CreateSuggestionOptions } from "./editor/suggest
 
 export type { EditorMode, EditorProps, FocusMode, TocItem, SuggestionItem, CollaborationConfig } from "./types";
 export * from "./i18n";
+export { ArticleTrash } from './ArticleTrash'
+export { usePublicationForm, PublicationNotice, PublicationAccess, PublicationDialog } from './PublicationNotice'
 export { ArticleDownload, PublicationFields, defaultPublication, type PublicationOptions } from './PublicationFields'
 
 export { ReplyPreview, type Reply } from './ReplyPreview'
 export { handleSendKey } from './sendKey'
+export { isMarkdownFile, isProjectDocument } from './documentPaths'
+export { PublicationReview, FileProposals } from './PublicationReview'
+export { readerMarkdown, publicationLabel, type Edition, type PublicationInfo } from './editor/readerMarkdown'

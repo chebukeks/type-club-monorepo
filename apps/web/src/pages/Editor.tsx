@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { Link, useParams, useNavigate, useSearchParams } from "react-router-dom";
-import { articlesApi, collaborationApi, type GuestCollaboration } from "../api";
+import { api, articlesApi, collaborationApi, type GuestCollaboration } from "../api";
+import { FileProposals } from "@type-club/editor";
 import { MarkdownEditor, EditorMode } from "../components/MarkdownEditor";
 import EditorHeader from "../components/EditorHeader";
 import PublishModal, { generateRandomSlug } from "../components/PublishModal";
@@ -9,7 +10,7 @@ import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { useCollaboration } from "../hooks/useCollaboration";
 import { trackEditorViewport } from "../utils/keyboardOffset";
-import { defaultPublication, type PublicationOptions, type TocItem, type SuggestionItem } from "@type-club/editor";
+import { defaultPublication, publicationLabel, type Edition, type PublicationInfo, type PublicationOptions, type TocItem, type SuggestionItem } from "@type-club/editor";
 
 export function GuestEditor() {
   const { id } = useParams();
@@ -46,6 +47,8 @@ export default function Editor({ guest }: { guest?: GuestCollaboration }) {
   const [editorMode, setEditorMode] = useState<EditorMode>("seamless");
   const [autosave, setAutosave] = useState(true);
   const [showPublish, setShowPublish] = useState(false);
+  const [edition, setEdition] = useState<PublicationInfo>({});
+  const status = useMemo(() => publicationLabel(edition, { title, content }), [title, content, edition]);
   const [accessState, setAccessState] = useState("private");
   const [publication, setPublication] = useState(defaultPublication);
   const [slug, setSlug] = useState("");
@@ -122,6 +125,7 @@ export default function Editor({ guest }: { guest?: GuestCollaboration }) {
       savedTitle.current = a.title;
       setTitle(a.title);
       setContent(a.content);
+      setEdition(a);
       setAccessState(a.access_state);
       setPublication(a.publication ?? defaultPublication);
       setSlug(a.slug || generateRandomSlug());
@@ -140,7 +144,7 @@ export default function Editor({ guest }: { guest?: GuestCollaboration }) {
   const loadedRef = useRef(loaded);
   loadedRef.current = loaded;
   useEffect(() => {
-    if (guest || userRole === "editor") return;
+    if (guest || userRole === "editor" || showPublish) return;
     const interval = setInterval(async () => {
       if (!autosaveRef.current) return;
       // Creating a draft navigates away from the file input waiting for Android.
@@ -167,23 +171,27 @@ export default function Editor({ guest }: { guest?: GuestCollaboration }) {
       }
     }, 5000);
     return () => clearInterval(interval);
-  }, [articleId, guest, navigate, t, userRole, canRename]);
+  }, [articleId, guest, navigate, t, userRole, canRename, showPublish]);
 
   const handlePublish = useCallback(
-    async (newState: string, newSlug: string, options: PublicationOptions) => {
+    async (newState: string, newSlug: string, options: PublicationOptions, reviewed: Edition, publish: boolean) => {
       const metadata = { access_state: newState, slug: newSlug, publication: options };
       if (!articleId) {
-        const res = await articlesApi.create({ title: title || t('common.untitled'), content, ...metadata });
+        const res = await articlesApi.create({ ...reviewed, ...metadata });
         setArticleId(res.id);
         navigate(`/editor/${res.id}`, { replace: true });
       } else {
-        await articlesApi.update(articleId, metadata);
+        const res = await articlesApi.update(articleId, {
+          ...metadata, title: titleRef.current || t('common.untitled'),
+          publish_snapshot: publish ? reviewed : undefined,
+        });
+        setEdition(res);
       }
       setAccessState(newState);
       setSlug(newSlug);
       setPublication(options);
     },
-    [articleId, title, content, navigate, t]
+    [articleId, navigate, t]
   );
 
   if (loadError || (guest && collab.denied)) {
@@ -200,6 +208,8 @@ export default function Editor({ guest }: { guest?: GuestCollaboration }) {
 
   return (
     <div ref={attachViewport} className="flex flex-col overflow-hidden md:h-screen max-md:fixed max-md:inset-0 max-md:pb-[var(--editor-bottom,0px)] max-md:bg-white dark:max-md:bg-gray-950">
+      {import.meta.env.VITE_FILE_SYNC === 'true' && articleId && userRole === 'author' &&
+        <FileProposals key={articleId} article={articleId} api={api} t={t} />}
       <EditorHeader
         title={title}
         canRename={canRename}
@@ -212,10 +222,13 @@ export default function Editor({ guest }: { guest?: GuestCollaboration }) {
         }}
         onPublish={() => {
           if (userRole === "author" || isNew) {
+            window.dispatchEvent(new Event('editor-flush-sync'));
             setShowPublish(true);
           }
         }}
         isNew={isNew}
+        publicationLabel={accessState === 'private' ? t('editor.publish') : status === 'publish.changed' ? t('publish.refresh') : t('publish.title')}
+        publicationStatus={t(status)}
         articleId={articleId}
         slug={slug}
         authorNickname={authorNickname}
@@ -234,6 +247,7 @@ export default function Editor({ guest }: { guest?: GuestCollaboration }) {
           content={content}
           editorMode={editorMode}
           onChange={setContent}
+          sharedTasks={edition.shared_tasks}
           onCameraBusy={onCameraBusy}
           textZoom={100}
           documentZoom={100}
@@ -270,6 +284,8 @@ export default function Editor({ guest }: { guest?: GuestCollaboration }) {
 
       {showPublish && (
         <PublishModal
+          draft={{ title: title || t('common.untitled'), content }}
+          edition={edition}
           currentState={accessState}
           currentSlug={slug}
           currentPublication={publication}

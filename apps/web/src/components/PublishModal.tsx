@@ -1,18 +1,22 @@
+import { PublicationNotice, usePublicationForm } from "@type-club/editor";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { X, Copy, Check, ExternalLink } from "lucide-react";
 import CollaborationModal from "./CollaborationModal";
-import { downloadMarkdown } from "../downloadMarkdown";
-import { ArticleDownload, PublicationFields, type PublicationOptions } from "@type-club/editor";
+import { downloadMarkdown, saveMarkdown } from "../downloadMarkdown";
+import { api } from "../api";
+import { ArticleDownload, PublicationDialog, PublicationAccess, PublicationFields, PublicationReview, type Edition, type PublicationInfo, type PublicationOptions } from "@type-club/editor";
 
 interface PublishModalProps {
+  draft: Edition;
+  edition: PublicationInfo;
   currentState: string;
   currentSlug: string;
   articleId?: number | null;
   currentPublication: PublicationOptions;
-  onApply: (accessState: string, slug: string, publication: PublicationOptions) => Promise<void>;
+  onApply: (accessState: string, slug: string, publication: PublicationOptions, draft: Edition, publish: boolean) => Promise<void>;
   onClose: () => void;
 }
 
@@ -26,6 +30,8 @@ function slugError(s: string): string | null {
 }
 
 export default function PublishModal({
+  draft,
+  edition,
   currentState,
   currentSlug,
   articleId,
@@ -36,11 +42,13 @@ export default function PublishModal({
   const { user } = useAuth();
   const { t } = useLanguage();
   const username = user?.nickname || "username";
-  const [accessState, setAccessState] = useState(currentState);
-  const [slug, setSlug] = useState(currentSlug || generateRandomSlug());
+  const form = usePublicationForm(user?.id, articleId ? String(articleId) : undefined, {
+    accessState: currentState, slug: currentSlug || generateRandomSlug(), publication: currentPublication,
+  });
+  const { accessState, slug, publication } = form;
+  const [reviewed] = useState(draft);
   const [copied, setCopied] = useState(false);
   const [showCollab, setShowCollab] = useState(false);
-  const [publication, setPublication] = useState(currentPublication);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
 
@@ -53,18 +61,19 @@ export default function PublishModal({
   const handleSlugChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const raw = e.target.value;
     const filtered = raw.toLowerCase().replace(/[^a-z0-9-]/g, "").replace(/--+/g, "-");
-    if (filtered.length <= 80) setSlug(filtered);
+    if (filtered.length <= 80) form.change({ slug: filtered });
   };
 
-  const finalSlug = slug.trim() || generateRandomSlug();
+  const finalSlug = slug.trim();
   const error = slugError(finalSlug);
 
-  const handleApply = async () => {
-    if (error || saving) return;
+  const handleApply = async (publish: boolean) => {
+    if (error || saving || form.offline) return;
     setSaving(true);
     setSaveError("");
     try {
-      await onApply(accessState, finalSlug, publication);
+      await onApply(accessState, finalSlug, publication, reviewed, publish && accessState !== "private");
+      form.clear();
       onClose();
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : t('publish.publishFailed'));
@@ -74,7 +83,7 @@ export default function PublishModal({
   };
 
   const handleCopy = () => {
-    const url = `https://type-club.ru/${username}/${finalSlug}`;
+    const url = `${window.location.origin}/${username}/${currentSlug}`;
     navigator.clipboard.writeText(url).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
@@ -82,102 +91,109 @@ export default function PublishModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm animate-in fade-in duration-150" onClick={onClose}>
-      <div
-        className="bg-white/95 dark:bg-gray-900/95 backdrop-blur-xl border border-gray-200/80 dark:border-gray-800/80 rounded-2xl shadow-2xl w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto p-6 mx-4 animate-in fade-in zoom-in-95 duration-150 ease-out"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between mb-6">
-          <h2 className="text-lg font-bold">{t('publish.title')}</h2>
-          <button onClick={onClose} className="p-1 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800">
-            <X size={18} />
-          </button>
-        </div>
-
-        <div className="space-y-3 mb-6">
-          {states.map((s) => (
-            <button
-              key={s.value}
-              onClick={() => setAccessState(s.value)}
-              className={`w-full text-left p-3 rounded-xl border transition-colors ${
-                accessState === s.value
-                  ? "border-blue-500 bg-blue-50 dark:bg-blue-950 dark:border-blue-600"
-                  : "border-gray-200 dark:border-gray-700 hover:border-gray-300"
-              }`}
-            >
-              <div className="font-medium text-sm">{s.label}</div>
-              <div className="text-xs text-gray-500 mt-0.5">{s.desc}</div>
+    <PublicationDialog label={t('publish.title')} onClose={() => { if (showCollab) setShowCollab(false); else if (!saving) onClose() }}>
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm animate-in fade-in duration-150" onClick={onClose}>
+        <div
+          className="bg-white/95 dark:bg-gray-900/95 backdrop-blur-xl border border-gray-200/80 dark:border-gray-800/80 rounded-2xl shadow-2xl w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto p-6 mx-4 animate-in fade-in zoom-in-95 duration-150 ease-out"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-center justify-between mb-6">
+            <h2 className="text-lg font-bold">{t('publish.title')}</h2>
+            <button aria-label={t('common.close')} onClick={onClose} className="p-1 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800">
+              <X size={18} />
             </button>
-          ))}
-        </div>
-
-        <PublicationFields value={publication} onChange={setPublication} disabled={saving} t={t} />
-
-        <div className="mb-6">
-          <label className="block text-sm font-medium mb-1">{t('publish.slug')}</label>
-          <div className="flex items-center gap-1 text-sm text-gray-400">
-            <span>type-club.ru/{username}/</span>
-            <input
-              type="text"
-              value={slug}
-              onChange={handleSlugChange}
-              className={`flex-1 px-2 py-1 rounded border bg-transparent text-gray-900 dark:text-gray-100 outline-none transition-colors ${
-                error ? "border-red-400 dark:border-red-600" : "border-gray-200 dark:border-gray-700 focus:border-blue-500"
-              }`}
-              placeholder="my-article"
-            />
           </div>
-          {error && (
-            <p className="text-red-500 text-xs mt-1">{error}</p>
+
+          <PublicationNotice form={form} t={t} />
+          <PublicationReview draft={reviewed} previous={edition.published_snapshot}
+            date={edition.publication_updated_at} t={t} interactive={publication.checkbox_mode !== 'disabled'}
+            tasks={publication.checkbox_mode === 'document' ? edition.shared_tasks : null}
+            saveCopy={async () => saveMarkdown(reviewed.content, currentSlug + '-draft')}
+            restore={!form.offline && articleId && edition.published_snapshot ? async () => {
+              await api.post('/articles/' + articleId + '/restore-publication', {
+                working_content: reviewed.content, published_content: edition.published_snapshot!.content,
+              });
+              onClose();
+            } : undefined} />
+          {accessState !== 'private' && <p className="text-sm mb-3">{t('publish.frozen')}</p>}
+          <PublicationAccess form={form} states={states} />
+          <details className="tc-publish-options">
+            <summary>{t('publish.moreOptions')}</summary>
+            <PublicationFields value={publication} onChange={publication => form.change({ publication })} disabled={saving} t={t} />
+          </details>
+
+          <div className="mb-6">
+            <label className="block text-sm font-medium mb-1">{t('publish.slug')}</label>
+            <div className="flex items-center gap-1 text-sm text-gray-600 dark:text-gray-300">
+              <span>type-club.ru/{username}/</span>
+              <input
+                type="text"
+                value={slug}
+                onChange={handleSlugChange}
+                className={`min-w-0 flex-1 px-2 py-1 rounded border bg-transparent text-gray-900 dark:text-gray-100 outline-none transition-colors ${
+                  error ? "border-red-400 dark:border-red-600" : "border-gray-200 dark:border-gray-700 focus:border-blue-500"
+                }`}
+                placeholder="my-article"
+              />
+            </div>
+            {error && (
+              <p className="text-red-500 text-xs mt-1">{error}</p>
+            )}
+          </div>
+
+          {currentState !== 'private' && currentSlug && <div className="flex gap-2 mb-4">
+            <Link
+              to={`/${username}/${currentSlug}`}
+              target="_blank"
+              className="flex-1 py-2 rounded-xl border border-gray-200 dark:border-gray-700 text-sm font-medium text-center hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors inline-flex items-center justify-center gap-1.5"
+            >
+              <ExternalLink size={14} /> {t('publish.viewArticle')}
+            </Link>
+            <button
+              onClick={handleCopy}
+              className="flex-1 py-2 rounded-xl border border-gray-200 dark:border-gray-700 text-sm font-medium hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors inline-flex items-center justify-center gap-1.5"
+            >
+              {copied ? <><Check size={14} className="text-green-500" /> {t('publish.copied')}</> : <><Copy size={14} /> {t('publish.copyLink')}</>}
+            </button>
+          </div>}
+
+          {saveError && <p role="alert" className="mb-2 text-sm text-red-600">{saveError}</p>}
+          <button
+            onPointerDown={e => e.preventDefault()}
+            onClick={() => handleApply(true)}
+            disabled={form.offline || !!error || saving}
+            className="w-full py-2.5 rounded-xl bg-blue-600 text-white font-semibold hover:bg-blue-700 disabled:opacity-50 transition-colors"
+          >
+            {saving ? t('publish.publishing') : accessState === 'private'
+              ? t(currentState === 'private' ? 'publish.draft' : 'publish.withdraw')
+              : t(currentState === 'private' ? 'publish.publish' : 'publish.refresh')}
+          </button>
+          {currentState !== 'private' && accessState !== 'private' && <button
+            className="w-full mt-2 py-2" onPointerDown={e => e.preventDefault()}
+            disabled={form.offline || !!error || saving} onClick={() => handleApply(false)}>{t('publish.keep')}</button>}
+
+          {articleId && (
+            <button
+              onClick={() => setShowCollab(true)}
+              className="w-full mt-2 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 text-sm font-medium hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
+            >
+              {t('publish.collabBtn')}
+            </button>
+          )}
+          {articleId && (
+            <ArticleDownload key={articleId} t={t} disabled={saving}
+              onDownload={includeNotes => downloadMarkdown(articleId, currentSlug, includeNotes)} />
           )}
         </div>
-
-        <div className="flex gap-2 mb-4">
-          <Link
-            to={`/${username}/${finalSlug}`}
-            target="_blank"
-            className="flex-1 py-2 rounded-xl border border-gray-200 dark:border-gray-700 text-sm font-medium text-center hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors inline-flex items-center justify-center gap-1.5"
-          >
-            <ExternalLink size={14} /> {t('publish.viewArticle')}
-          </Link>
-          <button
-            onClick={handleCopy}
-            className="flex-1 py-2 rounded-xl border border-gray-200 dark:border-gray-700 text-sm font-medium hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors inline-flex items-center justify-center gap-1.5"
-          >
-            {copied ? <><Check size={14} className="text-green-500" /> {t('publish.copied')}</> : <><Copy size={14} /> {t('publish.copyLink')}</>}
-          </button>
-        </div>
-
-        {saveError && <p role="alert" className="mb-2 text-sm text-red-600">{saveError}</p>}
-        <button
-          onClick={handleApply}
-          disabled={!!error || saving}
-          className="w-full py-2.5 rounded-xl bg-blue-600 text-white font-semibold hover:bg-blue-700 disabled:opacity-50 transition-colors"
-        >
-          {saving ? t('publish.publishing') : t('publish.apply')}
-        </button>
-
-        {articleId && (
-          <button
-            onClick={() => setShowCollab(true)}
-            className="w-full mt-2 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 text-sm font-medium hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
-          >
-            {t('publish.collabBtn')}
-          </button>
-        )}
-        {articleId && (
-          <ArticleDownload key={articleId} t={t} disabled={saving}
-            onDownload={includeNotes => downloadMarkdown(articleId, currentSlug, includeNotes)} />
+        {showCollab && articleId && (
+          <CollaborationModal
+            articleId={articleId}
+            onClose={() => setShowCollab(false)}
+            onBack={() => setShowCollab(false)}
+          />
         )}
       </div>
-      {showCollab && articleId && (
-        <CollaborationModal
-          articleId={articleId}
-          onClose={() => setShowCollab(false)}
-          onBack={() => setShowCollab(false)}
-        />
-      )}
-    </div>
+    </PublicationDialog>
   );
 }
 

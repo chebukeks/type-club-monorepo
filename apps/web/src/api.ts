@@ -103,6 +103,8 @@ export interface TokenResponse {
 }
 
 export interface AuthSession {
+  last_sync?: string | null;
+  connections?: number | null;
   id: string;
   ip_address: string | null;
   operating_system: string;
@@ -154,7 +156,9 @@ export const authApi = {
 };
 
 // ── Articles ──
-export interface Article {
+import type { Edition, PublicationInfo } from '@type-club/editor'
+
+export interface Article extends PublicationInfo {
   can_rename?: boolean | null;
   id: number;
   author_id: number;
@@ -180,6 +184,7 @@ export interface ArticleListItem {
   access_state: string;
   slug: string;
   author_nickname: string;
+  cover_url?: string | null;
   view_count: number;
   like_count: number;
   comment_count: number;
@@ -224,7 +229,7 @@ export const articlesApi = {
   download: (id: number, includeNotes = true) => api.get<{ content: string }>(`/articles/${id}/download?include_notes=${includeNotes}`),
   saveTask: (id: number, task_id: string, checked: boolean) =>
     api.patch<void>(`/articles/${id}/task-state`, { task_id, checked }),
-  update: (id: number, data: { title?: string; content?: string; access_state?: string; slug?: string; publication?: PublicationOptions }) =>
+  update: (id: number, data: { title?: string; content?: string; access_state?: string; slug?: string; publication?: PublicationOptions; publish_snapshot?: Edition }) =>
     api.patch<Article>(`/articles/${id}`, data),
   delete: (id: number) => api.delete<void>(`/articles/${id}`),
   moderate: (id: number, action: "block" | "unblock") =>

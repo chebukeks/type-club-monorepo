@@ -1,10 +1,12 @@
 """Render public pages for web crawlers and link previews."""
 
+import asyncio
 import re
 from html import escape
+from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,11 +14,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.database import get_session
 from app.models import Article, User
-from app.reader import reader_markdown
+from app.publication import reader_content, reader_title, reader_title_sql
 
 router = APIRouter(prefix="/api/og", tags=["og"])
 
 SITE_NAME = "Type Club"
+SPA_TITLE = "<title>Type Club</title>"
+
+
+async def _load_spa_index() -> str:
+    try:
+        index = await asyncio.to_thread(Path(settings.web_index_path).read_text, encoding="utf-8")
+    except (OSError, UnicodeError):
+        raise HTTPException(503, "Web application build is unavailable") from None
+    if SPA_TITLE not in index:
+        raise HTTPException(503, "Web application title is missing")
+    return index
 
 
 def _base_url(request: Request) -> str:
@@ -56,17 +69,14 @@ def _render_og_html(
     author: str | None = None,
     body_html: str = "",
     indexable: bool = True,
+    spa_index: str | None = None,
 ) -> str:
     t = escape(title)
     d = escape(description)
     url = escape(url)
     image_url = escape(image_url)
     robots = "index,follow" if indexable else "noindex,follow"
-    return f"""<!DOCTYPE html>
-<html lang="ru">
-<head>
-<meta charset="utf-8">
-<title>{t} | {SITE_NAME}</title>
+    head = f"""<title>{t} | {SITE_NAME}</title>
 <meta name="description" content="{d}">
 <meta name="robots" content="{robots}">
 <link rel="canonical" href="{url}">
@@ -82,7 +92,15 @@ def _render_og_html(
 <meta name="twitter:title" content="{t}">
 <meta name="twitter:description" content="{d}">
 <meta name="twitter:image" content="{image_url}">
-{f'<meta property="article:author" content="{escape(author)}">' if author else ''}
+{f'<meta property="article:author" content="{escape(author)}">' if author else ''}"""
+    if spa_index is not None:
+        return spa_index.replace(SPA_TITLE, head, 1)
+
+    return f"""<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+{head}
 </head>
 <body>
 <main>{body_html}</main>
@@ -125,7 +143,7 @@ async def og_articles(
     base = _base_url(request)
     page_size = 20
     rows = (await session.execute(
-        select(Article.title, Article.slug, User.nickname)
+        select(reader_title_sql(), Article.slug, User.nickname)
         .join(User, Article.author_id == User.id)
         .where(Article.access_state == "public")
         .order_by(Article.updated_at.desc(), Article.id.desc())
@@ -147,12 +165,14 @@ async def og_articles(
 # ── Article OG ──────────────────────────────────────────────
 
 
+@router.head("/{username}/{slug}", include_in_schema=False)
 @router.get("/{username}/{slug}", response_class=HTMLResponse)
 async def og_article(
     username: str,
     slug: str,
     request: Request,
     session: AsyncSession = Depends(get_session),
+    spa: bool = False,
 ):
     author = (
         await session.execute(select(User).where(User.nickname == username))
@@ -172,7 +192,7 @@ async def og_article(
         return _fallback_html(request)
 
     base = _base_url(request)
-    article_text = _strip_markdown(reader_markdown(article.content))
+    article_text = _strip_markdown(reader_content(article))
     description = " ".join(article_text.split())
     if len(description) > 200:
         description = description[:199] + "…"
@@ -181,19 +201,22 @@ async def og_article(
     url = f"{base}/{article_path}"
     image_url = f"{base}/api/og-image/{article_path}"
 
-    paragraphs = "".join(
-        f"<p>{escape(paragraph.strip())}</p>"
-        for paragraph in re.split(r"\n\s*\n", article_text)
-        if paragraph.strip()
-    )
-    body = (
-        f'<article><h1>{escape(article.title)}</h1>'
-        f'<p>Автор <a href="/{author_path}">{escape(author.nickname)}</a></p>{paragraphs}</article>'
-    )
+    spa_index = await _load_spa_index() if spa else None
+    body = ""
+    if not spa:
+        paragraphs = "".join(
+            f"<p>{escape(paragraph.strip())}</p>"
+            for paragraph in re.split(r"\n\s*\n", article_text)
+            if paragraph.strip()
+        )
+        body = (
+            f'<article><h1>{escape(reader_title(article))}</h1>'
+            f'<p>Автор <a href="/{author_path}">{escape(author.nickname)}</a></p>{paragraphs}</article>'
+        )
 
     return HTMLResponse(
         _render_og_html(
-            title=article.title,
+            title=reader_title(article),
             description=description or f"Статья от {author.nickname} на {SITE_NAME}",
             url=url,
             image_url=image_url,
@@ -201,18 +224,22 @@ async def og_article(
             author=author.nickname,
             body_html=body,
             indexable=article.access_state == "public",
-        )
+            spa_index=spa_index,
+        ),
+        headers={"Cache-Control": "no-store", "Vary": "User-Agent"} if spa else None,
     )
 
 
 # ── User profile OG ────────────────────────────────────────
 
 
+@router.head("/{username}", include_in_schema=False)
 @router.get("/{username}", response_class=HTMLResponse)
 async def og_profile(
     username: str,
     request: Request,
     session: AsyncSession = Depends(get_session),
+    spa: bool = False,
 ):
     user = (
         await session.execute(select(User).where(User.nickname == username))
@@ -225,7 +252,7 @@ async def og_profile(
     url = f"{base}/{user_path}"
 
     articles = (await session.execute(
-        select(Article.title, Article.slug)
+        select(reader_title_sql(), Article.slug)
         .where(Article.author_id == user.id, Article.access_state == "public")
         .order_by(Article.updated_at.desc())
     )).all()
@@ -238,10 +265,13 @@ async def og_profile(
 
     image_url = f"{base}/api/og-image/{user_path}"
 
-    body = f"<h1>@{escape(user.nickname)}</h1>"
-    if user.bio:
-        body += f"<p>{escape(user.bio)}</p>"
-    body += "<ul>" + _article_items((title, slug, username) for title, slug in articles) + "</ul>"
+    spa_index = await _load_spa_index() if spa else None
+    body = ""
+    if not spa:
+        body = f"<h1>@{escape(user.nickname)}</h1>"
+        if user.bio:
+            body += f"<p>{escape(user.bio)}</p>"
+        body += "<ul>" + _article_items((title, slug, username) for title, slug in articles) + "</ul>"
 
     return HTMLResponse(
         _render_og_html(
@@ -252,7 +282,9 @@ async def og_profile(
             og_type="profile",
             body_html=body,
             indexable=bool(articles),
-        )
+            spa_index=spa_index,
+        ),
+        headers={"Cache-Control": "no-store", "Vary": "User-Agent"} if spa else None,
     )
 
 

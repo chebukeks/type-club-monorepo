@@ -29,9 +29,12 @@ docker restart edge-nginx
 docker exec edge-nginx nginx -t
 curl -fsS https://type-club.ru/api/health
 curl -fsS -o /dev/null https://type-club.ru/download
+curl -fsS https://type-club.ru/Chebukek/blake-manor | grep 'property="og:'
 ```
 
 `edge-nginx` монтирует `apps/web/dist` и каталог загрузок. После изменения `nginx/type-club.conf` нужен перезапуск контейнера, чтобы перечитать смонтированный файл. Проверьте логи `type-club-backend` и `type-club-collab` после запуска. Для первого запуска скопируйте `.env.example` в `.env` и заполните реальными значениями.
+
+Бэкенд читает тот же `apps/web/dist/index.html` из тома только для чтения и добавляет метатеги в HTML статей и профилей. Собирайте веб-версию до запуска Compose. На продакшене установите `FRONTEND_URL=https://type-club.ru`, чтобы canonical и ссылки на OG-картинки указывали на публичный домен.
 
 ## Десктоп-версия (релизы)
 

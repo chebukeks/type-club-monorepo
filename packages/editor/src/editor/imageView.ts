@@ -59,7 +59,7 @@ export class ImageView implements NodeView {
     node: PMNode,
     view: EditorView,
     getPos: () => number | undefined,
-    private readonly resolveImageSrc?: (src: string) => string,
+    private readonly resolveImageSrc?: (src: string) => string | Promise<string>,
   ) {
     this.node = node
     this.view = view
@@ -87,8 +87,17 @@ export class ImageView implements NodeView {
       this.startEditing()
     })
 
+    if (resolveImageSrc) window.addEventListener('sync-images-ready', this.refreshImage)
     this.renderMedia()
     this.updateCaption()
+  }
+
+  private refreshImage = () => {
+    if (this.currentSrc.includes('/uploads/')) this.renderMedia()
+  }
+
+  destroy() {
+    if (this.resolveImageSrc) window.removeEventListener('sync-images-ready', this.refreshImage)
   }
 
   private renderMedia() {
@@ -128,11 +137,13 @@ export class ImageView implements NodeView {
       // и решает проблему GPU растеризатора Chromium (16 МБ лимит).
       if (this.currentSrc.startsWith('data:')) {
         img.src = dataUriToBlobUrl(this.currentSrc)
-      } else if (this.currentSrc.startsWith('/uploads/')) {
+      } else if (this.currentSrc.startsWith('/uploads/') && !this.resolveImageSrc) {
         const siteUrl = (typeof window !== 'undefined' && (window as any).__TYPE_CLUB_SITE_URL__) || 'https://type-club.ru'
         img.src = `${siteUrl.replace(/\/$/, '')}${this.currentSrc}`
       } else {
-        img.src = this.resolveImageSrc?.(this.currentSrc) ?? this.currentSrc
+        const resolved = this.resolveImageSrc?.(this.currentSrc) ?? this.currentSrc
+        if (typeof resolved === 'string') img.src = resolved
+        else void resolved.then(value => { if (value) img.src = value }).catch(() => {})
       }
       if (this.node.attrs.alt) img.alt = this.node.attrs.alt
       if (this.node.attrs.title) img.title = this.node.attrs.title

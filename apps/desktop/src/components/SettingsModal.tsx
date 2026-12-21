@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { createPortal } from "react-dom";
+import { useDesktopSync } from "./SyncCenter";
+import { RefreshCw } from "lucide-react";
 import { ShortcutSettings } from "./ShortcutSettings";
 import { useEditor } from "../context/EditorContext";
 import {
@@ -34,7 +36,7 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-type SettingsTab = "theme" | "language" | "shortcuts" | "profile";
+type SettingsTab = "sync" | "theme" | "language" | "shortcuts" | "profile";
 type ThemeCategory = "ui" | "editor" | "code" | "tables" | "typography" | "appearance";
 
 const appearanceToggles = [
@@ -89,6 +91,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
     applyLiveTheme,
   } = useEditor();
 
+  const desktopSync = useDesktopSync();
   const [activeTab, setActiveTab] = useState<SettingsTab>("language");
   const [includeHistory, setIncludeHistory] = useState(false);
   const [migration, setMigration] = useState<"idle" | "busy" | "done" | "missing" | "failed">("idle");
@@ -327,7 +330,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
   // Close on Escape key
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !document.querySelector("dialog.tc-sync[open]")) {
         handleClose();
       }
     };
@@ -493,6 +496,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
     },
   ];
 
+  if (import.meta.env.VITE_FILE_SYNC === "true") tabs.push({ key: "sync", label: t("fileSync.title"), icon: RefreshCw, desc: t("desktop.syncDesc") });
   if (window.api.importElectronProfile) {
     tabs.push({ key: "profile", label: t("settings.profile.title"), icon: Download, desc: t("settings.profile.desc") });
   }
@@ -598,7 +602,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
                     className={`flex items-center rounded-md transition-all border text-left text-[12.5px] font-medium ${
                       isActive
                         ? "bg-[var(--bg-base)] text-[var(--text-primary)] shadow-xs border-[var(--border-default)]"
-                        : "text-[var(--text-dim)] hover:text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] border-transparent"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] border-transparent"
                     }`}
                     style={{ padding: "8px 12px", gap: "10px" }}
                   >
@@ -1465,6 +1469,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
               )}
 
               {/* TAB: KEYBOARD SHORTCUTS */}
+              {activeTab === "sync" && (desktopSync?.settings ?? <p>{t("desktop.accounts")}</p>)}
               {activeTab === "shortcuts" && <ShortcutSettings />}
               {activeTab === "profile" && (
                 <div className="flex flex-col items-start gap-4 text-sm">

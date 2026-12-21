@@ -2,6 +2,8 @@ from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String, Text, func, text, UniqueConstraint
+from sqlalchemy import event
+from sqlalchemy.orm import Session, with_loader_criteria
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -38,6 +40,12 @@ class Article(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False, default="")
     access_state: Mapped[str] = mapped_column(String(20), nullable=False, default="private")
     published_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    delete_everywhere: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    published_title: Mapped[Optional[str]] = mapped_column(String(500))
+    published_content: Mapped[Optional[str]] = mapped_column(Text)
+    publication_updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    shared_tasks: Mapped[Optional[dict[str, bool]]] = mapped_column(JSON)
     download_roles: Mapped[list[str]] = mapped_column(JSON, nullable=False, server_default=text("'[\"co_author\", \"editor\"]'"))
     checkbox_mode: Mapped[str] = mapped_column(String(16), nullable=False, server_default="disabled")
     slug: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -57,6 +65,51 @@ class Article(Base):
     likes: Mapped[list["ArticleLike"]] = relationship(back_populates="article", lazy="selectin", cascade="all, delete-orphan")
     comments: Mapped[list["Comment"]] = relationship(back_populates="article", lazy="selectin", cascade="all, delete-orphan")
     images: Mapped[list["ArticleImage"]] = relationship(back_populates="article", lazy="selectin", cascade="all, delete-orphan")
+
+
+@event.listens_for(Session, "do_orm_execute")
+def exclude_trashed_articles(query):
+    # Apply to normal ORM reads, joins and relationship loads. Only explicit
+    # recovery and resource-retention queries should see deleted documents.
+    if query.is_select and not query.execution_options.get("include_trashed"):
+        query.statement = query.statement.options(with_loader_criteria(
+            Article, Article.deleted_at.is_(None), include_aliases=True,
+        ), with_loader_criteria(
+            Project, Project.deleted_at.is_(None), include_aliases=True,
+        ))
+
+
+class SyncPart(Base):
+    __tablename__ = "typeclub_sync_parts"
+    user_id: Mapped[int] = mapped_column(ForeignKey("typeclub_users.id", ondelete="CASCADE"), primary_key=True)
+    operation_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    position: Mapped[int] = mapped_column(Integer, primary_key=True)
+    content: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
+class SyncReceipt(Base):
+    """Keep the original outcome even after the corresponding article is deleted."""
+    __tablename__ = "typeclub_sync_receipts"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("typeclub_users.id", ondelete="CASCADE"), primary_key=True)
+    operation_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    article_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    revision: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class FileProposal(Base):
+    __tablename__ = "typeclub_file_proposals"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    article_id: Mapped[int] = mapped_column(ForeignKey("typeclub_articles.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("typeclub_users.id", ondelete="CASCADE"))
+    original: Mapped[str] = mapped_column(Text)
+    proposed: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(10), default="pending")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class ArticleImage(Base):
@@ -222,6 +275,13 @@ class AuthSession(Base):
     revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
 
 
+class SyncActivity(Base):
+    __tablename__ = "typeclub_sync_activity"
+    session_id: Mapped[str] = mapped_column(ForeignKey("typeclub_auth_sessions.id", ondelete="CASCADE"), primary_key=True)
+    last_sync: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    connections: Mapped[int] = mapped_column(Integer)
+
+
 class QRSession(Base):
     __tablename__ = "typeclub_qr_sessions"
 
@@ -240,6 +300,7 @@ class QRSession(Base):
 
 class Project(Base):
     __tablename__ = "typeclub_projects"
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
 
     id: Mapped[int] = mapped_column(primary_key=True)
     owner_id: Mapped[int] = mapped_column(ForeignKey("typeclub_users.id", ondelete="CASCADE"), index=True)
@@ -259,6 +320,7 @@ class ProjectLink(Base):
 
 class ProjectArticle(Base):
     __tablename__ = "typeclub_project_articles"
+    document_name: Mapped[Optional[str]] = mapped_column(String(255))
 
     article_id: Mapped[int] = mapped_column(ForeignKey("typeclub_articles.id", ondelete="CASCADE"), primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("typeclub_projects.id", ondelete="CASCADE"), index=True)
@@ -275,6 +337,14 @@ class ProjectMember(Base):
     permissions: Mapped[list[str]] = mapped_column(JSON, default=list)
     invited_by: Mapped[Optional[str]] = mapped_column(String(255))
     email_due_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class ProjectChatRead(Base):
+    __tablename__ = "typeclub_project_chat_reads"
+
+    project_id: Mapped[int] = mapped_column(ForeignKey("typeclub_projects.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("typeclub_users.id", ondelete="CASCADE"), primary_key=True)
+    message_id: Mapped[int]
 
 
 class ProjectMessage(Base):

@@ -7,15 +7,17 @@ from typing import Annotated, Literal, get_args
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, or_, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
 from app.config import settings as config
 from app.reader import attribute_local_notes
+from app.publication import capture, reader_title_sql
 from app.collab_reload import notify_collab_server_reload
 from app.replies import previews, reply_target
-from app.models import Notification, Article, CollaborationMember, Project, ProjectArticle, ProjectLink, ProjectMember, ProjectMessage, User
+from app.models import Notification, Article, CollaborationMember, Project, ProjectArticle, ProjectChatRead, ProjectLink, ProjectMember, ProjectMessage, User
 from app.routers.auth import check_scope, get_account_user, get_verified_user, get_optional_user
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
@@ -142,13 +144,45 @@ async def reconcile(db, project, article_id=None, user_id=None):
 
 
 @router.get("")
-async def projects(db: DB, user: ProjectReader):
+async def projects(db: DB, user: ProjectReader, tree: bool = False):
     items = await db.execute(select(Project.id, Project.name, Project.listed,
         (Project.owner_id == user.id).label("owner"), ProjectMember.accepted, ProjectMember.role,
         User.nickname).join(User, User.id == Project.owner_id).outerjoin(ProjectMember,
         (ProjectMember.project_id == Project.id) & (ProjectMember.user_id == user.id))
         .where((Project.owner_id == user.id) | (ProjectMember.user_id == user.id)).order_by(Project.name))
-    return items.mappings().all()
+    rows = items.mappings().all()
+    if not tree:
+        return rows
+    # Invitations expose only the project name and role until acceptance.
+    result = [dict(row) for row in rows]
+    joined = {row["id"]: row for row in result if row["owner"] or row["accepted"]}
+    if joined:
+        for pid, folders in await db.execute(select(Project.id, Project.folders).where(Project.id.in_(joined))):
+            joined[pid].update(folders=folders or [], articles=[])
+        documents = await db.execute(select(ProjectArticle.project_id, ProjectArticle.folder,
+            Article.id, Article.title, Article.slug, Article.author_id, Article.access_state,
+            Article.download_roles, Article.created_at, Article.updated_at,
+            User.nickname.label("author_nickname")).select_from(ProjectArticle)
+            .join(Article, Article.id == ProjectArticle.article_id).join(User, User.id == Article.author_id)
+            .where(ProjectArticle.project_id.in_(joined), Article.access_state != "blocked")
+            .order_by(Article.title))
+        grants = await db.execute(select(CollaborationMember.article_id, CollaborationMember.role)
+            .join(ProjectArticle, ProjectArticle.article_id == CollaborationMember.article_id)
+            .where(ProjectArticle.project_id.in_(joined), CollaborationMember.accepted,
+                   CollaborationMember.user_id == user.id))
+        roles: dict[int, set[str]] = {}
+        for aid, role in grants:
+            roles.setdefault(aid, set()).add(role)
+        for doc in documents.mappings():
+            item = dict(doc)
+            allowed = item.pop("download_roles")
+            own = item["author_id"] == user.id
+            assigned = roles.get(item["id"], set())
+            item["my_roles"] = ["author"] if own else sorted(assigned)
+            effective = "co_author" if "co_author" in assigned else "editor" if "editor" in assigned else None
+            item["can_download"] = own or bool(effective and effective in allowed)
+            joined[item["project_id"]]["articles"].append(item)
+    return result
 
 
 @router.post("")
@@ -169,14 +203,37 @@ async def available(db: DB, user: Account):
     return rows.mappings().all()
 
 
-async def contents(db, pid, public=False, include_links=False):
-    query = select(Article.id, Article.title, Article.slug, User.nickname, ProjectArticle.folder,
+async def contents(db, pid, public=False, include_links=False, uid=None):
+    title = reader_title_sql() if public else Article.title
+    query = select(Article.id, Article.author_id, title.label("title"), Article.slug, User.nickname, ProjectArticle.folder,
                    Article.access_state).join(User, User.id == Article.author_id).join(
         ProjectArticle, Article.id == ProjectArticle.article_id).where(
         ProjectArticle.project_id == pid, Article.access_state != "blocked")
     if public:
         query = query.where(Article.access_state.in_(["public", "link"] if include_links else ["public"]))
-    return (await db.execute(query.order_by(ProjectArticle.folder, Article.title))).mappings().all()
+    else:
+        query = query.add_columns(ProjectArticle.document_name, Article.updated_at)
+    if not public and uid and config.participant_sync_enabled:
+        query = query.add_columns(Article.download_roles)
+        grants = await db.execute(select(CollaborationMember.article_id, CollaborationMember.role)
+                                  .join(ProjectArticle, ProjectArticle.article_id == CollaborationMember.article_id)
+                                  .where(ProjectArticle.project_id == pid, CollaborationMember.accepted,
+                                         CollaborationMember.user_id == uid))
+        roles = {}
+        for aid, role in grants:
+            if roles.get(aid) != "co_author":
+                roles[aid] = role
+        rows = (await db.execute(query.order_by(ProjectArticle.folder, title))).mappings()
+        result = []
+        for row in rows:
+            item = dict(row)
+            allowed = item.pop("download_roles")
+            role = roles.get(item["id"])
+            if role in ("co_author", "editor") and role in allowed:
+                item["sync_role"] = role
+            result.append(item)
+        return result
+    return (await db.execute(query.order_by(ProjectArticle.folder, title))).mappings().all()
 
 
 @router.get("/{pid}/public")
@@ -248,7 +305,8 @@ async def detail(pid: int, db: DB, user: ProjectReader):
     if "invite" in permissions and getattr(user, "_api_key", None) is None:
         links = dict((await db.execute(select(ProjectLink.role, ProjectLink.token).where(ProjectLink.project_id == pid))).all())
     return {"name": project.name, "listed": project.listed, "include_links": project.include_links,
-            "folders": project.folders, "permissions": permissions, "links": links, "articles": await contents(db, pid),
+            "owner_nickname": await db.scalar(select(User.nickname).where(User.id == project.owner_id)),
+            "folders": project.folders, "permissions": permissions, "links": links, "articles": await contents(db, pid, uid=user.id),
             "members": members.mappings().all()}
 
 
@@ -331,15 +389,19 @@ async def settings(pid: int, aid: int, data: Metadata, db: DB, user: Account):
         ProjectArticle.project_id == pid, Article.id == aid, Article.access_state != "blocked").with_for_update(of=Article))
     if not article:
         raise HTTPException(404, "Article unavailable")
+    if article.author_id != user.id and article.access_state != data.access_state:
+        raise HTTPException(403, "Only the author can change article visibility")
     article.title = data.title
     if data.access_state == "public" and article.access_state != "public":
         article.published_at = datetime.now(timezone.utc)
     article.access_state = data.access_state
     updated = None
-    if data.access_state in ("link", "public"):
+    if article.author_id == user.id and data.access_state in ("link", "public"):
         content = attribute_local_notes(article.content, user.id, user.nickname)
         if content != article.content:
             article.content = updated = content
+        if article.published_content is None:
+            capture(article, article.title, article.content)
     await db.commit()
     if updated is not None:
         await notify_collab_server_reload(aid, updated)
@@ -476,6 +538,38 @@ async def revoke(pid: int, uid: int, db: DB, user: Account):
         CollaborationMember.user_id == uid, CollaborationMember.article_id.in_(
             select(ProjectArticle.article_id).where(ProjectArticle.project_id == pid))))
     await db.execute(delete(ProjectMember).where(ProjectMember.project_id == pid, ProjectMember.user_id == uid))
+    await db.commit()
+    return True
+
+
+@router.get("/chat/unread")
+async def unread_chats(db: DB, user: ChatReader):
+    rows = await db.execute(
+        select(ProjectMessage.project_id, func.max(ProjectMessage.id))
+        .join(Project, Project.id == ProjectMessage.project_id)
+        .outerjoin(ProjectMember, (ProjectMember.project_id == Project.id) & (ProjectMember.user_id == user.id))
+        .outerjoin(ProjectChatRead, (ProjectChatRead.project_id == Project.id) & (ProjectChatRead.user_id == user.id))
+        .where(
+            or_(Project.owner_id == user.id, ProjectMember.accepted),
+            ProjectMessage.user_id != user.id,
+            ProjectMessage.id > func.coalesce(ProjectChatRead.message_id, 0),
+        )
+        .group_by(ProjectMessage.project_id)
+    )
+    return dict(rows.tuples().all())
+
+
+@router.post("/{pid}/messages/{mid}/read")
+async def mark_chat_read(pid: int, mid: int, db: DB, user: Account):
+    await access(db, pid, user)
+    message = await db.get(ProjectMessage, mid)
+    if not message or message.project_id != pid:
+        raise HTTPException(404, "Message not found")
+    cursor = insert(ProjectChatRead).values(project_id=pid, user_id=user.id, message_id=mid)
+    await db.execute(cursor.on_conflict_do_update(
+        index_elements=[ProjectChatRead.project_id, ProjectChatRead.user_id],
+        set_={"message_id": func.greatest(ProjectChatRead.message_id, cursor.excluded.message_id)},
+    ))
     await db.commit()
     return True
 

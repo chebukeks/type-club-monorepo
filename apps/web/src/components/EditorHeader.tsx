@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Globe, RefreshCw, Menu, X, Cloud, Lightbulb, ChevronLeft } from "lucide-react";
 import { EditorMode } from "./MarkdownEditor";
 import RawModeWarningModal, { STORAGE_KEY_HIDE_RAW_WARNING } from "./RawModeWarningModal";
@@ -13,6 +13,8 @@ interface EditorHeaderProps {
   editorMode: EditorMode;
   setEditorMode: (m: EditorMode) => void;
   onPublish: () => void;
+  publicationLabel: string;
+  publicationStatus: string;
   isNew: boolean;
   articleId?: number | null;
   slug?: string;
@@ -32,6 +34,8 @@ export default function EditorHeader({
   editorMode,
   setEditorMode,
   onPublish,
+  publicationLabel,
+  publicationStatus,
   isNew,
   articleId,
   slug,
@@ -43,8 +47,16 @@ export default function EditorHeader({
   onToggleSuggestionMode,
 }: EditorHeaderProps) {
   const navigate = useNavigate();
+  const project = useLocation().state?.project;
   const { t } = useLanguage();
   const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 639px)')
+    const update = () => setMobile(media.matches)
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
+  const [mobile, setMobile] = useState(() => window.matchMedia('(max-width: 639px)').matches)
   const [showRawWarning, setShowRawWarning] = useState(false);
 
   useEffect(() => {
@@ -139,11 +151,13 @@ export default function EditorHeader({
 
       {isAuthor && (
         <button
+          title={publicationLabel + ' · ' + publicationStatus}
+          onPointerDown={e => e.preventDefault()}
           onClick={onPublish}
           className="text-xs px-3 py-1.5 rounded-md bg-blue-600 text-white hover:bg-blue-700 transition-colors shrink-0 flex items-center gap-1 font-medium shadow-sm"
         >
           <Globe size={14} />
-          <span className="hidden sm:inline">{t('editor.publish')}</span>
+          <span className="hidden sm:inline">{publicationLabel}</span>
         </button>
       )}
     </div>
@@ -160,7 +174,10 @@ export default function EditorHeader({
             : "opacity-100 scale-100 rotate-0 pointer-events-auto"
         }`}
         onClick={() => setMenuOpen(true)}
-        aria-label="Open menu"
+        aria-label={t('editor.openMenu')}
+        aria-expanded={menuOpen}
+        id="editor-menu-toggle"
+        tabIndex={menuOpen ? -1 : 0}
       >
         <Menu size={20} />
       </button>
@@ -176,6 +193,16 @@ export default function EditorHeader({
       />
 
       <header
+        onKeyDown={event => {
+          if (mobile && event.key === 'Escape') {
+            setMenuOpen(false)
+            document.getElementById('editor-menu-toggle')?.focus()
+          }
+        }}
+        ref={node => {
+          if (!node) return
+          node.inert = !menuOpen && mobile
+        }}
         className={`bg-white/95 dark:bg-gray-950/95 backdrop-blur-xl border-b border-gray-200/90 dark:border-gray-800/90
           fixed top-0 inset-x-0 z-50 rounded-b-2xl shadow-2xl
           transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]
@@ -193,6 +220,8 @@ export default function EditorHeader({
               onClick={() => {
                 if (guestNickname) {
                   navigate("/");
+                } else if (Number.isSafeInteger(project) && project > 0) {
+                  navigate('/my-articles?project=' + project, { replace: true });
                 } else if (articleId && authorNickname && slug) {
                   navigate(`/${authorNickname}/${slug}`);
                 } else {
@@ -236,7 +265,7 @@ export default function EditorHeader({
             type="button"
             className="sm:hidden p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-600 dark:text-gray-300 active:scale-90 transition-all duration-150 shrink-0 cursor-pointer"
             onClick={() => setMenuOpen(false)}
-            aria-label="Close menu"
+            aria-label={t('editor.closeMenu')}
           >
             <X
               size={20}
@@ -260,10 +289,10 @@ export default function EditorHeader({
                       handleModeChange(m.mode);
                       setMenuOpen(false);
                     }}
-                    className={`flex-1 py-1 text-[11px] font-medium rounded transition-all text-center ${
+                    className={`flex-1 min-h-11 py-1 text-xs font-medium rounded transition-all text-center ${
                       editorMode === m.mode
                         ? "bg-white dark:bg-gray-700 text-gray-900 dark:text-gray-100 shadow-xs"
-                        : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+                        : "text-gray-700 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-200"
                     }`}
                   >
                     {m.label}
@@ -274,12 +303,12 @@ export default function EditorHeader({
           )}
 
           {/* Row 2: Advisor, Synced, Publish all in ONE compact row */}
-          <div className="flex items-center gap-1.5 w-full">
+          <div className="grid grid-cols-2 gap-2 w-full">
             {/* Advisor Toggle / Badge */}
             {editorMode === "seamless" && (
               userRole === "editor" ? (
                 <div
-                  className="flex-1 min-w-0 h-7.5 px-2 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 text-[11px] font-medium border border-amber-200 dark:border-amber-800 flex items-center justify-center gap-1.5 shrink-0 cursor-default"
+                  className="flex-1 min-w-0 min-h-11 px-2 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 text-xs font-medium border border-amber-200 dark:border-amber-800 flex items-center justify-center gap-1.5 shrink-0 cursor-default"
                   title={t('titlebar.advisorBadgeTitle')}
                 >
                   <Lightbulb size={13} className="shrink-0 text-amber-500" />
@@ -289,7 +318,7 @@ export default function EditorHeader({
                 <button
                   type="button"
                   onClick={() => onToggleSuggestionMode?.(!suggestionModeActive)}
-                  className={`flex-1 min-w-0 h-7.5 px-2 rounded-lg text-[11px] font-medium transition-all flex items-center justify-center gap-1.5 ${
+                  className={`flex-1 min-w-0 min-h-11 px-2 rounded-lg text-xs font-medium transition-all flex items-center justify-center gap-1.5 ${
                     suggestionModeActive
                       ? "bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800 shadow-xs"
                       : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-700 border border-transparent"
@@ -305,7 +334,7 @@ export default function EditorHeader({
             {/* Synced Status */}
             {collabActive && (
               <div
-                className={`flex-1 min-w-0 h-7.5 px-2 rounded-lg flex items-center justify-center gap-1.5 text-[11px] font-medium border ${
+                className={`flex-1 min-w-0 min-h-11 px-2 rounded-lg flex items-center justify-center gap-1.5 text-xs font-medium border ${
                   collabSynced
                     ? "bg-green-50 dark:bg-green-950/40 text-green-700 dark:text-green-400 border-green-200 dark:border-green-900/50"
                     : "bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-900/50"
@@ -322,14 +351,15 @@ export default function EditorHeader({
               <button
                 type="button"
                 onClick={() => {
+                  document.getElementById('editor-menu-toggle')?.focus();
                   onPublish();
                   setMenuOpen(false);
                 }}
-                className="flex-1 min-w-0 h-7.5 px-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium text-[11px] flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer"
-                title={t('editor.publish')}
+                className="flex-1 min-w-0 col-span-2 min-h-11 px-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium text-xs flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+                title={publicationLabel + " · " + publicationStatus}
               >
                 <Globe size={13} className="shrink-0" />
-                <span className="truncate">{t('editor.publish')}</span>
+                <span>{publicationLabel}</span>
               </button>
             )}
           </div>

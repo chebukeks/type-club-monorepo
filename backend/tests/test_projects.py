@@ -281,14 +281,23 @@ class Projects(unittest.IsolatedAsyncioTestCase):
         db, owner, member = self.db, self.owner, self.member
         note = '<span class="suggestion-note" data-sug-author-id="0" data-sug-author-name="Советчик" data-note-text="text"></span>'
         named = '<span class="suggestion-note" data-sug-author-id="0" data-sug-author-name="AI" data-note-text="other"></span>'
-        expected = note.replace('id="0"', f'id="{member.id}"').replace("Советчик", "member") + named
+        expected = note.replace('id="0"', f'id="{owner.id}"').replace("Советчик", "owner") + named
         aid = (await p.draft(self.pid, p.Draft(title="Local", content=note + named), db, owner))["id"]
         await p.invite(self.pid, p.Invitation(nickname="member", role="editor"), db, owner)
         await p.accept(self.pid, db, member)
         await p.update_member(self.pid, member.id, p.Membership(role="editor", permissions={"manage_articles"}), db, owner)
         with patch.object(p, "notify_collab_server_reload") as reload:
-            await p.settings(self.pid, aid, p.Metadata(title="Local", access_state="public"), db, member)
+            for visibility in ("link", "public"):
+                with self.assertRaises(HTTPException) as denied:
+                    await p.settings(self.pid, aid, p.Metadata(title="Rejected", access_state=visibility), db, member)
+                self.assertEqual(denied.exception.status_code, 403)
+            reload.assert_not_awaited()
+            self.assertEqual((await db.get(Article, aid)).title, "Local")
+            await p.settings(self.pid, aid, p.Metadata(title="Local", access_state="public"), db, owner)
             reload.assert_awaited_once_with(aid, expected)
+            with self.assertRaises(HTTPException) as denied:
+                await p.settings(self.pid, aid, p.Metadata(title="Local", access_state="private"), db, member)
+            self.assertEqual(denied.exception.status_code, 403)
         self.assertEqual((await articles.get_article(aid, owner, db)).content, expected)
         self.assertEqual((await articles.get_article(aid, None, db)).content, "")
 
@@ -300,6 +309,177 @@ class Projects(unittest.IsolatedAsyncioTestCase):
             saved = await update_article(1, ArticleUpdateRequest(access_state="link"), owner, db)
             self.assertIn(f'data-sug-author-id="{owner.id}" data-sug-author-name="owner"', saved.content)
             reload.assert_awaited_once_with(1, saved.content)
+
+    async def test_migration_idempotent_and_private_articles_stay_private(self):
+        from app.publication import backfill_publications
+        db = self.db
+        blocked = Article(author_id=self.owner.id, title="blocked", slug="blocked", access_state="blocked")
+        db.add(blocked)
+        await db.commit()
+        await db.execute(backfill_publications())
+        await db.commit()
+        for aid in (1, blocked.id):
+            self.assertIsNone((await db.get(Article, aid)).published_title)
+        for aid in (2, 3):
+            item = await db.get(Article, aid)
+            self.assertEqual(item.published_title, item.title)
+            self.assertEqual(item.published_content, "")
+            item.title = "unreviewed"
+            item.content = "unreviewed"
+        await db.commit()
+        await db.execute(backfill_publications())
+        await db.commit()
+        for aid in (2, 3):
+            item = await articles.get_article(aid, None, db)
+            self.assertEqual(item.content, "")
+            self.assertNotEqual(item.title, "unreviewed")
+
+    async def test_relative_link_never_reveals_private_target_or_draft_title(self):
+        source = (await p.draft(self.pid, p.Draft(title="A", folder="Docs", content="[B](../B.md#top)"),
+                                self.db, self.owner))["id"]
+        target = (await p.draft(self.pid, p.Draft(title="B", content="draft"), self.db, self.owner))["id"]
+        await update_article(source, ArticleUpdateRequest(access_state="public"), self.owner, self.db)
+        async def resolve(user=None):
+            return await articles.resolve_relative(source, "../B.md#top", bool(user), user, self.db)
+        with self.assertRaises(HTTPException):
+            await resolve()
+        self.assertEqual((await resolve(self.owner))["path"], f"/editor/{target}")
+        published = await update_article(target, ArticleUpdateRequest(access_state="link"), self.owner, self.db)
+        await update_article(target, ArticleUpdateRequest(title="Secret"), self.owner, self.db)
+        self.assertEqual((await resolve())["path"], "/owner/" + published.slug)
+
+    async def test_batch_checks_current_author_membership_placement_and_access(self):
+        from app.schemas import PublicationSnapshot
+        aid = (await p.draft(self.pid, p.Draft(title="Review", content="draft"), self.db, self.owner))["id"]
+        request = ArticleUpdateRequest(publication_project=self.pid, expected_access="private",
+            publish_snapshot=PublicationSnapshot(title="Review", content="approved"), access_state="link")
+        for request_user, candidate in [
+            (self.member, request),
+            (self.owner, request.model_copy(update={"publication_project": self.pid + 1})),
+            (self.owner, request.model_copy(update={"expected_access": "link"})),
+        ]:
+            with self.assertRaises(HTTPException):
+                await update_article(aid, candidate, request_user, self.db)
+        result = await update_article(aid, request, self.owner, self.db)
+        self.assertEqual((result.access_state, result.content), ("link", "draft"))
+        self.assertEqual((await articles.get_article(aid, None, self.db)).content, "approved")
+
+    async def test_project_trash_revokes_grants_and_returns_with_private_listing(self):
+        from app.routers import trash
+        aid = (await p.draft(self.pid, p.Draft(title="Page", folder="Docs", content="draft"),
+                             self.db, self.owner))["id"]
+        await p.create_folder(self.pid, p.Placement(folder="Empty"), self.db, self.owner)
+        member = ProjectMember(project_id=self.pid, user_id=self.member.id, accepted=True, role="co_author")
+        self.db.add(member)
+        project = await p.access(self.db, self.pid, self.owner)
+        project.listed = True
+        await p.reconcile(self.db, project)
+        await self.db.commit()
+        with self.assertRaises(HTTPException):
+            await trash.remove_project(self.pid, self.member, self.db)
+        await trash.remove_project(self.pid, self.owner, self.db)
+        self.db.session.expunge_all()
+        self.assertEqual(await trash.list_projects(self.member, self.db), [])
+        self.assertEqual((await trash.list_projects(self.owner, self.db))[0]["id"], self.pid)
+        with self.assertRaises(HTTPException):
+            await p.detail(self.pid, self.db, self.member)
+        self.assertIsNone(await self.db.scalar(select(CollaborationMember).where(CollaborationMember.article_id == aid)))
+        self.assertEqual((await self.db.get(Article, aid)).content, "draft")
+        await trash.restore_project(self.pid, self.owner, self.db)
+        data = await p.detail(self.pid, self.db, self.member)
+        self.assertFalse(data["listed"])
+        self.assertIn("Empty", data["folders"])
+        self.assertEqual(data["articles"][0]["id"], aid)
+        self.assertEqual(data["articles"][0]["access_state"], "private")
+
+    async def test_trash_is_scoped_preserves_editions_and_expires(self):
+        from app.routers import trash
+        from datetime import timedelta
+        created = await articles.create_article(ArticleCreateRequest(
+            title="Before", slug="before", access_state="public", content="Original"), self.owner, self.db)
+        aid = created.id
+        await articles.delete_article(aid, self.owner, self.db)
+        self.db.session.expunge_all()
+        self.assertIsNone(await self.db.get(Article, aid))
+        self.assertEqual(await trash.list_trash(self.member, self.db), [])
+        with self.assertRaises(HTTPException):
+            await trash.restore(aid, self.member, self.db)
+        await trash.restore(aid, self.owner, self.db)
+        restored = await self.db.get(Article, aid)
+        self.assertEqual((restored.access_state, restored.published_content), ("private", "Original"))
+        await articles.delete_article(aid, self.owner, self.db)
+        restored.deleted_at = trash.cutoff() - timedelta(seconds=1)
+        await self.db.commit()
+        with self.assertRaises(HTTPException):
+            await trash.restore(aid, self.owner, self.db)
+        await trash.purge_expired(self.db)
+        self.assertIsNone(await self.db.scalar(select(Article).where(
+            Article.id == aid).execution_options(include_trashed=True)))
+
+    async def test_reviewed_snapshot_preserves_concurrent_changes(self):
+        from app.schemas import SyncStateRequest, PublicationSnapshot
+        db, owner = self.db, self.owner
+        created = await articles.create_article(ArticleCreateRequest(
+            title="Reviewed", slug="reviewed", access_state="public", content="Original",
+            publication=PublicationOptions(download_roles=["reader"], checkbox_mode="disabled")), owner, db)
+        aid = created.id
+        self.assertEqual(created.publication_status, "published")
+        await articles.sync_state(aid, SyncStateRequest(content="Later edit"), None, db)
+        updated = await update_article(aid, ArticleUpdateRequest(title="New draft"), owner, db)
+        self.assertEqual(updated.publication_status, "changed")
+        self.assertEqual((await articles.get_article(aid, None, db)).content, "Original")
+        self.assertEqual((await articles.get_article_by_path("owner", "reviewed", owner, db)).title, "Reviewed")
+        self.assertEqual((await articles.download_article(aid, None, db))["content"], "Original")
+        self.assertFalse(await articles.list_articles(Response(), 1, 20, "New draft", None, None, db))
+        snapshot = PublicationSnapshot(title="Approved", content="Second version")
+        with patch.object(articles.settings, "publication_updates_enabled", False):
+            with self.assertRaises(HTTPException) as denied:
+                await update_article(aid, ArticleUpdateRequest(publish_snapshot=snapshot), owner, db)
+            self.assertEqual(denied.exception.status_code, 503)
+            self.assertEqual((await articles.get_article(aid, None, db)).content, "Original")
+        updated = await update_article(aid, ArticleUpdateRequest(publish_snapshot=snapshot), owner, db)
+        self.assertEqual((updated.title, updated.content), ("New draft", "Later edit"))
+        self.assertEqual(updated.publication_status, "changed")
+        reader = await articles.get_article(aid, None, db)
+        self.assertEqual((reader.title, reader.content), ("Approved", "Second version"))
+        self.assertIsNone(reader.publication_status)
+        hidden = await update_article(aid, ArticleUpdateRequest(access_state="private"), owner, db)
+        self.assertEqual(hidden.publication_status, "withdrawn")
+        with self.assertRaises(HTTPException):
+            await articles.get_article(aid, None, db)
+
+    async def test_unaccepted_changes_are_filtered_from_publications(self):
+        from app.reader import reader_markdown
+        source = ('one <span class="suggestion-insert"><span class="other">new</span></span>'
+                  '<span class="suggestion-delete">old</span> two')
+        self.assertEqual(reader_markdown(source), "one old two")
+        self.assertEqual(reader_markdown('plain <span class="other">text</span>'),
+                         'plain <span class="other">text</span>')
+
+    async def test_shared_task_survives_reordering_without_mutating_the_draft(self):
+        from app.schemas import TaskStateRequest, PublicationSnapshot
+        from app.publication import capture
+        db, owner = self.db, self.owner
+        item = await db.get(Article, 3)
+        item.checkbox_mode = "document"
+        item.content = "Independent draft"
+        capture(item, "Tasks", "- [ ] One\n- [ ] Two")
+        await db.commit()
+        ids = {"3:1:0", "3:2:0"}
+        with patch.object(articles, "task_ids", return_value=ids):
+            await articles.update_task_state(3, TaskStateRequest(task_id="3:1:0", checked=True), owner, db)
+            with self.assertRaises(HTTPException) as stale:
+                await articles.update_task_state(3, TaskStateRequest(task_id="3:5:0", checked=True), owner, db)
+            self.assertEqual(stale.exception.status_code, 409)
+        with patch("app.publication.task_ids", return_value=ids):
+            await update_article(3, ArticleUpdateRequest(publish_snapshot=PublicationSnapshot(
+                title="Tasks", content="- [ ] Two\n- [ ] One")), owner, db)
+        self.assertEqual((await articles.get_article(3, None, db)).shared_tasks, {"3:1:0": True})
+        self.assertEqual(item.content, "Independent draft")
+        with patch("app.publication.task_ids", side_effect=[ids, {"3:2:0"}]):
+            await update_article(3, ArticleUpdateRequest(publish_snapshot=PublicationSnapshot(
+                title="Tasks", content="- [ ] Two")), owner, db)
+        self.assertEqual(item.shared_tasks, {})
 
     async def test_release_date(self):
         async def patch(**changes):

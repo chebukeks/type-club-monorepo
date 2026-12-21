@@ -1,12 +1,14 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod api;
+mod background;
 mod exchange;
 mod files;
 mod history;
 mod media;
 mod placement;
 mod printing;
+mod project_sync;
 mod profile;
 mod shell;
 mod spelling;
@@ -35,6 +37,8 @@ struct Document {
     file_path: PathBuf,
     file_name: String,
     content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    encoded: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -55,10 +59,19 @@ async fn open_file(state: Session<'_>) -> Response<Option<Document>> {
     let path = selection.path();
     access(&state, |ws| {
         ws.select_file(path)?;
+        let bytes = std::fs::read(ws.document(path)?)?;
+        let (content, encoded) = match String::from_utf8(bytes) {
+            Ok(text) => (text, None),
+            Err(error) => {
+                use base64::{Engine, engine::general_purpose::STANDARD};
+                (String::new(), Some(STANDARD.encode(error.as_bytes())))
+            }
+        };
         Ok(Some(Document {
             file_path: path.into(),
             file_name: selection.file_name(),
-            content: ws.read(path)?,
+            content,
+            encoded,
         }))
     })
 }
@@ -79,6 +92,7 @@ async fn save_as(
     state: Session<'_>,
     content: String,
     default_name: PathBuf,
+    create_new: Option<bool>,
 ) -> Response<Option<Saved>> {
     let name = default_name
         .file_name()
@@ -96,7 +110,11 @@ async fn save_as(
     let path = selection.path();
     access(&state, |ws| {
         ws.select_file(path)?;
-        ws.write(path, &content, None)?;
+        if create_new.unwrap_or(false) {
+            ws.create_copy(path, &content)?;
+        } else {
+            ws.write(path, &content, None)?;
+        }
         Ok(Some(Saved {
             file_path: path.into(),
         }))
@@ -186,6 +204,26 @@ fn startup_files(state: Session<'_>) -> Response<Vec<PathBuf>> {
         ws.started = true;
         Ok(std::mem::take(&mut ws.startup))
     })
+}
+
+#[tauri::command]
+async fn trash_sync_copy(
+    state: Session<'_>,
+    file_path: PathBuf,
+    expected_content: String,
+) -> Response<()> {
+    let target = access(&state, |ws| ws.document(&file_path))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let current = files::resolved(&file_path).map_err(|e| e.to_string())?;
+        if current != target
+            || std::fs::read_to_string(&current).map_err(|e| e.to_string())? != expected_content
+        {
+            return Err("File changed".to_owned());
+        }
+        trash::delete(dunce::simplified(&target)).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -352,6 +390,7 @@ fn open_documents(app: &tauri::AppHandle, paths: &[PathBuf]) {
         {
             let _ = window.emit_to("main", "open-markdown", files);
         }
+        background::restore(&window);
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
@@ -430,7 +469,7 @@ fn main() {
             // Keep the window accessible even if the renderer fails before React mounts.
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(4));
-                if matches!(main.is_visible(), Ok(false)) {
+                if matches!(main.is_visible(), Ok(false)) && main.app_handle().tray_by_id("sync").is_none() {
                     let _ = main.show();
                 }
             });
@@ -464,7 +503,14 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             api::api_request,
+            background::sync_conditions,
+            background::sync_tray,
+            background::sync_startup,
             open_file,
+            project_sync::sync_sizes,
+            project_sync::sync_root,
+            project_sync::sync_create,
+            history::sync_grant,
             history::get_history,
             profile::import_electron_profile,
             history::set_history,
@@ -478,8 +524,10 @@ fn main() {
             printing::export_pdf,
             printing::print_ready,
             printing::print_source,
+            media::read_sync_image,
             media::read_image,
             media::save_image,
+            trash_sync_copy,
             trash_item,
             drag_file,
             watch_workspace,

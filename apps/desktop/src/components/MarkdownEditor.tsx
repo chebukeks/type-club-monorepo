@@ -1,5 +1,6 @@
 import { selectionDrag } from '../selectionDrag'
-import { ContextPopup, clearInlineAction } from '@type-club/editor'
+import { ContextPopup, clearInlineAction, isMarkdownFile } from '@type-club/editor'
+import { rawDocument } from '../utils/rawDocument'
 import { createEmptyTable, listAndQuoteActions, editorShortcutCommands } from '@type-club/editor'
 import { runShortcut, useShortcuts } from '../context/ShortcutContext'
 import { eventShortcut, formatBinding, getBinding, shortcuts, type ShortcutId } from '../utils/shortcuts'
@@ -19,9 +20,12 @@ import { ChangeImageSourceModal } from './ChangeImageSourceModal'
 import { useEditor } from '../context/EditorContext'
 import { useAuth } from '../context/AuthContext'
 import { config } from '../config'
+import { useOffline } from '../utils/offlineMode'
+import { diskFormat } from '../utils/fileExchange'
+import { useLiveFile } from '../hooks/useLiveFile'
 import { useCollaboration } from '../hooks/useCollaboration'
 import { ChevronRight } from 'lucide-react'
-import { articlesApi } from '../api'
+import { api, articlesApi } from '../api'
 import { SearchBar, RawSearchBar, searchPlugin } from './SearchBar'
 import { AddNoteModal } from './AddNoteModal'
 import TableOfContents from './TableOfContents'
@@ -29,7 +33,11 @@ import { StatsToast } from './StatsToast'
 import type { SuggestionItem, PasteImageFilesDetail } from '@type-club/editor'
 
 import { Monitor, Type, FileText } from 'lucide-react'
+import { syncStore } from '../utils/syncStore'
+import { assetsFolder } from '../utils/syncImages'
 import { resolveDesktopImageSrc, resolveDocumentImageSrc } from '../utils/fileUtils'
+import { resolveCached } from '../utils/syncCache'
+import { uploadPath } from '../utils/syncImages'
 import { observeRuledPaper } from '../utils/notebookRuling'
 
 function imageBlobToDataUrl(blob: Blob): Promise<string> {
@@ -103,40 +111,8 @@ export function MarkdownEditor() {
     return () => observer.disconnect()
   }, [])
 
-  // Raw mode: data URI placeholders
-  const [rawContent, setRawContent] = useState<string | null>(null)
-  const rawImageMapRef = useRef<Map<string, string>>(new Map())
-  const rawSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const rawTabIdRef = useRef<string | null>(null)
 
-  const flushRawContentRef = useRef<(() => void) | null>(null)
-  flushRawContentRef.current = () => {
-    if (rawSyncTimerRef.current) { clearTimeout(rawSyncTimerRef.current); rawSyncTimerRef.current = null }
-    if (rawContent === null || !rawTabIdRef.current) return
-    let restored = rawContent
-    for (const [placeholder, original] of rawImageMapRef.current) {
-      restored = restored.split(placeholder).join(original)
-    }
-    dispatch({ type: 'UPDATE_CONTENT', payload: { tabId: rawTabIdRef.current, content: restored } })
-  }
-
-  const prevTabIdRef = useRef(state.activeTabId)
-  const prevEditorModeRef = useRef(state.editorMode)
-  useEffect(() => {
-    const tabChanged = prevTabIdRef.current !== state.activeTabId
-    const modeChanged = prevEditorModeRef.current !== state.editorMode
-    prevTabIdRef.current = state.activeTabId
-    prevEditorModeRef.current = state.editorMode
-
-    if (tabChanged || modeChanged) {
-      flushRawContentRef.current?.()
-      setRawContent(null)
-      rawImageMapRef.current = new Map()
-      rawTabIdRef.current = null
-    }
-  }, [state.activeTabId, state.editorMode])
-
-  const { user } = useAuth()
+  const { user, localAccount } = useAuth()
   const activeTab = state.tabs.find((t) => t.id === state.activeTabId)
   const content = activeTab?.content || ''
   const articleId = activeTab?.articleId ?? null
@@ -166,11 +142,13 @@ export function MarkdownEditor() {
     editorView.focus()
   }, [editorView, user, t])
 
-  const collab = useCollaboration(articleId, user, userRole)
+  const onlineRoom = useCollaboration(articleId, user, userRole)
+  const live = useLiveFile(activeTab, user, import.meta.env.VITE_FILE_SYNC === 'true' && state.editorMode === 'seamless')
+  const collab = live ?? onlineRoom
   const suggestionModeActive = articleId != null && (activeTab?.suggestionMode ?? false)
 
   useEffect(() => {
-    if (articleId != null) {
+    if (articleId != null || live) {
       dispatch({ type: 'SET_COLLAB_STATUS', payload: { status: collab.status } })
     } else {
       dispatch({ type: 'SET_COLLAB_STATUS', payload: { status: 'idle' } })
@@ -200,7 +178,8 @@ export function MarkdownEditor() {
     pos: number
   } | null>(null)
 
-  const isReadOnly = state.editorMode === 'preview' || (articleId != null && userRole == null)
+  const offline = useOffline()
+  const isReadOnly = state.editorMode === 'preview' || (articleId != null && (offline || userRole == null))
 
   useEffect(() => {
     const handleCodeBlockLang = (e: Event) => {
@@ -262,13 +241,16 @@ export function MarkdownEditor() {
   const isLocalFile = Boolean(localDocumentPath)
   const resolveImageSrc = useMemo(() => localDocumentPath
     ? (src: string) => {
+        if (localAccount && import.meta.env.VITE_FILE_SYNC === 'true' && uploadPath(src, config.siteUrl))
+          return resolveCached(localAccount, localDocumentPath, src)
+        if (src.startsWith('/uploads/')) return new URL(src, config.siteUrl).href
         if (window.api.localImageUrl) {
           const url = resolveDocumentImageSrc(src, localDocumentPath)
           return url.startsWith('file:') ? window.api.localImageUrl(url) : url
         }
         return resolveDesktopImageSrc(src, localDocumentPath, window.location.protocol)
       }
-    : undefined, [localDocumentPath])
+    : undefined, [localDocumentPath, localAccount])
 
   const handleCopyImage = async (src: string) => {
     try {
@@ -412,6 +394,23 @@ export function MarkdownEditor() {
 
     // Локальный файл без коллаборации: встраиваем как data: URI
     const dataUri = await imageBlobToDataUrl(file)
+    if (import.meta.env.VITE_FILE_SYNC === 'true' && localAccount && localDocumentPath &&
+        /^image\/(png|gif|jpeg|webp)$/.test(file.type)) {
+      try {
+        const links = await syncStore.list(localAccount)
+        if (links.some(link => link.path === localDocumentPath)) {
+          const filename = 'image-' + crypto.randomUUID() + '.' + file.type.split('/')[1]
+          const saved = await window.api.saveLocalImage(localDocumentPath, filename, dataUri.split(',')[1], assetsFolder())
+          if (saved && !editorView.isDestroyed) {
+            insertImageNode(editorView, saved, alt)
+            return
+          }
+        }
+      } catch {
+        alert(t('image.contextMenu.saveFailed'))
+        return
+      }
+    }
     insertImageNode(editorView, dataUri, alt)
   }
 
@@ -489,17 +488,6 @@ export function MarkdownEditor() {
     }
   }
 
-  const replaceDataUris = useCallback((md: string): string => {
-    const map = new Map<string, string>()
-    let idx = 0
-    const replaced = md.replace(/data:image\/[a-zA-Z+]+;base64,[A-Za-z0-9+/=\s]+/g, (match) => {
-      const placeholder = `__IMG_${idx++}__`
-      map.set(placeholder, match.trim())
-      return placeholder
-    })
-    rawImageMapRef.current = map
-    return replaced
-  }, [])
 
   useEffect(() => {
     injectEditorStyles()
@@ -590,50 +578,24 @@ export function MarkdownEditor() {
       }
       return
     }
-    dispatch({ type: 'UPDATE_CONTENT', payload: { tabId: activeTabId, content: md } })
-  }, [activeTabId, dispatch, state.language])
-
+    dispatch({ type: 'UPDATE_CONTENT', payload: { tabId: activeTabId,
+      content: live && activeTab?.diskContent != null ? diskFormat(activeTab.diskContent, md) : md } })
+  }, [activeTabId, dispatch, state.language, !!live, activeTab?.diskContent])
   useEffect(() => {
-    if (state.editorMode === 'raw' && activeTabId) {
-      if (rawTabIdRef.current !== activeTabId || rawContent === null) {
-        rawTabIdRef.current = activeTabId
-        const replaced = replaceDataUris(content)
-        setRawContent(replaced)
-      }
+    if (!live || !activeTab) return
+    const receive = (event: Event) => {
+      const { path, content } = (event as CustomEvent).detail
+      if (path === activeTab.filePath) handleChange(content)
     }
-  }, [state.editorMode, activeTabId, content, replaceDataUris, rawContent])
+    window.addEventListener('file-live-content', receive)
+    return () => window.removeEventListener('file-live-content', receive)
+  }, [!!live, activeTab?.filePath, handleChange])
 
+  const raw = useMemo(() => state.editorMode === 'raw' && articleId == null
+    ? rawDocument(content) : null, [state.editorMode, articleId, content])
   const handleRawChange = useCallback((text: string) => {
-    setRawContent(text)
-    if (!activeTabId) {
-      if (text.length > 0) {
-        dispatch({
-          type: 'CREATE_DRAFT_TAB',
-          payload: {
-            content: text,
-            fileName: state.language === 'ru' ? 'Без названия' : 'Untitled',
-          },
-        })
-      }
-      return
-    }
-    rawTabIdRef.current = activeTabId
-    if (rawSyncTimerRef.current) clearTimeout(rawSyncTimerRef.current)
-    rawSyncTimerRef.current = setTimeout(() => {
-      flushRawContentRef.current?.()
-    }, 1500)
-  }, [activeTabId, dispatch, state.language])
-
-  // --- Immediate sync for save/export ---
-  useEffect(() => {
-    const handleFlushSync = () => {
-      if (state.editorMode === 'raw') {
-        flushRawContentRef.current?.()
-      }
-    }
-    window.addEventListener('editor-flush-sync', handleFlushSync)
-    return () => window.removeEventListener('editor-flush-sync', handleFlushSync)
-  }, [state.editorMode])
+    handleChange(raw ? raw.restore(text) : text)
+  }, [raw, handleChange])
 
   // ── Typewriter plugin ──
   const isTypewriterModeRef = useRef(state.typewriterMode)
@@ -773,16 +735,35 @@ export function MarkdownEditor() {
   useEffect(() => {
     const handler = async (e: Event) => {
       const { href } = (e as CustomEvent<{ href: string }>).detail
+      const [relative, hash] = href.split('#', 2)
+      if (articleId) {
+        try {
+          const result = await api.get<{ path: string }>('/articles/' + articleId + '/relative?working=true&href=' + encodeURIComponent(href))
+          const url = new URL(result.path, config.siteUrl)
+          if (hash) url.hash = hash
+          if (url.origin === new URL(config.siteUrl).origin) window.api.openExternal(url.href)
+        } catch { window.alert(t('projectSync.linkError')) }
+        return
+      }
       const currentFilePath = activeTab?.filePath
       if (!currentFilePath) return
 
       const dir = window.api?.dirname(currentFilePath)
       if (!dir) return
 
-      const resolved = window.api?.resolvePath(dir, href)
+      let decoded: string
+      try { decoded = decodeURIComponent(relative) } catch { return }
+      const resolved = window.api?.resolvePath(dir, decoded)
       if (!resolved) return
 
-      if (resolved.toLowerCase().endsWith('.md')) {
+      if (isMarkdownFile(resolved)) {
+        if (hash) {
+          const anchor = () => {
+            try { document.getElementById(decodeURIComponent(hash))?.scrollIntoView() } catch {}
+          }
+          window.addEventListener('editor-mode-ready', anchor, { once: true })
+          window.setTimeout(() => window.removeEventListener('editor-mode-ready', anchor), 3000)
+        }
         const existingTab = state.tabs.find(t => t.filePath === resolved)
         if (existingTab) {
           dispatch({ type: 'SET_ACTIVE_TAB', payload: { tabId: existingTab.id } })
@@ -1363,24 +1344,26 @@ export function MarkdownEditor() {
       {state.editorMode === 'raw' && showSearch && rawTextarea && activeTab && (
         <RawSearchBar
           textarea={rawTextarea}
-          content={rawContent ?? content}
+          content={raw?.text ?? content}
           onMatchChange={setRawSearchMatch}
           onClose={() => setShowSearch(false)}
         />
       )}
 
       <DesktopEditor
+        key={localAccount ?? 'guest'}
         tab={activeTab}
         tabs={state.tabs}
-        content={state.editorMode === 'raw' ? (rawContent ?? content) : content}
+        content={raw?.text ?? content}
         editorMode={state.editorMode}
+        sharedTasks={activeTab?.edition?.shared_tasks}
         onChange={state.editorMode === 'raw' ? handleRawChange : handleChange}
         useDefaultCommandShortcuts={false}
         textZoom={state.textZoom}
         documentZoom={state.documentZoom}
         readOnly={isReadOnly}
-        collaboration={articleId != null ? (collab.config ?? undefined) : undefined}
-        userRole={articleId != null ? userRole : null}
+        collaboration={collab.config ?? undefined}
+        userRole={live ? live.role : articleId != null ? userRole : null}
         userId={user?.id}
         userNickname={user?.nickname || ''}
         suggestionModeActive={isSuggestionActive}

@@ -1,0 +1,65 @@
+.article-card:has(.article-cover) {
+  position: relative;
+  isolation: isolate;
+}
+
+.article-cover {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.article-cover img {
+  visibility: hidden;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(1.16);
+  filter: blur(5px);
+  opacity: 0.3;
+}
+
+.dark .article-cover img {
+  filter: blur(5px) brightness(0.35);
+  opacity: 1;
+}
+
+.article-cover img[data-loaded] {
+  visibility: visible;
+}
+
+.article-card:has(.article-cover img[data-loaded]) {
+  --article-cover-text: #000;
+  --article-cover-hover-text: #1e3a8a;
+  --article-cover-control-bg: rgb(255 255 255 / 45%);
+  --article-cover-control-hover-bg: rgb(255 255 255 / 75%);
+  background-color: #fff;
+  color: var(--article-cover-text);
+}
+
+.dark .article-card:has(.article-cover img[data-loaded]) {
+  --article-cover-text: #fff;
+  --article-cover-hover-text: #bfdbfe;
+  --article-cover-control-bg: rgb(0 0 0 / 35%);
+  --article-cover-control-hover-bg: rgb(0 0 0 / 60%);
+  background-color: #111827;
+}
+
+.article-card:has(.article-cover img[data-loaded]):is(:hover, :focus-within) {
+  --article-cover-text: var(--article-cover-hover-text);
+}
+
+.article-card:has(.article-cover img[data-loaded]) :is(.article-cover-text, .article-cover-control) {
+  color: var(--article-cover-text);
+}
+
+.article-card:has(.article-cover img[data-loaded]) .article-cover-control {
+  background-color: var(--article-cover-control-bg);
+}
+
+.article-card:has(.article-cover img[data-loaded]) .article-cover-control:is(:hover, :focus-visible) {
+  background-color: var(--article-cover-control-hover-bg);
+}

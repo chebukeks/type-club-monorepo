@@ -86,3 +86,94 @@
 .tc-download-row button[aria-checked=true] span::after { transform: translateX(12px); }
 .tc-download-row p { width: 100%; font-size: 12px; color: var(--text-danger, #db4545); }
 .tc-download-row button:disabled, .tc-role-filter:disabled { opacity: .55; cursor: default; }
+.tc-trash-trigger {
+  display: inline-grid; place-items: center; flex: none; width: 36px; height: 36px;
+  color: var(--text-secondary, currentColor); border: 1px solid var(--border-default, #8884);
+  border-radius: 9px; cursor: pointer;
+}
+.tc-trash-trigger:hover { background: var(--bg-hover, #8882); }
+.tc-edition { margin-block: 16px; font-size: 13px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.tc-edition > :is(div,p) { flex-basis:100%; line-height:1.55; }
+.tc-edition time { opacity: .8; }
+.tc-edition button, .tc-edition-dialog button {
+  padding: 6px 10px;
+  margin: 4px 6px 4px 0;
+  color: inherit;
+  border: 1px solid var(--border-default, #8885);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.tc-edition > button { margin: 0; }
+.tc-edition-dialog {
+  width: min(94vw, 900px);
+  max-height: 90dvh;
+  margin: auto;
+  padding: 0 20px 20px;
+  border-radius: 14px;
+  color: var(--text-primary, CanvasText);
+  background: var(--bg-base, Canvas);
+  overflow: auto;
+}
+.tc-edition-dialog::backdrop { background: rgb(0 0 0 / 55%); }
+.tc-edition-dialog > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: inherit;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-block: 8px;
+}
+.tc-edition-dialog > h1 { font-size: 1.65rem; font-weight: 650; }
+.tc-edition-dialog details button { display: block; }
+.tc-edition-dialog .ProseMirror :is(h1,h2,h3,h4,h5,h6) { scroll-margin-top: 64px; }
+.tc-edition-diff { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
+.tc-edition-diff del { background: rgb(240 80 80 / 23%); }
+.tc-edition-diff ins { background: rgb(48 183 110 / 26%); }
+
+.tc-publish-intro { display: flex; align-items: flex-start; gap: 12px; line-height: 1.5; }
+.tc-publish-intro button { flex: none; width: 24px; font-size: 18px; cursor: pointer; }
+.tc-access > div { display: flex; gap: 6px; flex-wrap: wrap; }
+.tc-access button.modal-option {
+  flex: 1 1 100px;
+  padding: 8px;
+  text-align: center;
+  font-size: 13px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--border, #8886);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.tc-access button.modal-option:hover,
+.tc-access button.modal-option[aria-pressed=true] {
+  border-color: var(--accent, #4285ef);
+  background: color-mix(in srgb, var(--accent, #4285ef) 12%, transparent);
+}
+.tc-access p { font-size: 12px; margin: 6px 0 14px; opacity: .8; }
+.tc-publish-options { margin-bottom: 16px; font-size: 13px; }
+.tc-publish-options summary { cursor: pointer; padding: 4px 0; }
+.tc-publish-options[open] summary { margin-bottom: 8px; }
+
+.tc-edition-dialog > header { margin-bottom: 16px; }
+.tc-edition-dialog > p + p { margin-top: 16px; }
+.tc-access { container-type: inline-size; }
+@container (max-width: 330px) {
+  .tc-access > div { flex-direction: column; }
+  .tc-access button.modal-option { flex: none; min-height: 44px; }
+}
+.tc-publication-shell {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  color: inherit;
+  border: none;
+}
+.tc-publication-shell::backdrop { background: transparent; }

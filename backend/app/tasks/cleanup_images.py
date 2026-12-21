@@ -27,7 +27,8 @@ async def cleanup_orphaned_images(session: AsyncSession):
     deleted_count = 0
     
     for img in images:
-        article_res = await session.execute(select(Article).where(Article.id == img.article_id))
+        article_res = await session.execute(select(Article).where(Article.id == img.article_id)
+                                            .execution_options(include_trashed=True))
         article = article_res.scalar_one_or_none()
         
         if not article:
@@ -40,8 +41,10 @@ async def cleanup_orphaned_images(session: AsyncSession):
         any_article_res = await session.execute(
             select(Article.id).where(
                 (Article.content.like(f"%{img.filename}%")) |
-                (Article.content.like(f"%{img.url}%"))
-            ).limit(1)
+                (Article.content.like(f"%{img.url}%")) |
+                (Article.published_content.contains(img.filename, autoescape=True)) |
+                (Article.published_content.contains(img.url, autoescape=True))
+            ).limit(1).execution_options(include_trashed=True)
         )
         any_article_id = any_article_res.scalar_one_or_none()
         

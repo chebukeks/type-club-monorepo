@@ -56,6 +56,7 @@ function AnimatedMenu({
   return (
     <div
       style={style}
+      ref={node => { if (node) node.inert = !isOpen }}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
       className={`${className} ${
@@ -71,7 +72,9 @@ function AnimatedMenu({
   )
 }
 
-const topics = ['files', 'modes', 'markdown', 'keys', 'code', 'tables', 'math', 'online', 'projects', 'collab', 'messages', 'publish', 'view', 'settings'] as const
+const topics = ['files', 'modes', 'markdown', 'keys', 'code', 'tables', 'math', 'online',
+  ...(import.meta.env.VITE_FILE_SYNC === 'true' ? ['fileSync'] as const : []),
+  'projects', 'collab', 'messages', 'publish', 'view', 'settings'] as const
 const tourKey = 'typeclub.tour.offered'
 
 export function MenuBar() {
@@ -239,31 +242,51 @@ export function MenuBar() {
       className="flex items-center text-[13px] text-[var(--text-secondary)] select-none"
       style={{ WebkitAppRegion: 'no-drag', marginLeft: '0px' } as React.CSSProperties}
       ref={menuRef}
+      onKeyDown={event => {
+        if (!openMenu) return
+        const current = event.target as HTMLElement
+        const group = current.closest('.relative:has(> .title-menu-button)')
+        if (!group) return
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          closeMenu()
+          group.querySelector<HTMLElement>('.title-menu-button')?.focus()
+          return
+        }
+        if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return
+        const rows = Array.from(group.querySelectorAll<HTMLElement>('.menu-item.enabled'))
+        if (!rows.length) return
+        event.preventDefault()
+        const index = rows.indexOf(current)
+        const step = event.key === 'ArrowDown' ? 1 : -1
+        rows[index < 0 ? (step === 1 ? 0 : rows.length - 1) : (index + step + rows.length) % rows.length].focus()
+      }}
     >
       {/* === FILE === */}
       <div className="relative">
         <button onClick={() => toggleMenu('file')} className={menuBtnCls('file')} style={{ padding: '2px 12px' }}>{t('menu.file')}</button>
         <AnimatedMenu isOpen={openMenu === 'file'} className="absolute top-full left-0 mt-1 min-w-[240px] w-max py-1 bg-[var(--bg-elevated)] backdrop-blur-xl border border-[var(--border-strong)] rounded-xl shadow-2xl z-50">
-          <div className={itemCls(true)} onClick={handleCreateFile}>
+          <button className={itemCls(true)} onClick={handleCreateFile}>
             <span>{t('menu.file.newFile')}</span><span className="text-[11px] text-[var(--text-dim)]">{formatBinding(getBinding(overrides, 'newFile'))}</span>
-          </div>
-          <div className={itemCls(!!folderPath)} onClick={folderPath ? handleCreateFolder : undefined}>
+          </button>
+          <button disabled={!folderPath} className={itemCls(!!folderPath)} onClick={folderPath ? handleCreateFolder : undefined}>
             <span>{t('menu.file.newFolder')}</span><span className="text-[11px] text-[var(--text-dim)]">{formatBinding(getBinding(overrides, 'newFolder'))}</span>
-          </div>
+          </button>
           {sep}
-          <div className={itemCls(true)} onClick={handleOpenFile}>
+          <button className={itemCls(true)} onClick={handleOpenFile}>
             <span>{t('menu.file.openFile')}</span><span className="text-[11px] text-[var(--text-dim)]">{formatBinding(getBinding(overrides, 'openFile'))}</span>
-          </div>
-          <div className={itemCls(true)} onClick={handleImport}>
+          </button>
+          <button className={itemCls(true)} onClick={handleImport}>
             <span>{t('menu.file.import')}</span>
-          </div>
-          <div className={itemCls(true)} onClick={handleOpenFolder}>
+          </button>
+          <button className={itemCls(true)} onClick={handleOpenFolder}>
             <span>{t('menu.file.openFolder')}</span><span className="text-[11px] text-[var(--text-dim)]">{formatBinding(getBinding(overrides, 'openFolder'))}</span>
-          </div>
+          </button>
           {sep}
           {/* Недавние файлы */}
           <div
-            className="menu-item enabled relative"
+            className="menu-item enabled relative" role="button" tabIndex={0} aria-haspopup="true"
+            onFocus={() => { setSubmenu('recentFiles'); loadRecent() }}
             onMouseEnter={() => { setSubmenu('recentFiles'); loadRecent() }}
             onMouseLeave={() => setSubmenu(null)}
           >
@@ -291,16 +314,17 @@ export function MenuBar() {
                     </div>
                   ))}
                   {sep}
-                  <div className={itemCls(true)} onClick={() => { clearRecentFiles(); setRecentFiles([]) }}>
+                  <button className={itemCls(true)} onClick={() => { clearRecentFiles(); setRecentFiles([]) }}>
                     <span className="text-[var(--text-dim)]">{t('menu.file.clear')}</span>
-                  </div>
+                  </button>
                 </>
               )}
             </AnimatedMenu>
           </div>
           {/* Недавние папки */}
           <div
-            className="menu-item enabled relative"
+            className="menu-item enabled relative" role="button" tabIndex={0} aria-haspopup="true"
+            onFocus={() => { setSubmenu('recentFolders'); loadRecent() }}
             onMouseEnter={() => { setSubmenu('recentFolders'); loadRecent() }}
             onMouseLeave={() => setSubmenu(null)}
           >
@@ -328,24 +352,24 @@ export function MenuBar() {
                     </div>
                   ))}
                   {sep}
-                  <div className={itemCls(true)} onClick={() => { clearRecentFolders(); setRecentFolders([]) }}>
+                  <button className={itemCls(true)} onClick={() => { clearRecentFolders(); setRecentFolders([]) }}>
                     <span className="text-[var(--text-dim)]">{t('menu.file.clear')}</span>
-                  </div>
+                  </button>
                 </>
               )}
             </AnimatedMenu>
           </div>
           {sep}
-          <div className={itemCls(!!activeTabId)} onClick={activeTabId ? handleSave : undefined}>
+          <button disabled={!activeTabId} className={itemCls(!!activeTabId)} onClick={activeTabId ? handleSave : undefined}>
             <span>{t('menu.file.save')}</span><span className="text-[11px] text-[var(--text-dim)]">{formatBinding(getBinding(overrides, 'save'))}</span>
-          </div>
-          <div className={itemCls(!!activeTabId)} onClick={activeTabId ? handleSaveAs : undefined}>
+          </button>
+          <button disabled={!activeTabId} className={itemCls(!!activeTabId)} onClick={activeTabId ? handleSaveAs : undefined}>
             <span>{t('menu.file.saveAs')}</span><span className="text-[11px] text-[var(--text-dim)]">{formatBinding(getBinding(overrides, 'saveAs'))}</span>
-          </div>
+          </button>
           {sep}
-          <div className={itemCls(!!activeTabId)} onClick={activeTabId ? handleOpenExportModal : undefined}>
+          <button disabled={!activeTabId} className={itemCls(!!activeTabId)} onClick={activeTabId ? handleOpenExportModal : undefined}>
             <span>{t('menu.file.export')}</span>
-          </div>
+          </button>
         </AnimatedMenu>
       </div>
 
@@ -362,22 +386,23 @@ export function MenuBar() {
         <button onClick={() => toggleMenu('view')} className={menuBtnCls('view')} style={{ padding: '2px 12px' }}>{t('menu.view')}</button>
         <AnimatedMenu isOpen={openMenu === 'view'} className="absolute top-full left-0 mt-1 min-w-[240px] w-max py-1 bg-[var(--bg-elevated)] backdrop-blur-xl border border-[var(--border-strong)] rounded-xl shadow-2xl z-50">
           {/* Обновить */}
-          <div className={itemCls(!!activeTabId)} onClick={activeTabId ? handleRefresh : undefined}>
+          <button disabled={!activeTabId} className={itemCls(!!activeTabId)} onClick={activeTabId ? handleRefresh : undefined}>
             <span>{t('menu.view.refresh')}</span><span className="text-[11px] text-[var(--text-dim)]">{formatBinding(getBinding(overrides, 'refresh'))}</span>
-          </div>
+          </button>
           {/* Боковая панель */}
-          <div className={itemCls(true)} onClick={() => { closeMenu(); toggleSidebar() }}>
+          <button className={itemCls(true)} onClick={() => { closeMenu(); toggleSidebar() }}>
             <span>{state.sidebarOpen ? t('menu.view.collapseSidebar') : t('menu.view.expandSidebar')}</span><span className="text-[11px] text-[var(--text-dim)]">{formatBinding(getBinding(overrides, 'sidebar'))}</span>
-          </div>
+          </button>
           {/* Панель вкладок */}
-          <div className={itemCls(true)} onClick={() => { closeMenu(); toggleTabBar() }}>
+          <button className={itemCls(true)} onClick={() => { closeMenu(); toggleTabBar() }}>
             <span>{state.tabBarOpen ? t('menu.view.hideTabs') : t('menu.view.showTabs')}</span>
-          </div>
+          </button>
           {sep}
 
           {/* Язык — подменю */}
           <div
-            className="menu-item enabled relative"
+            className="menu-item enabled relative" role="button" tabIndex={0} aria-haspopup="true"
+            onFocus={() => setSubmenu('language')}
             onMouseEnter={() => setSubmenu('language')}
             onMouseLeave={() => setSubmenu(null)}
           >
@@ -390,20 +415,21 @@ export function MenuBar() {
               onMouseLeave={() => setSubmenu(null)}
               className="absolute left-full top-0 ml-0.5 w-44 py-1 bg-[var(--bg-elevated)] backdrop-blur-xl border border-[var(--border-strong)] rounded-xl shadow-2xl z-50"
             >
-              <div className={`${itemCls(true)} gap-2`} onClick={() => handleSetLanguage('en')}>
+              <button className={`${itemCls(true)} gap-2`} onClick={() => handleSetLanguage('en')}>
                 <RadioIcon active={language === 'en'} />
                 <span>{t('menu.view.langEnglish')}</span>
-              </div>
-              <div className={`${itemCls(true)} gap-2`} onClick={() => handleSetLanguage('ru')}>
+              </button>
+              <button className={`${itemCls(true)} gap-2`} onClick={() => handleSetLanguage('ru')}>
                 <RadioIcon active={language === 'ru'} />
                 <span>{t('menu.view.langRussian')}</span>
-              </div>
+              </button>
             </AnimatedMenu>
           </div>
 
           {/* Тема — подменю */}
           <div
-            className="menu-item enabled relative"
+            className="menu-item enabled relative" role="button" tabIndex={0} aria-haspopup="true"
+            onFocus={() => setSubmenu('theme')}
             onMouseEnter={() => setSubmenu('theme')}
             onMouseLeave={() => setSubmenu(null)}
           >
@@ -416,24 +442,25 @@ export function MenuBar() {
               onMouseLeave={() => setSubmenu(null)}
               className="absolute left-full top-0 ml-0.5 w-44 py-1 bg-[var(--bg-elevated)] backdrop-blur-xl border border-[var(--border-strong)] rounded-xl shadow-2xl z-50"
             >
-              <div className={`${itemCls(true)} gap-2`} onClick={() => handleSetTheme('light')}>
+              <button className={`${itemCls(true)} gap-2`} onClick={() => handleSetTheme('light')}>
                 <RadioIcon active={theme === 'light'} />
                 <span>{t('menu.view.themeLight')}</span>
-              </div>
-              <div className={`${itemCls(true)} gap-2`} onClick={() => handleSetTheme('dark')}>
+              </button>
+              <button className={`${itemCls(true)} gap-2`} onClick={() => handleSetTheme('dark')}>
                 <RadioIcon active={theme === 'dark'} />
                 <span>{t('menu.view.themeDark')}</span>
-              </div>
-              <div className={`${itemCls(true)} gap-2`} onClick={() => handleSetTheme('system')}>
+              </button>
+              <button className={`${itemCls(true)} gap-2`} onClick={() => handleSetTheme('system')}>
                 <RadioIcon active={theme === 'system'} />
                 <span>{t('menu.view.themeSystem')}</span>
-              </div>
+              </button>
             </AnimatedMenu>
           </div>
 
           {/* Акцентировать — подменю */}
           <div
-            className="menu-item enabled relative"
+            className="menu-item enabled relative" role="button" tabIndex={0} aria-haspopup="true"
+            onFocus={() => setSubmenu('focus')}
             onMouseEnter={() => setSubmenu('focus')}
             onMouseLeave={() => setSubmenu(null)}
           >
@@ -446,28 +473,29 @@ export function MenuBar() {
               onMouseLeave={() => setSubmenu(null)}
               className="absolute left-full top-0 ml-0.5 w-52 py-1 bg-[var(--bg-elevated)] backdrop-blur-xl border border-[var(--border-strong)] rounded-xl shadow-2xl z-50"
             >
-              <div className={`${itemCls(true)} gap-2`} onClick={() => handleSetFocusMode('none')}>
+              <button className={`${itemCls(true)} gap-2`} onClick={() => handleSetFocusMode('none')}>
                 <RadioIcon active={focusMode === 'none'} />
                 <span>{t('menu.view.focusNone')}</span>
-              </div>
-              <div className={`${itemCls(true)} gap-2`} onClick={() => handleSetFocusMode('paragraph')}>
+              </button>
+              <button className={`${itemCls(true)} gap-2`} onClick={() => handleSetFocusMode('paragraph')}>
                 <RadioIcon active={focusMode === 'paragraph'} />
                 <span>{t('menu.view.focusParagraph')}</span>
-              </div>
-              <div className={`${itemCls(true)} gap-2`} onClick={() => handleSetFocusMode('lines')}>
+              </button>
+              <button className={`${itemCls(true)} gap-2`} onClick={() => handleSetFocusMode('lines')}>
                 <RadioIcon active={focusMode === 'lines'} />
                 <span>{t('menu.view.focusLines')}</span>
-              </div>
-              <div className={`${itemCls(true)} gap-2`} onClick={() => handleSetFocusMode('sentence')}>
+              </button>
+              <button className={`${itemCls(true)} gap-2`} onClick={() => handleSetFocusMode('sentence')}>
                 <RadioIcon active={focusMode === 'sentence'} />
                 <span>{t('menu.view.focusSentence')}</span>
-              </div>
+              </button>
             </AnimatedMenu>
           </div>
 
           {/* Положение оглавления — подменю */}
           <div
-            className="menu-item enabled relative"
+            className="menu-item enabled relative" role="button" tabIndex={0} aria-haspopup="true"
+            onFocus={() => setSubmenu('tocLayout')}
             onMouseEnter={() => setSubmenu('tocLayout')}
             onMouseLeave={() => setSubmenu(null)}
           >
@@ -480,20 +508,21 @@ export function MenuBar() {
               onMouseLeave={() => setSubmenu(null)}
               className="absolute left-full top-0 ml-0.5 w-60 py-1 bg-[var(--bg-elevated)] backdrop-blur-xl border border-[var(--border-strong)] rounded-xl shadow-2xl z-50"
             >
-              <div className={`${itemCls(true)} gap-2`} onClick={() => { closeMenu(); setTocLayoutMode('separate') }}>
+              <button className={`${itemCls(true)} gap-2`} onClick={() => { closeMenu(); setTocLayoutMode('separate') }}>
                 <RadioIcon active={state.tocLayoutMode === 'separate'} />
                 <span>{t('menu.view.tocSidebar')}</span>
-              </div>
-              <div className={`${itemCls(true)} gap-2`} onClick={() => { closeMenu(); setTocLayoutMode('combined') }}>
+              </button>
+              <button className={`${itemCls(true)} gap-2`} onClick={() => { closeMenu(); setTocLayoutMode('combined') }}>
                 <RadioIcon active={state.tocLayoutMode === 'combined'} />
                 <span>{t('menu.view.tocRight')}</span>
-              </div>
+              </button>
             </AnimatedMenu>
           </div>
 
           {/* Положение статистики — подменю */}
           <div
-            className="menu-item enabled relative"
+            className="menu-item enabled relative" role="button" tabIndex={0} aria-haspopup="true"
+            onFocus={() => setSubmenu('statsLayout')}
             onMouseEnter={() => setSubmenu('statsLayout')}
             onMouseLeave={() => setSubmenu(null)}
           >
@@ -506,14 +535,14 @@ export function MenuBar() {
               onMouseLeave={() => setSubmenu(null)}
               className="absolute left-full top-0 ml-0.5 w-60 py-1 bg-[var(--bg-elevated)] backdrop-blur-xl border border-[var(--border-strong)] rounded-xl shadow-2xl z-50"
             >
-              <div className={`${itemCls(true)} gap-2`} onClick={() => { closeMenu(); setStatsLayoutMode('right') }}>
+              <button className={`${itemCls(true)} gap-2`} onClick={() => { closeMenu(); setStatsLayoutMode('right') }}>
                 <RadioIcon active={state.statsLayoutMode === 'right'} />
                 <span>{t('menu.view.statsRight')}</span>
-              </div>
-              <div className={`${itemCls(true)} gap-2`} onClick={() => { closeMenu(); setStatsLayoutMode('sidebar') }}>
+              </button>
+              <button className={`${itemCls(true)} gap-2`} onClick={() => { closeMenu(); setStatsLayoutMode('sidebar') }}>
                 <RadioIcon active={state.statsLayoutMode === 'sidebar'} />
                 <span>{t('menu.view.statsSidebar')}</span>
-              </div>
+              </button>
             </AnimatedMenu>
           </div>
         </AnimatedMenu>

@@ -1,4 +1,7 @@
 import { lazy, Suspense, useState, useEffect, useRef, useCallback } from 'react'
+import { FileProposals, publicationLabel } from '@type-club/editor'
+import { api } from '../api'
+import { syncStore } from '../utils/syncStore'
 import { MenuBar } from './MenuBar'
 import { SettingsPopup } from './SettingsPopup'
 import { ArrowDownCircle, Code, Eye, Pencil } from 'lucide-react'
@@ -93,7 +96,7 @@ function ProfileMenuPopup({ user, logout, onClose }: { user: { nickname: string;
         style={{ color: 'var(--text-danger)' }}
         onClick={() => {
           onClose()
-          logout()
+          if (window.dispatchEvent(new Event('before-account-logout', { cancelable: true }))) logout()
         }}
       >
         {t('auth.logout')}
@@ -125,12 +128,12 @@ export function TitleBar() {
     }
   }, [])
   const [showAuth, setShowAuth] = useState(false)
-  const [showPublish, setShowPublish] = useState(false)
+  const [publication, setPublication] = useState<{ tab: string; linked?: number; linkedFile?: boolean }>()
   const [showCollab, setShowCollab] = useState(false)
   const [showRawWarning, setShowRawWarning] = useState(false)
   const [showProfileMenu, setShowProfileMenu] = useState(false)
   const { state, userRole, dispatch, setEditorMode, toggleSidebar, toggleTabBar, t } = useEditor()
-  const { user, logout } = useAuth()
+  const { user, logout, expired, dismissExpiry } = useAuth()
   const [modeLoading, setModeLoading] = useState(false)
 
   const activeTab = state.tabs.find((t) => t.id === state.activeTabId)
@@ -344,15 +347,32 @@ export function TitleBar() {
           )}
 
           {/* Кнопка "Публикация / Поделиться" (для автора или новой статьи) */}
+          {articleId && userRole === 'author' && import.meta.env.VITE_FILE_SYNC === 'true' &&
+            <FileProposals key={articleId} article={articleId} api={api} t={t} />}
           {canPublish && (
             <button
-              onClick={() => setShowPublish(true)}
+              onPointerDown={e => e.preventDefault()}
+              onClick={async () => {
+                window.dispatchEvent(new Event('editor-flush-sync'))
+                if (!activeTab) return
+                if (!articleId && user && import.meta.env.VITE_FILE_SYNC === 'true') {
+                  try {
+                    const link = (await syncStore.list(user.id)).find(item => item.path === activeTab.filePath)
+                    if (link) {
+                      setPublication({ tab: activeTab.id, linked: link.article, linkedFile: true })
+                      return
+                    }
+                  } catch { window.alert(t('fileSync.storage')); return }
+                }
+                setPublication({ tab: activeTab.id })
+              }}
               className={`w-9 h-full flex items-center justify-center transition-colors ${
                 isOnlineArticle
                   ? 'text-[var(--accent)] hover:bg-[var(--bg-hover)]'
                   : 'text-[var(--text-dim)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)]'
               }`}
-              title={t('titlebar.publishSettings')}
+              title={articleId && activeTab?.edition ? t('titlebar.publishSettings') + ' · ' +
+                t(publicationLabel(activeTab.edition, { title: activeTab.fileName, content: activeTab.content })) : t('titlebar.publishSettings')}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <circle cx="18" cy="5" r="3" />
@@ -425,6 +445,7 @@ export function TitleBar() {
           {!isMac && (
             <>
               <button
+                aria-label={t('window.minimize')}
                 onClick={() => window.api.minimizeWindow()}
                 className="w-11 h-full flex items-center justify-center text-[var(--text-dim)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)] transition-colors"
               >
@@ -433,6 +454,7 @@ export function TitleBar() {
                 </svg>
               </button>
               <button
+                aria-label={t('window.maximize')}
                 onClick={() => window.api.maximizeWindow()}
                 className="w-11 h-full flex items-center justify-center text-[var(--text-dim)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)] transition-colors"
               >
@@ -441,6 +463,7 @@ export function TitleBar() {
                 </svg>
               </button>
               <button
+                aria-label={t('common.close')}
                 onClick={() => window.api.closeWindow()}
                 className="w-11 h-full flex items-center justify-center text-[var(--text-dim)] hover:bg-[var(--close-hover-bg)] hover:text-white transition-colors"
               >
@@ -456,8 +479,14 @@ export function TitleBar() {
 
       {/* Модальные окна */}
       <Suspense fallback={null}>
-        {showAuth && <AuthModal onClose={() => setShowAuth(false)} />}
-        {showPublish && canPublish && <PublishModal onClose={() => setShowPublish(false)} />}
+        {expired && import.meta.env.VITE_FILE_SYNC === 'true' && <aside role="alert" className="tc-sync-intro">
+          <p>{t('fileSync.expired')}</p>
+          <button onClick={() => { dismissExpiry(); setShowAuth(true) }}>{t('auth.login')}</button>
+          <button onClick={dismissExpiry}>{t('fileSync.later')}</button>
+        </aside>}
+        {showAuth && <AuthModal onClose={() => { setShowAuth(false) }} />}
+        {publication && publication.tab === state.activeTabId && canPublish &&
+          <PublishModal key={state.activeTabId} linked={publication.linked} linkedFile={publication.linkedFile} onClose={() => setPublication(undefined)} />}
         {showCollab && articleId && <CollaborationModal articleId={articleId} onClose={() => setShowCollab(false)} />}
         {showSettingsModal && <SettingsModal onClose={() => setShowSettingsModal(false)} />}
         {showUpdateModal && (

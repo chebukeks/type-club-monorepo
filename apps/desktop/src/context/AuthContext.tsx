@@ -5,6 +5,9 @@ import React, { createContext, useContext, useEffect, useState } from "react";
 import { authApi, User, setToken, getToken, ApiError } from "../api";
 
 interface AuthState {
+  expired?: boolean;
+  dismissExpiry: () => void;
+  localAccount?: number;
   user: User | null;
   loading: boolean;
   login: (email: string, password: string, rememberMe?: boolean) => Promise<void>;
@@ -21,6 +24,21 @@ const AuthContext = createContext<AuthState>(null!);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [expired, setExpired] = useState(false);
+  const expire = () => {
+    setToken(null);
+    setUser(null);
+    setLastAccount(0);
+    setExpired(true);
+  };
+  const [lastAccount, setLastAccount] = useState(() => getToken() ? Number(localStorage.getItem('sync-last-account')) : 0);
+  useEffect(() => {
+    if (user && getToken()) {
+      setExpired(false);
+      localStorage.setItem('sync-last-account', String(user.id));
+      setLastAccount(user.id);
+    } else if (!getToken()) setLastAccount(0);
+  }, [user, loading]);
 
   useEffect(() => {
     const session = getToken();
@@ -31,8 +49,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           // Only clear token if server explicitly returned 401 Unauthorized
           // If server is deploying (502/503) or offline, do not clear token!
           if (getToken() === session && ((err instanceof ApiError && err.status === 401) || (err as any)?.status === 401)) {
-            setToken(null);
-            setUser(null);
+            expire();
           }
         })
         .finally(() => setLoading(false));
@@ -49,8 +66,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (getToken() === session) setUser(u);
     } catch (err: any) {
       if (getToken() === session && ((err instanceof ApiError && err.status === 401) || (err as any)?.status === 401)) {
-        setUser(null);
-        setToken(null);
+        expire();
       }
     }
   };
@@ -92,9 +108,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const checkSession = () => { if (!document.hidden) void refresh(); };
     document.addEventListener("visibilitychange", checkSession);
+    window.addEventListener("online", checkSession);
+    window.addEventListener("sync-session-expired", expire);
     const timer = window.setInterval(checkSession, 60_000);
     return () => {
       document.removeEventListener("visibilitychange", checkSession);
+      window.removeEventListener("online", checkSession);
+      window.removeEventListener("sync-session-expired", expire);
       window.clearInterval(timer);
     };
   }, []);
@@ -106,7 +126,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, loginWithToken, register, verifyEmail, resendVerification, logout, refresh }}>
+    <AuthContext.Provider value={{ user, localAccount: user?.id ?? (lastAccount || undefined), loading, login, loginWithToken, register, verifyEmail, resendVerification, logout, refresh, expired, dismissExpiry: () => setExpired(false) }}>
       {children}
     </AuthContext.Provider>
   );

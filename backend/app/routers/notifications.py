@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
 from app.models import Article, Notification, User
+from app.publication import reader_title
 from app.routers.auth import check_scope, get_account_user, require_scope
 from app.schemas import NotificationListResponse, NotificationResponse
 
@@ -15,7 +16,7 @@ router = APIRouter(prefix="/api/notifications", tags=["notifications"])
 def _to_response(notif: Notification) -> NotificationResponse:
     sender_nick = notif.sender.nickname if notif.sender else None
     sender_avatar = notif.sender.avatar_url if notif.sender else None
-    art_title = notif.article.title if notif.article else None
+    art_title = reader_title(notif.article) if notif.article else None
     art_slug = notif.article.slug if notif.article else None
     art_author = notif.article.author.nickname if (notif.article and notif.article.author) else None
 

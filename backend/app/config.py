@@ -13,6 +13,10 @@ class Settings(BaseSettings):
     jwt_expire_minutes: int = 10080
     secret_key: str = ""
     debug: bool = False
+    publication_updates_enabled: bool = True
+    file_sync_enabled: bool = False
+    project_sync_enabled: bool = False
+    participant_sync_enabled: bool = False
     log_level: str = "INFO"
     api_host: str = "0.0.0.0"
     api_port: int = 8000
@@ -29,6 +33,7 @@ class Settings(BaseSettings):
     # Frontend URL for email links
     frontend_url: str = "http://localhost:5173"
     site_url: str = "https://type-club.ru"
+    web_index_path: str = "web/index.html"
 
     # Allowed CORS origins (comma-separated)
     cors_origins: str = "https://type-club.ru,https://www.type-club.ru"

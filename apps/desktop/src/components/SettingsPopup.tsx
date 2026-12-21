@@ -65,7 +65,7 @@ export function SettingsPopup({ onClose, onOpenSettingsModal }: SettingsPopupPro
   return (
     <div
       ref={popupRef}
-      className={`absolute right-0 top-full mt-1 w-max min-w-[240px] py-1 bg-[var(--bg-elevated)] backdrop-blur-xl border border-[var(--border-strong)] rounded-xl shadow-2xl z-50 text-[13px] text-[var(--text-secondary)] select-none ${
+      className={`absolute right-0 top-full mt-1 flex flex-col gap-0.5 w-max min-w-[240px] p-1 bg-[var(--bg-elevated)] backdrop-blur-xl border border-[var(--border-strong)] rounded-xl shadow-2xl z-50 text-[13px] text-[var(--text-secondary)] select-none ${
         closing
           ? 'animate-out fade-out zoom-out-95 duration-100 ease-in fill-mode-forwards'
           : 'animate-in fade-in zoom-in-95 duration-100 ease-out'

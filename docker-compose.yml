@@ -6,10 +6,12 @@ services:
     env_file: .env
     environment:
       COLLAB_INTERNAL_URL: ${COLLAB_INTERNAL_URL:-http://collab-server:8001}
+      WEB_INDEX_PATH: /web/index.html
       # Port 8000 is internal. Nginx replaces the incoming forwarded IP header.
       FORWARDED_ALLOW_IPS: "*"
     volumes:
       - ./backend:/app
+      - ./apps/web/dist:/web:ro
     networks:
       - type-club-net
 

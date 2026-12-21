@@ -7,8 +7,10 @@ Design specs:
   - Lower-right: Type Club logo watermark (360×360, 30% opacity)
   - Upper-left: Article title in Inter SemiBold, black, dynamically scaled by length
   - Lower-left: Author avatar (68×68 circle) + @nickname in Inter Regular, gray #64748b
+  - Articles that open with an image use a blurred, darkened background and white text
 """
 
+import asyncio
 import hashlib
 import io
 import logging
@@ -19,13 +21,15 @@ from pathlib import Path
 import httpx
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.article_cover import uploaded_cover_url
 from app.config import settings
 from app.database import get_session
 from app.models import Article, User
+from app.publication import reader_content, reader_title
 
 router = APIRouter(prefix="/api/og-image", tags=["og-image"])
 logger = logging.getLogger(__name__)
@@ -46,8 +50,10 @@ INNER_LEFT = MARGIN
 INNER_TOP = MARGIN
 INNER_RIGHT = WIDTH - MARGIN
 INNER_BOTTOM = HEIGHT - MARGIN
+INNER_SIZE = (INNER_RIGHT - INNER_LEFT + 1, INNER_BOTTOM - INNER_TOP + 1)
 
 AVATAR_SIZE = 68
+WHITE = (255, 255, 255)
 
 # ── Assets ───────────────────────────────────────────────────
 
@@ -181,7 +187,41 @@ async def _load_avatar(avatar_url: str | None, nickname: str, size: int = AVATAR
 # ── Card rendering ───────────────────────────────────────────
 
 
-def _create_base_card() -> tuple[Image.Image, ImageDraw.ImageDraw]:
+def _load_article_background(source: str) -> Image.Image | None:
+    image_url = uploaded_cover_url(source)
+    if not image_url:
+        return None
+
+    try:
+        uploads = Path(settings.uploads_dir).resolve()
+        path = (uploads / image_url.removeprefix("/uploads/")).resolve()
+        if not path.is_relative_to(uploads):
+            return None
+        with Image.open(path, formats=("JPEG", "PNG", "GIF", "WEBP")) as image:
+            if image.width * image.height > 40_000_000:
+                return None
+            small_size = (INNER_SIZE[0] // 4, INNER_SIZE[1] // 4)
+            small = ImageOps.fit(
+                ImageOps.exif_transpose(image).convert("RGBA"),
+                small_size,
+                method=Image.Resampling.LANCZOS,
+            )
+        background = Image.new("RGB", small_size, BG_INNER)
+        background.paste(small, mask=small.getchannel("A"))
+        background = background.filter(ImageFilter.GaussianBlur(radius=4))
+        background = ImageEnhance.Brightness(background).enhance(0.35)
+        return background.resize(INNER_SIZE, Image.Resampling.BICUBIC)
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        logger.debug("Could not load article preview background", exc_info=True)
+        return None
+
+
+# ── Article background ────────────────────────────────────────
+
+
+def _create_base_card(
+    background: Image.Image | None = None,
+) -> tuple[Image.Image, ImageDraw.ImageDraw]:
     """Create the base card with outer background, inner rounded rectangle and watermark logo."""
     img = Image.new("RGB", (WIDTH, HEIGHT), BG_OUTER)
 
@@ -196,6 +236,8 @@ def _create_base_card() -> tuple[Image.Image, ImageDraw.ImageDraw]:
 
     # Inner canvas
     inner_img = Image.new("RGBA", (WIDTH, HEIGHT), (*BG_INNER, 255))
+    if background is not None:
+        inner_img.paste(background, (INNER_LEFT, INNER_TOP))
 
     # Watermark logo in bottom-right corner
     if LOGO_PATH.exists():
@@ -261,9 +303,12 @@ async def _render_article_card(
     title: str,
     author_name: str,
     avatar_url: str | None = None,
+    background: Image.Image | None = None,
 ) -> bytes:
     """Render a 1200×630 article preview card matching the official Type Club design."""
-    img, draw = _create_base_card()
+    img, draw = _create_base_card(background)
+    title_color = WHITE if background is not None else TEXT_TITLE
+    author_color = WHITE if background is not None else TEXT_AUTHOR
 
     # Dynamic font scaling based on title length
     max_w = (INNER_RIGHT - INNER_LEFT) - 120
@@ -284,7 +329,7 @@ async def _render_article_card(
     title_y = INNER_TOP + 56
     line_h = int(font_size * 1.24)
     for line in lines:
-        draw.text((title_x, title_y), line, font=title_font, fill=TEXT_TITLE)
+        draw.text((title_x, title_y), line, font=title_font, fill=title_color)
         title_y += line_h
 
     # Draw Author section (bottom-left)
@@ -299,7 +344,7 @@ async def _render_article_card(
     bbox = author_font.getbbox(author_text)
     text_h = bbox[3] - bbox[1]
     text_y = avatar_y + (AVATAR_SIZE - text_h) // 2 - bbox[1]
-    draw.text((avatar_x + AVATAR_SIZE + 20, text_y), author_text, font=author_font, fill=TEXT_AUTHOR)
+    draw.text((avatar_x + AVATAR_SIZE + 20, text_y), author_text, font=author_font, fill=author_color)
 
     buf = io.BytesIO()
     img.save(buf, format="PNG", optimize=True)
@@ -393,8 +438,8 @@ async def og_image_article(
 
     # Check cache
     cache_key = _cache_key(
-        f"article:v3:{article.id}",
-        str(article.updated_at),
+        f"article:v6:{article.id}",
+        str(article.publication_updated_at or article.updated_at),
     )
     cached = _get_cached(cache_key)
     if cached:
@@ -405,10 +450,12 @@ async def og_image_article(
         )
 
     # Render
+    background = await asyncio.to_thread(_load_article_background, reader_content(article))
     data = await _render_article_card(
-        title=article.title,
+        title=reader_title(article),
         author_name=author.nickname,
         avatar_url=author.avatar_url,
+        background=background,
     )
 
     _set_cached(cache_key, data)

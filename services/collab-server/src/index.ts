@@ -1,5 +1,5 @@
 import * as http from "http"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { WebSocketServer, WebSocket } from "ws"
 import * as Y from "yjs"
 import * as encoding from "lib0/encoding"
@@ -13,6 +13,8 @@ import {
 } from "y-protocols/sync"
 import { Awareness, encodeAwarenessUpdate, applyAwarenessUpdate, removeAwarenessStates } from "y-protocols/awareness"
 import { seedYFragmentFromMarkdown, setTaskState, yFragmentToMarkdown } from "@type-club/editor/src/editor/collabSync"
+import { visitTasks } from "@type-club/editor/src/editor/taskIdentity"
+import { parseMarkdown } from "@type-club/editor/src/editor/markdownConfig"
 
 const PORT = parseInt(process.env.PORT || "8001", 10)
 const BACKEND_URL = (process.env.BACKEND_URL || "http://localhost:8000").replace(/\/$/, "")
@@ -174,6 +176,8 @@ interface DocState {
 }
 
 const states = new Map<number, DocState>()
+const applyingFile = new Set<number>()
+const readyClients = new WeakSet<WebSocket>()
 
 function getOrCreateDoc(articleId: number): DocState {
   let state = states.get(articleId)
@@ -231,7 +235,7 @@ function getOrCreateDoc(articleId: number): DocState {
     })
     // Only persist real edits — not the initial seed (origin === undefined
     // during seeding, and `seeded` is still false at that point).
-    if (newState.seeded && origin) {
+    if (newState.seeded && origin && origin !== 'file-committed') {
       scheduleSave(newState)
     }
   })
@@ -362,7 +366,7 @@ function scheduleIdleDestroy(state: DocState): void {
   if (state.destroyTimer) clearTimeout(state.destroyTimer)
   state.destroyTimer = setTimeout(() => {
     if (state.clients.size === 0) {
-      if (state.dirty || state.saving) {
+      if (state.dirty || state.saving || applyingFile.has(state.articleId)) {
         scheduleIdleDestroy(state)
         return
       }
@@ -521,7 +525,148 @@ async function reloadArticleContent(articleId: number, content: string | null): 
   }
 }
 
+// A file replacement must not race a debounced room save. The database
+// commits the receipt with the text before we broadcast the accepted change.
+async function applyFile(articleId: number, req: http.IncomingMessage, res: http.ServerResponse) {
+  const chunks: Buffer[] = []
+  let bytes = 0
+  for await (const chunk of req) {
+    bytes += chunk.length
+    if (bytes > 64 * 1024 * 1024) return res.writeHead(413).end()
+    chunks.push(chunk)
+  }
+  const body = Buffer.concat(chunks)
+  const { change: { expected, content } } = JSON.parse(body.toString('utf8'))
+  const state = states.get(articleId)
+  const clients = [...(state?.clients.keys() ?? [])]
+  if (applyingFile.has(articleId) || clients.some(ws => !readyClients.has(ws))) {
+    return res.writeHead(423).end()
+  }
+  applyingFile.add(articleId)
+  clients.forEach(ws => ws.pause())
+  try {
+    if (state && (state.dirty || state.saving) && !await flush(state)) return res.writeHead(503).end()
+    const fragment = state && clients.length ? state.doc.getXmlFragment(FRAGMENT_KEY) : null
+    if (fragment) {
+      const current = yFragmentToMarkdown(fragment)
+      if (createHash('sha256').update(current).digest('hex') !== expected) return res.writeHead(409).end()
+      const probe = new Y.Doc()
+      try {
+        const next = probe.getXmlFragment(FRAGMENT_KEY)
+        seedYFragmentFromMarkdown(content, next)
+        if (yFragmentToMarkdown(next) !== content) return res.writeHead(422).end()
+      } finally { probe.destroy() }
+    }
+    const result = await fetch(BACKEND_URL + '/api/file-sync/internal/commit/' + articleId, {
+      method: 'POST', body, signal: AbortSignal.timeout(15000),
+      headers: { Authorization: 'Bearer ' + SERVICE_TOKEN, 'Content-Type': 'application/json' },
+    })
+    if (!result.ok) return res.writeHead(result.status).end()
+    const receipt = await result.json() as { replayed?: boolean }
+    if (!receipt.replayed) {
+      if (state && fragment) {
+        state.doc.transact(() => {
+          fragment.delete(0, fragment.length)
+          seedYFragmentFromMarkdown(content, fragment)
+        }, 'file-committed')
+        saveDocToDisk(state)
+      } else {
+        if (state?.destroyTimer) clearTimeout(state.destroyTimer)
+        states.delete(articleId)
+        state?.doc.destroy()
+        fs.rmSync(getDocFilePath(articleId), { force: true })
+      }
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(receipt))
+  } finally {
+    applyingFile.delete(articleId)
+    clients.forEach(ws => ws.resume())
+  }
+}
+
 const server = http.createServer((req, res) => {
+  const file = req.url?.match(/^\/internal\/file-sync\/(\d+)$/)
+  if (req.method === 'POST' && file) {
+    if (req.headers.authorization !== 'Bearer ' + SERVICE_TOKEN) {
+      res.writeHead(403).end()
+      return
+    }
+    void applyFile(Number(file[1]), req, res).catch(() => res.writeHead(503).end())
+    return
+  }
+  if (req.method === 'POST' && req.url === '/internal/restore-publication') {
+    if (req.headers.authorization !== 'Bearer ' + SERVICE_TOKEN) {
+      res.writeHead(403).end()
+      return
+    }
+    void (async () => {
+      const parts: Buffer[] = []
+      let size = 0
+      for await (const chunk of req) {
+        size += chunk.length
+        if (size > 15 * 1024 * 1024) {
+          res.writeHead(413).end()
+          return
+        }
+        parts.push(chunk)
+      }
+      const { articleId, expected, content } = JSON.parse(Buffer.concat(parts).toString('utf8'))
+      if (applyingFile.has(articleId)) return void res.writeHead(409).end()
+      const state = states.get(articleId)
+      if (!state?.seeded || !state.clients.size || typeof content !== 'string' || typeof expected !== 'string') {
+        res.writeHead(409).end()
+        return
+      }
+      const fragment = state.doc.getXmlFragment(FRAGMENT_KEY)
+      const current = yFragmentToMarkdown(fragment)
+      if (current !== expected) {
+        res.writeHead(409).end()
+        return
+      }
+      // Parse before touching the live fragment. Refuse a lossy round trip.
+      const probe = new Y.Doc()
+      try {
+        const candidate = probe.getXmlFragment(FRAGMENT_KEY)
+        seedYFragmentFromMarkdown(content, candidate)
+        if (yFragmentToMarkdown(candidate) !== content) {
+          res.writeHead(409).end()
+          return
+        }
+      } finally {
+        probe.destroy()
+      }
+      state.doc.transact(() => {
+        fragment.delete(0, fragment.length)
+        seedYFragmentFromMarkdown(content, fragment)
+      }, 'restore-publication')
+      res.writeHead(await flush(state) ? 204 : 503).end()
+    })().catch(() => res.writeHead(503).end())
+    return
+  }
+  // Resolve reader task identities against the reviewed edition, never
+  // against the live room, where a different task may occupy this position.
+  if (req.method === "POST" && req.url === "/internal/publication-tasks") {
+    if (req.headers.authorization !== 'Bearer ' + SERVICE_TOKEN) {
+      res.writeHead(403).end()
+      return
+    }
+    void (async () => {
+      const parts: Buffer[] = []
+      let size = 0
+      for await (const chunk of req) {
+        size += chunk.length
+        if (size > 15 * 1024 * 1024) {
+          res.writeHead(413).end()
+          return
+        }
+        parts.push(chunk)
+      }
+      const ids: string[] = []
+      visitTasks(parseMarkdown(Buffer.concat(parts).toString('utf8')), (_, __, id) => ids.push(id))
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(ids))
+    })().catch(() => res.writeHead(503).end())
+    return
+  }
   if (req.method === "POST" && req.url?.split("?")[0] === "/internal/task-state") {
     if (req.headers.authorization !== `Bearer ${SERVICE_TOKEN}`) {
       res.writeHead(403).end()
@@ -647,6 +792,7 @@ wss.on("connection", async (ws, req) => {
   const articleId = Number(params.get("articleId"))
   const token = req.headers.authorization?.match(/^Bearer (\S+)$/i)?.[1] ?? params.get("token")
   const guestToken = params.get("guestToken")
+  const fileSync = params.get("fileSync") === "1"
 
   if (!Number.isSafeInteger(articleId) || articleId < 1 || (!token && !guestToken)) {
     ws.close(4001, "Missing articleId or token")
@@ -665,11 +811,35 @@ wss.on("connection", async (ws, req) => {
     method: "POST",
     headers: {
       Authorization: `Bearer ${SERVICE_TOKEN}`,
+      ...(fileSync ? { "X-File-Sync": "1" } : {}),
       ...(guestToken ? { "X-Guest-Token": guestToken } : { "X-User-Token": token ?? "" }),
     },
     signal: AbortSignal.timeout(5000),
   })
   heartbeat(ws, verifyIdentity)
+
+  // A file client cannot replay updates after a session is revoked or the
+  // exchange flag is disabled. Preserve frame order across the access check.
+  let dispatchChain = Promise.resolve()
+  let queued = 0
+  function dispatchFrame(state: DocState, frame: Uint8Array) {
+    if (!fileSync || frame[0] !== messageSync || frame[1] === messageYjsSyncStep1) {
+      handleMessage(state, ws, frame)
+      return
+    }
+    if (++queued > 128) {
+      ws.close(1013, 'Too many changes waiting for access validation')
+      return
+    }
+    dispatchChain = dispatchChain.then(async () => {
+      if (ws.readyState !== WebSocket.OPEN) return
+      const response = await verifyIdentity()
+      await response.body?.cancel()
+      if (!response.ok) return ws.close(4003, 'File access expired')
+      if (applyingFile.has(articleId)) return ws.close(1013, 'Reconcile after file update')
+      if (ws.readyState === WebSocket.OPEN) handleMessage(state, ws, frame)
+    }).catch(() => ws.close(1011, 'File validation failed')).finally(() => { queued-- })
+  }
 
   ws.on("message", (data) => {
     try {
@@ -685,7 +855,7 @@ wss.on("connection", async (ws, req) => {
         pending.push(uint8)
         return
       }
-      handleMessage(docState, ws, uint8)
+      dispatchFrame(docState, uint8)
     } catch (err) {
       console.error("[ws] message error:", err)
     }
@@ -729,6 +899,10 @@ wss.on("connection", async (ws, req) => {
   }
   if (ws.readyState !== WebSocket.OPEN) return
 
+  if (applyingFile.has(articleId)) {
+    ws.close(1013, 'Retry after file update')
+    return
+  }
   const state = getOrCreateDoc(articleId)
   docState = state
   if (state.destroyTimer) {
@@ -802,9 +976,10 @@ wss.on("connection", async (ws, req) => {
   if (present.length) ws.send(encodeAwarenessMessage(state.awareness, present))
 
   initialized = true
+  readyClients.add(ws)
   for (const msg of pending) {
     try {
-      handleMessage(state, ws, msg)
+      dispatchFrame(state, msg)
     } catch (err) {
       console.error("[ws] buffered message error:", err)
     }

@@ -75,6 +75,9 @@ export function DeviceSettings() {
                   <p className="text-xs text-gray-500 dark:text-gray-400">
                     {device.ip_address ? `IP ${device.ip_address}` : t("settings.devices.unknownIp")} · {new Date(device.created_at).toLocaleString()}
                   </p>
+                  {device.last_sync && <p className="text-xs text-gray-500 dark:text-gray-400">
+                    {t("settings.devices.sync")} · {new Date(device.last_sync).toLocaleString()} · {t("settings.devices.links")} {device.connections}
+                  </p>}
                 </div>
               </div>
               <button type="button" className={logoutButton} disabled={working} onClick={() => void revoke(device)}>

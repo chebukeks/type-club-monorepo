@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_session
 from app.replies import previews, reply_target
 from app.models import Article, Comment, Notification, User
+from app.publication import reader_title
 from app.routers.auth import check_scope, get_current_user, get_optional_user, get_verified_user
 from app.schemas import CommentCreateRequest, CommentResponse, CommentUpdateRequest
 
@@ -126,7 +127,7 @@ async def create_comment(
         kind = "comment_reply" if target is not None else "comment"
         session.add(Notification(
             user_id=recipient, sender_id=current_user.id, article_id=article_id, type=kind,
-            data=json.dumps({"snippet": data.content[:100], "article_title": article.title,
+            data=json.dumps({"snippet": data.content[:100], "article_title": reader_title(article),
                              "comment_id": comment.id}),
         ))
 

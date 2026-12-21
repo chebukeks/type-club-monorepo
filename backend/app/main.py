@@ -12,8 +12,12 @@ from slowapi.middleware import SlowAPIMiddleware
 from sqlalchemy import text
 from app.config import settings
 from app.models import Base
+from app.publication import migrate_publications
 from app.database import engine
 from app.rate_limit import limiter
+from app.routers.trash import purge_expired
+from app.routers import trash
+from app.routers import file_sync
 from app.routers import projects, auth, articles, users, comments, stats, og, og_image, sitemap, notifications, images, api_keys
 
 logging.basicConfig(level=settings.log_level.upper())
@@ -55,6 +59,8 @@ app.add_middleware(
     expose_headers=["X-Total-Count"],
 )
 
+app.include_router(trash.router)
+app.include_router(file_sync.router)
 app.include_router(auth.router)
 app.include_router(projects.router)
 app.include_router(articles.router)
@@ -88,6 +94,8 @@ async def run_periodic_cleanup():
             # Run cleanup
             async with async_session() as session:
                 await cleanup_orphaned_images(session)
+                await purge_expired(session)
+                await file_sync.purge_transfers(session)
         except Exception as e:
             logger.error(f"Error during image cleanup: {e}")
         # Sleep for 1 hour
@@ -106,6 +114,8 @@ async def startup():
         await conn.run_sync(Base.metadata.create_all)
         await conn.execute(text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS reply_to_id INTEGER REFERENCES comments(id) ON DELETE SET NULL"))
         await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_comments_reply_to_id ON comments(reply_to_id)"))
+        await conn.execute(text("ALTER TABLE typeclub_project_articles ADD COLUMN IF NOT EXISTS document_name VARCHAR(255)"))
+        await conn.execute(text("ALTER TABLE typeclub_projects ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ"))
         await conn.execute(text("ALTER TABLE typeclub_projects ADD COLUMN IF NOT EXISTS include_links BOOLEAN NOT NULL DEFAULT FALSE"))
         await conn.execute(text("ALTER TABLE typeclub_projects ADD COLUMN IF NOT EXISTS folders JSON NOT NULL DEFAULT '[]'"))
         await conn.execute(text("ALTER TABLE typeclub_project_members ADD COLUMN IF NOT EXISTS permissions JSON NOT NULL DEFAULT '[]'"))
@@ -115,6 +125,9 @@ async def startup():
         await conn.execute(text("ALTER TABLE typeclub_project_messages ADD COLUMN IF NOT EXISTS reply_to_id INTEGER REFERENCES typeclub_project_messages(id) ON DELETE SET NULL"))
         await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_typeclub_project_messages_reply_to_id ON typeclub_project_messages(reply_to_id)"))
         await conn.execute(text("ALTER TABLE typeclub_articles ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ"))
+        await conn.execute(text("ALTER TABLE typeclub_articles ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ"))
+        await conn.execute(text("ALTER TABLE typeclub_articles ADD COLUMN IF NOT EXISTS delete_everywhere BOOLEAN NOT NULL DEFAULT FALSE"))
+        await migrate_publications(conn)
         await conn.execute(text("UPDATE typeclub_articles SET published_at = updated_at WHERE access_state = 'public' AND published_at IS NULL"))
         await conn.execute(text("ALTER TABLE typeclub_users ADD COLUMN IF NOT EXISTS avatar_url VARCHAR(500);"))
         await conn.execute(text("ALTER TABLE typeclub_users ADD COLUMN IF NOT EXISTS bio TEXT;"))

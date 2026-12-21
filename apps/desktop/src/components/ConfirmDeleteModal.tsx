@@ -10,6 +10,7 @@ import { useEditor } from '../context/EditorContext'
 interface ConfirmDeleteModalProps {
   isOpen: boolean
   itemName: string
+  detail?: string
   onConfirm: () => void
   onCancel: () => void
 }
@@ -17,6 +18,7 @@ interface ConfirmDeleteModalProps {
 export function ConfirmDeleteModal({
   isOpen,
   itemName,
+  detail,
   onConfirm,
   onCancel,
 }: ConfirmDeleteModalProps) {
@@ -31,7 +33,7 @@ export function ConfirmDeleteModal({
         e.preventDefault()
         e.stopPropagation()
         onCancel()
-      } else if (e.key === 'Enter') {
+      } else if (e.key === 'Enter' && !detail && !(e.target instanceof HTMLButtonElement)) {
         e.preventDefault()
         e.stopPropagation()
         onConfirm()
@@ -40,7 +42,7 @@ export function ConfirmDeleteModal({
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [isOpen, onConfirm, onCancel])
+  }, [isOpen, onConfirm, onCancel, detail])
 
   if (!isOpen) return null
 
@@ -55,6 +57,7 @@ export function ConfirmDeleteModal({
         ref={modalRef}
         role="dialog"
         aria-modal="true"
+        aria-label={t("dialog.delete.title")}
         className="w-[400px] max-w-[90vw] bg-[var(--bg-elevated)] backdrop-blur-xl border border-[var(--border-strong)] rounded-2xl shadow-2xl flex flex-col animate-in zoom-in-95 duration-150"
         style={{ padding: '22px 24px', gap: '18px' }}
       >
@@ -71,25 +74,26 @@ export function ConfirmDeleteModal({
               {t('dialog.delete.title')}
             </h3>
             <p className="text-[12px] text-[var(--text-muted)] mt-1">
-              {t('dialog.delete.detail')}
+              {detail ?? t('dialog.delete.detail')}
             </p>
           </div>
         </div>
 
         {/* Message */}
         <div
-          className="bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-xl text-[13px] text-[var(--text-secondary)] break-all flex items-start"
+          className="bg-[var(--bg-surface)] border border-[var(--border-default)] rounded-xl text-[13px] text-[var(--text-secondary)] [overflow-wrap:anywhere] flex items-start"
           style={{ padding: '12px 14px', gap: '10px' }}
         >
           <AlertCircle size={16} className="text-[var(--text-muted)] flex-shrink-0 mt-0.5" />
           <span className="leading-snug">
-            {t('dialog.delete.message', { name: itemName })}
+            {detail ? itemName : t('dialog.delete.message', { name: itemName })}
           </span>
         </div>
 
         {/* Action Buttons */}
         <div className="flex items-center justify-end" style={{ gap: '10px', paddingTop: '4px' }}>
           <button
+            autoFocus={!!detail}
             onClick={onCancel}
             className="rounded-lg text-[13px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] border border-transparent transition-colors cursor-pointer"
             style={{ padding: '8px 16px' }}

@@ -1,4 +1,6 @@
 import hashlib
+import posixpath
+from urllib.parse import unquote
 import json
 from datetime import datetime, timedelta, timezone
 import secrets
@@ -10,12 +12,15 @@ from sqlalchemy import func, select, or_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.article_cover import published_cover_url
 from app.database import get_session
 from app.models import Article, ArticleLike, CollaborationMember, Notification, User, ProjectArticle, Project
 from app.routers.projects import rights
 from app.config import settings
 from app.rate_limit import limiter
-from app.reader import attribute_local_notes, reader_markdown
+from app.reader import attribute_local_notes
+from app.publication import capture, publication_status, reader_content, reader_title, reader_title_sql, retained_tasks, task_ids
+from app.reader import reader_markdown
 from app.collab_reload import notify_collab_server_reload
 from app.utils import escape_like
 from app.routers.auth import authenticate_user, check_scope, get_current_user, get_moderator_user, get_optional_user, get_verified_user
@@ -34,6 +39,8 @@ from app.schemas import (
     ModerateRequest,
     ModerateResponse,
     PublicationOptions,
+    PublicationSnapshot,
+    RestorePublication,
     ShareLinkResponse,
     SyncStateRequest,
     TaskStateRequest,
@@ -65,8 +72,14 @@ def _article_to_response(
     return ArticleResponse(
         id=article.id,
         author_id=article.author_id,
-        title=article.title,
-        content=article.content if editor else reader_markdown(article.content),
+        title=article.title if editor else reader_title(article),
+        content=article.content if editor else reader_content(article),
+        publication_status=publication_status(article) if editor else None,
+        published_snapshot=PublicationSnapshot(
+            title=reader_title(article), content=reader_content(article)
+        ) if editor and current_user and article.published_content is not None else None,
+        publication_updated_at=article.publication_updated_at,
+        shared_tasks=article.shared_tasks if article.checkbox_mode == "document" else None,
         access_state=article.access_state,
         publication=PublicationOptions(download_roles=article.download_roles, checkbox_mode=article.checkbox_mode),
         can_download=_can_download(article, current_user),
@@ -85,10 +98,11 @@ def _article_to_response(
 def _article_to_list_item(article: Article, my_roles: list[str] | None = None, current_user: User | None = None) -> ArticleListItem:
     return ArticleListItem(
         id=article.id,
-        title=article.title,
+        title=article.title if my_roles is not None else reader_title(article),
         access_state=article.access_state,
         slug=article.slug,
         author_nickname=article.author.nickname,
+        cover_url=published_cover_url(article),
         view_count=len(article.views),
         like_count=len(article.likes),
         comment_count=len(article.comments),
@@ -117,7 +131,7 @@ async def list_articles(
     if not (current_user and current_user.role == "moderator"):
         conditions.append(Article.access_state == "public")
     if q and q.strip():
-        conditions.append(Article.title.ilike(f"%{escape_like(q.strip())}%", escape="\\"))
+        conditions.append(reader_title_sql().ilike(f"%{escape_like(q.strip())}%", escape="\\"))
 
     query = select(Article)
     count_query = select(func.count(Article.id))
@@ -235,6 +249,7 @@ async def create_article(
     existing = (
         await session.execute(
             select(Article).where(Article.author_id == current_user.id, Article.slug == slug)
+            .execution_options(include_trashed=True)
         )
     ).scalar_one_or_none()
     if existing:
@@ -249,6 +264,8 @@ async def create_article(
         published_at=datetime.now(timezone.utc) if data.access_state == "public" else None,
         **(data.publication.model_dump() if data.publication else {}),
     )
+    if article.access_state in ("link", "public"):
+        capture(article, article.title, article.content)
     session.add(article)
     await session.commit()
     await session.refresh(article)
@@ -314,6 +331,44 @@ async def get_article(
     return response
 
 
+@router.get("/{article_id}/relative")
+async def resolve_relative(article_id: int, href: str, working: bool = False,
+                           current_user: User | None = Depends(get_optional_user),
+                           session: AsyncSession = Depends(get_session)):
+    unavailable = HTTPException(404, "Link unavailable")
+    source = await session.get(Article, article_id)
+    placement = await session.get(ProjectArticle, article_id)
+    if not source or not placement or not await session.get(Project, placement.project_id):
+        raise unavailable
+    editor = current_user and _user_can_access(source, current_user)
+    if source.access_state == "blocked" or (not editor and source.access_state not in ("public", "link")):
+        raise unavailable
+    content = source.content if working and editor else reader_content(source)
+    raw = unquote(href.split("#", 1)[0])
+    if (href not in content and unquote(href) not in content) or raw.startswith("/") or "\\" in raw:
+        raise unavailable
+    path = posixpath.normpath(posixpath.join(placement.folder, raw))
+    folder, name = posixpath.split(path)
+    if path.startswith("../") or not name.lower().endswith((".md", ".markdown")):
+        raise unavailable
+    entries = await session.execute(select(Article, ProjectArticle.document_name, User.nickname)
+        .join(ProjectArticle, ProjectArticle.article_id == Article.id).join(User, User.id == Article.author_id)
+        .where(ProjectArticle.project_id == placement.project_id, ProjectArticle.folder == folder,
+               Article.access_state != "blocked"))
+    matches = []
+    for article, document_name, nickname in entries:
+        if (document_name or (reader_title(article) + ".md")) != name:
+            continue
+        can_edit = current_user and _user_can_access(article, current_user)
+        if can_edit and working:
+            matches.append(f"/editor/{article.id}")
+        elif article.access_state in ("public", "link"):
+            matches.append(f"/{nickname}/{article.slug}")
+    if len(matches) != 1:
+        raise unavailable
+    return {"path": matches[0]}
+
+
 @router.get("/{article_id}/download")
 async def download_article(
     article_id: int,
@@ -329,7 +384,43 @@ async def download_article(
         raise HTTPException(status_code=403, detail="Download is disabled for this role")
     if include_notes and current_user and _user_can_access(article, current_user):
         return {"content": article.content}
-    return {"content": reader_markdown(article.content)}
+    return {"content": reader_content(article)}
+
+
+@router.post("/{article_id}/restore-publication", status_code=204)
+async def restore_publication(
+    article_id: int,
+    data: RestorePublication,
+    current_user: User = Depends(get_verified_user),
+    session: AsyncSession = Depends(get_session),
+):
+    check_scope(current_user, "articles:write")
+    check_scope(current_user, "articles:manage")
+    article = await session.get(Article, article_id)
+    if not article or article.published_content is None:
+        raise HTTPException(404, "No publication to restore")
+    if article.author_id != current_user.id or article.access_state == "blocked":
+        raise HTTPException(403, "Only the author can restore a publication")
+    if data.published_content != reader_content(article):
+        raise HTTPException(409, "Publication changed")
+    if not settings.publication_updates_enabled:
+        raise HTTPException(503, "Publication updates are temporarily disabled")
+    # Do not hold a database lock while the room flushes its transaction.
+    # The room owns the latest text, which can be newer than the DB.
+    try:
+        async with httpx.AsyncClient(timeout=12) as client:
+            response = await client.post(
+                settings.collab_internal_url.rstrip("/") + "/internal/restore-publication",
+                headers={"Authorization": f"Bearer {settings.service_token}"},
+                json={"articleId": article_id, "expected": data.working_content, "content": data.published_content},
+            )
+    except httpx.RequestError:
+        raise HTTPException(503, "Unable to contact the article room") from None
+    if response.status_code == 409:
+        raise HTTPException(409, "Working text changed. Compare again")
+    if response.status_code != 204:
+        raise HTTPException(503, "Unable to confirm restoration")
+    return Response(status_code=204)
 
 
 @router.patch("/{article_id}/task-state", status_code=204)
@@ -340,7 +431,7 @@ async def update_task_state(
     session: AsyncSession = Depends(get_session),
 ):
     check_scope(current_user, "tasks:write", "articles:write")
-    article = await session.get(Article, article_id)
+    article = await session.get(Article, article_id, with_for_update=True)
     if not article:
         raise HTTPException(status_code=404, detail="Article not found")
     if article.checkbox_mode != "document" or (
@@ -348,7 +439,14 @@ async def update_task_state(
     ):
         raise HTTPException(status_code=403, detail="Shared checkboxes are unavailable")
 
-    # Write through the active Yjs document so a checkbox update cannot replace concurrent edits.
+    if article.access_state in ("link", "public"):
+        if data.task_id not in await task_ids(reader_content(article)):
+            raise HTTPException(409, "The checkbox has changed")
+        article.shared_tasks = {**(article.shared_tasks or {}), data.task_id: data.checked}
+        await session.commit()
+        return Response(status_code=204)
+
+    # An unpublished, team-only document still has only its live checkboxes.
     collab_url = settings.collab_internal_url.rstrip("/")
     headers = {"Authorization": f"Bearer {settings.service_token}"}
     try:
@@ -376,27 +474,41 @@ async def update_article(
 ):
     if data.content is not None:
         check_scope(current_user, "articles:write")
-    if data.title is not None or data.access_state is not None or data.slug is not None or data.publication is not None:
+    if data.publish_snapshot is not None or data.title is not None or data.access_state is not None or data.slug is not None or data.publication is not None:
         check_scope(current_user, "articles:manage")
-    article = await session.get(Article, article_id)
+    article = await session.get(Article, article_id, with_for_update=True)
     if not article:
         raise HTTPException(status_code=404, detail="Article not found")
     if not _user_can_edit(article, current_user):
         raise HTTPException(status_code=403, detail="Not your article")
     if current_user.id != article.author_id and (
-        data.access_state is not None or data.slug is not None or data.publication is not None
+        data.publish_snapshot is not None or data.access_state is not None or data.slug is not None or data.publication is not None
     ):
         raise HTTPException(status_code=403, detail="Only the author can publish")
 
     if article.access_state == "blocked" and data.access_state and data.access_state != "blocked":
         raise HTTPException(status_code=403, detail="Cannot change state of blocked article")
+    if data.publication_project is not None:
+        if data.publish_snapshot is None or current_user.id != article.author_id:
+            raise HTTPException(403, "Author review required")
+        placement = await session.get(ProjectArticle, article_id)
+        if not placement or placement.project_id != data.publication_project or article.access_state != data.expected_access:
+            raise HTTPException(409, "Project or access changed")
+        from app.routers.projects import access
+        await access(session, data.publication_project, current_user)
+    if data.publish_snapshot is not None and not settings.publication_updates_enabled:
+        raise HTTPException(503, "Publication updates are temporarily disabled")
+    if data.publish_snapshot is not None and (data.access_state or article.access_state) not in ("public", "link"):
+        raise HTTPException(422, "Select a reader visibility before publishing")
 
     if data.title is not None and data.title != article.title:
         if not await _can_rename(session, article, current_user):
             raise HTTPException(403, "Cannot rename project article")
         article.title = data.title
     content = data.content if data.content is not None else article.content
-    if data.access_state in ("link", "public") or (data.content is not None and article.author_id == current_user.id):
+    legacy_first_publish = (data.publish_snapshot is None and article.published_content is None
+                            and data.access_state in ("link", "public"))
+    if legacy_first_publish or (data.content is not None and article.author_id == current_user.id):
         content = attribute_local_notes(content, current_user.id, current_user.nickname)
     content_updated = content != article.content
     if content_updated:
@@ -405,6 +517,13 @@ async def update_article(
         if data.access_state == "public" and article.access_state != "public":
             article.published_at = datetime.now(timezone.utc)
         article.access_state = data.access_state
+    if data.publish_snapshot is not None:
+        article.shared_tasks = await retained_tasks(article, reader_markdown(data.publish_snapshot.content))
+        capture(article, data.publish_snapshot.title, data.publish_snapshot.content)
+    elif data.access_state in ("link", "public") and article.published_content is None:
+        # Older clients may publish for the first time, but saving settings
+        # must never replace a previously reviewed edition.
+        capture(article, article.title, article.content)
     if data.publication is not None:
         article.download_roles = data.publication.download_roles
         article.checkbox_mode = data.publication.checkbox_mode
@@ -415,7 +534,7 @@ async def update_article(
                     Article.author_id == current_user.id,
                     Article.slug == data.slug,
                     Article.id != article_id,
-                )
+                ).execution_options(include_trashed=True)
             )
         ).scalar_one_or_none()
         if existing:
@@ -458,15 +577,27 @@ async def delete_article(
     article_id: int,
     current_user: User = Depends(get_verified_user),
     session: AsyncSession = Depends(get_session),
+    everywhere: bool = False,
 ):
     check_scope(current_user, "articles:delete")
-    article = await session.get(Article, article_id)
+    article = await _lock_article(session, article_id)
     if not article:
         raise HTTPException(status_code=404, detail="Article not found")
     if article.author_id != current_user.id and current_user.role != "moderator":
         raise HTTPException(status_code=403, detail="Not your article")
 
-    await session.delete(article)
+    if everywhere and current_user.id != article.author_id:
+        raise HTTPException(403, "Only the author may remove device copies")
+    if everywhere and not settings.file_sync_enabled:
+        raise HTTPException(503, "File sync paused")
+    if article.author_id == current_user.id:
+        article.deleted_at = datetime.now(timezone.utc)
+        article.delete_everywhere = everywhere
+        if article.access_state != "blocked":
+            article.access_state = "private"
+        article.share_token = None
+    else:
+        await session.delete(article)
     await session.commit()
     return None
 
@@ -847,16 +978,24 @@ async def collaboration_identity(
     x_user_token: str | None = Header(None),
     _service: None = Depends(_verify_service_token),
     session: AsyncSession = Depends(get_session),
+    x_file_sync: str | None = Header(None),
 ):
     article = await session.get(Article, article_id)
     if not article or article.access_state == "blocked":
         raise HTTPException(status_code=404, detail="Article not found")
     if x_guest_token:
+        if x_file_sync == "1":
+            raise HTTPException(403, "Device session required")
         return _guest_identity(article, x_guest_token)
     user = await authenticate_user(f"Bearer {x_user_token or ''}", session)
     await get_verified_user(user)
     check_scope(user, "articles:write")
     role = "author" if article.author_id == user.id else _get_collaborator_role(article, user.id)
+    file_role = role == "author" or (settings.participant_sync_enabled and role == "co_author"
+                                     and _can_download(article, user))
+    if x_file_sync == "1" and (not settings.file_sync_enabled or not file_role
+                               or not getattr(user, "_auth_session_id", None)):
+        raise HTTPException(403, "File sync not permitted")
     if not role:
         raise HTTPException(status_code=403, detail="User has no access to this article")
     return {"user_id": user.id, "nickname": user.nickname, "role": role}

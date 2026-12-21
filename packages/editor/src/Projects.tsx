@@ -2,23 +2,27 @@ import { useState, useLayoutEffect, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import type { TranslationKey } from './i18n'
 import {
-  ArrowLeft, ChevronRight, FolderPlus, Settings2, Pencil, Copy, FilePlus, Files, FileText, Folder, FolderInput, Folders, Globe,
+  Ellipsis, ArrowLeft, ChevronRight, FolderPlus, Settings2, Pencil, Copy, FilePlus, Files, FileText, Folder, FolderInput, Folders, Globe,
   Link2, Lock, MessageCircle, Plus, RefreshCw, Reply as ReplyIcon, Search, Send, Upload, User, UserPlus, Users, X,
 } from 'lucide-react'
+import { PublicationReview } from './PublicationReview'
+import type { Edition, PublicationInfo } from './editor/readerMarkdown'
 import { ReplyPreview, type Reply } from './ReplyPreview'
 import { handleSendKey } from './sendKey'
+import { isProjectDocument } from './documentPaths'
 import './projects.css'
 
 type T = (key: TranslationKey) => string
 type Api = {
   get<T>(path: string): Promise<T>
   post<T>(path: string, data?: unknown): Promise<T>
+  patch<T>(path: string, data?: unknown): Promise<T>
   delete<T>(path: string): Promise<T>
 }
 type Props = { api: Api; t: T }
 type Role = 'editor' | 'co_author'
 type Project = { id: number; name: string; nickname: string; owner: boolean; accepted: boolean; role: Role }
-type Article = { id: number; title: string; slug: string; nickname: string; folder: string; access_state: string }
+type Article = { id: number; author_id: number; title: string; slug: string; nickname: string; folder: string; access_state: string }
 const permissions = ['create_articles', 'create_folders', 'manage_articles', 'manage_folders', 'invite', 'manage_members'] as const
 type Permission = typeof permissions[number]
 type Member = { user_id: number; nickname: string; role: Role; accepted: boolean; permissions: Permission[] }
@@ -33,12 +37,13 @@ function ancestors(path: string) {
   return parts.map((_, i) => parts.slice(0, i + 1).join('/'))
 }
 
-function Tree({ articles, t, open, move, remove, folder = '', navigate, add, paths, createFolder, editFolder, edit }: {
-  articles: Article[]; t: T; open?: (id: number) => void; move?: (a: Article) => void; remove?: (a: Article) => void
+function Tree({ initialQuery = '', articles, t, open, move, remove, folder = '', navigate, add, paths, createFolder, editFolder, edit }: {
+  initialQuery?: string; articles: Article[]; t: T; open?: (id: number, query: string) => void; move?: (a: Article) => void; remove?: (a: Article) => void
   paths?: string[]; createFolder?: () => void; editFolder?: (path: string) => void; edit?: (a: Article) => void
   folder?: string; navigate?: (path: string) => void; add?: () => void
 }) {
-  const [query, search] = useState('')
+  const [query, search] = useState(initialQuery)
+  const [expandedRow, expandRow] = useState<number>()
   const [local, setLocal] = useState('')
   const current = navigate ? folder : local
   const visit = navigate ?? setLocal
@@ -78,15 +83,19 @@ function Tree({ articles, t, open, move, remove, folder = '', navigate, add, pat
     {files.map(a => {
       const label = <><FileText/><span>{a.title}{filter && a.folder && <small>{a.folder}</small>}</span></>
       const status = a.access_state === 'public' ? 'publish.public' : a.access_state === 'link' ? 'publish.link' : 'publish.private'
-      return <div className="tc-row" key={a.id}>
-        {open ? <button className="tc-title" onClick={() => open(a.id)}>{label}</button>
+      return <div className="tc-row tc-document" key={a.id}>
+        {open ? <button className="tc-title" onClick={() => open(a.id, query)}>{label}</button>
           : <a className="tc-title" href={'/' + encodeURIComponent(a.nickname) + '/' + encodeURIComponent(a.slug)}>{label}</a>}
-        {open && <small className="tc-status" title={t(status)} aria-label={t(status)}>
+        {open && <small className="tc-status" title={t(status)}>
           {a.access_state === 'public' ? <Globe/> : a.access_state === 'link' ? <Link2/> : <Lock/>}<span>{t(status)}</span>
         </small>}
-        {edit && <button title={t('project.articleSettings')} aria-label={t('project.articleSettings') + ' · ' + a.title} onClick={() => edit(a)}><Settings2/></button>}
-        {move && <button title={t('project.move')} aria-label={t('project.move') + ' · ' + a.title} onClick={() => move(a)}><FolderInput/></button>}
-        {remove && <button title={t('project.detach')} aria-label={t('project.detach') + ' · ' + a.title} onClick={() => remove(a)}><X/></button>}
+        {(edit || move || remove) && <button className="tc-row-toggle" aria-expanded={expandedRow === a.id}
+          aria-label={t('project.actions') + ' · ' + a.title} onClick={() => expandRow(expandedRow === a.id ? undefined : a.id)}><Ellipsis/></button>}
+        {expandedRow === a.id && <div className="tc-actions tc-row-actions">
+        {edit && <button title={t('project.articleSettings')} aria-label={t('project.articleSettings') + ' · ' + a.title} onClick={() => edit(a)}><Settings2/>{t('project.articleSettings')}</button>}
+        {move && <button title={t('project.move')} aria-label={t('project.move') + ' · ' + a.title} onClick={() => move(a)}><FolderInput/>{t('project.move')}</button>}
+        {remove && <button title={t('project.detach')} aria-label={t('project.detach') + ' · ' + a.title} onClick={() => remove(a)}><X/>{t('project.detach')}</button>}
+        </div>}
       </div>
     })}
     {!files.length && !folders.size && <p className="tc-empty">{t(filter ? 'project.noMatches' : 'project.empty')}</p>}
@@ -107,7 +116,7 @@ export function PublicProject({ api, t, id }: Props & { id: number }) {
   </> : t(error ? 'project.error' : 'common.loading')}</section>
 }
 
-function Chat({ api, t, path, focus }: Props & { path: string; focus?: number }) {
+function Chat({ api, t, path, focus, onRead }: Props & { path: string; focus?: number; onRead?: (id: number) => void }) {
   const [reply, setReply] = useState<Reply>()
   const input = useRef<HTMLTextAreaElement>(null)
   const [messages, set] = useState<Message[]>([])
@@ -127,6 +136,9 @@ function Chat({ api, t, path, focus }: Props & { path: string; focus?: number })
   const [sending, send] = useState(false)
   const [sendError, setSendError] = useState(false)
   const latest = messages[0]?.id
+  useEffect(() => {
+    if (latest && !before && !document.hidden) onRead?.(latest)
+  }, [messages, latest, before, onRead])
   useLayoutEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight
   }, [latest])
@@ -241,21 +253,95 @@ function MemberRow({ member, t, allowed, save, remove }: {
   </>
 }
 
-type WorkspaceProps = Props & { initialProject?: number; chat?: number; message?: number; dismissChat?: () => void; siteUrl: string; userId: number; open: (id: number) => void }
+type BatchEntry = Article & Edition & PublicationInfo & { selected: boolean; result?: 'ok' | 'failed' }
+function BatchPublish({ api, t, userId, articles, project }: Props & { userId: number; articles: Article[]; project: number }) {
+  const [items, setItems] = useState<BatchEntry[]>()
+  const [busy, setBusy] = useState(false)
+  async function review() {
+    setBusy(true)
+    const rows: BatchEntry[] = []
+    try {
+      for (const article of articles) {
+        if (article.author_id !== userId || article.access_state === 'blocked') continue
+        try {
+          const current = await api.get<Article & Edition & PublicationInfo>('/articles/' + article.id)
+          if (current.author_id !== userId || current.publication_status === 'blocked' ||
+              current.publication_status === 'published') continue
+          rows.push({ ...article, ...current, selected: current.publication_status === 'changed' })
+        } catch { rows.push({ ...article, content: '', selected: false, result: 'failed' }) }
+      }
+      setItems(rows)
+    } finally { setBusy(false) }
+  }
+  async function publish() {
+    if (!items || !window.confirm(t('projectSync.batchConfirm'))) return
+    setBusy(true)
+    try {
+      for (const item of items.filter(row => row.selected && !row.result)) {
+        let result: BatchEntry['result'] = 'ok'
+        try {
+          await api.patch('/articles/' + item.id, {
+            publication_project: project,
+            expected_access: item.access_state,
+            access_state: item.access_state === 'private' ? 'link' : item.access_state,
+            publish_snapshot: { title: item.title, content: item.content },
+          })
+        } catch { result = 'failed' }
+        setItems(old => old?.map(row => row.id === item.id ? { ...row, result, selected: false } : row))
+      }
+    } finally { setBusy(false) }
+  }
+  if (!items) return <button className="tc-soft tc-batch" disabled={busy} onClick={review}>{t(busy ? 'common.loading' : 'projectSync.reviewBatch')}</button>
+  const count = items.filter(item => item.selected).length
+  return <section className="tc-stack">
+    <p>{t('projectSync.batchHint')}</p>
+    {!items.length && <p>{t('publish.same')}</p>}
+    {items.map(item => <section key={item.id}>
+      <label><input type="checkbox" checked={item.selected} disabled={busy || !!item.result}
+        onChange={() => setItems(items.map(row => row.id === item.id ? { ...row, selected: !row.selected } : row))}/>
+        {[item.folder, item.title].filter(Boolean).join(' / ')} · {t(item.access_state === 'public' ? 'publish.public' : 'publish.link')}</label>
+      {item.result ? <p role="status">{t(item.result === 'ok' ? 'publish.active' : 'publish.publishFailed')}</p> :
+        <PublicationReview draft={item} previous={item.published_snapshot} t={t} date={item.publication_updated_at}
+          interactive={false} tasks={item.shared_tasks}/>}
+    </section>)}
+    <div className="tc-actions">
+      <button disabled={busy} onClick={() => setItems(undefined)}>{t('common.close')}</button>
+      <button className="tc-primary" disabled={busy || !count} onClick={publish}>{t('projectSync.batch')} · {count}</button>
+    </div>
+  </section>
+}
+
+type ReturnPoint = { id: number; folder: string; query: string; scroll: number }
+type WorkspaceProps = Props & { desktop?: boolean; projectActions?: React.ReactNode; connectFolder?: (id: number) => void; initialProject?: number; chat?: number; message?: number; dismissChat?: () => void; siteUrl: string; userId: number; open: (id: number, project: number) => void; chatUnread?: boolean; onChatRead?: (id: number) => void }
 export function Projects(props: WorkspaceProps & { sidebar?: boolean; triggerClassName?: string }) {
   const [shown, show] = useState(false)
+  const [resume, setResume] = useState<ReturnPoint>()
+  const key = 'project-return-' + props.userId
+  function returnPoint(): ReturnPoint | undefined {
+    if (props.chat) return
+    if (!props.initialProject) return resume
+    try {
+      const value = JSON.parse(sessionStorage.getItem(key) || 'null')
+      if (value?.id === props.initialProject) return value
+    } catch { /* Session storage may be disabled. */ }
+  }
+  function remember(point: ReturnPoint) {
+    setResume(point)
+    try { sessionStorage.setItem(key, JSON.stringify(point)) } catch { /* in-memory only */ }
+  }
   const close = () => { show(false); if (props.chat || props.initialProject) props.dismissChat?.() }
   return <>
     <button type="button" className={props.triggerClassName ?? ('tc-launch' + (props.sidebar ? ' tc-sidebar' : ''))} onClick={() => show(true)}>
       <Folders size={17}/>{props.t('project.projects')}{props.sidebar && <ChevronRight size={15}/>}</button>
-    {(shown || !!props.chat || !!props.initialProject) && createPortal(<Workspace key={[props.userId, props.initialProject, props.chat, props.message].join('-')} {...props} close={close} />, document.body)}
+    {(shown || !!props.chat || !!props.initialProject) && createPortal(<Workspace key={[props.userId, props.initialProject, props.chat, props.message].join('-')} {...props} resume={returnPoint()} remember={remember} close={() => { setResume(undefined); close() }} />, document.body)}
   </>
 }
 
-function Workspace({ api, t, open, close, userId, siteUrl, chat, message, initialProject }: WorkspaceProps & { close: () => void }) {
+export function Workspace({ api, t, desktop, projectActions, connectFolder, open, close, resume, remember, userId, siteUrl, chat, message, initialProject, chatUnread, onChatRead }: WorkspaceProps & { close: () => void; resume?: ReturnPoint; remember: (point: ReturnPoint) => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [list, setList] = useState<Project[]>([])
-  const [id, select] = useState<number | undefined>(chat ?? initialProject)
+  const [removed, setRemoved] = useState<{id: number; name: string}[]>()
+  const [id, select] = useState<number | undefined>(chat ?? initialProject ?? resume?.id)
   const [data, setData] = useState<Detail>()
   const [optionsList, setAvailable] = useState<Pick<Article, 'id' | 'title'>[]>()
   const available = optionsList ?? []
@@ -274,7 +360,22 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message, initia
   const [loaded, setLoaded] = useState(false)
   const [invited, resetInvite] = useState(0)
   const [inviteRole, setInviteRole] = useState<Role>('editor')
-  const [currentFolder, browse] = useState('')
+  const [currentFolder, browse] = useState(resume?.folder ?? '')
+  const restore = useRef(resume)
+  const body = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (body.current && data && restore.current) {
+      body.current.scrollTop = restore.current.scroll
+      restore.current = undefined
+    }
+  }, [data])
+  function openDocument(article: number, query: string, folder = currentFolder) {
+    if (!id) return
+    const point = { id, folder, query, scroll: body.current?.scrollTop ?? 0 }
+    close()
+    remember(point)
+    open(article, id)
+  }
   const [subfolder, setSubfolder] = useState('')
   const [targetFolder, setTargetFolder] = useState('')
   type Action = 'settings' | 'newFolder' | 'folderSettings' | 'choose' | 'move' | 'existing' | 'draft' | 'import'
@@ -290,7 +391,7 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message, initia
   }
   const [files, choose] = useState<File[]>([])
   const pick = (items: FileList | null) => { markPicked(true); choose(Array.from(items ?? []).filter(file =>
-    /\.(md|markdown)$/i.test(file.name) && !(file.webkitRelativePath || file.name).split('/').some(part => part.startsWith('.')))) }
+    isProjectDocument(file.webkitRelativePath || file.name))) }
   const [copied, copy] = useState(false)
   const can = (key: Permission) => !!data?.permissions.includes(key)
   const project = list.find(p => p.id === id)
@@ -306,7 +407,7 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message, initia
       if (!current) return
       setList(rows); setLoaded(true)
       if (!id) return
-      if (!rows.some(p => p.id === id && (p.owner || p.accepted))) { select(undefined); setData(undefined); return }
+      if (!rows.some(p => p.id === id && (p.owner || p.accepted))) { if (desktop) { close(); return }; select(undefined); setData(undefined); return }
       const detail = await api.get<Detail>(path)
       if (!current) return
       const options = pickingArticles && detail.permissions.includes('create_articles')
@@ -345,6 +446,8 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message, initia
     finally { working(false); refresh(v => v + 1) }
   }
   function go(next?: number) {
+    if (desktop && !next) { close(); return }
+    restore.current = undefined
     select(next); setData(undefined); switchTab('articles'); start(); browse(''); setCreating(false); setInviteRole('editor'); copy(false)
   }
   function leave(uid: number) {
@@ -377,7 +480,7 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message, initia
     if (!busy) { start(); setCreating(false) }
   }} onClose={close} aria-label={t('project.projects')}>
     <header className="tc-line">
-      {id ? <button disabled={busy} onClick={() => go()} aria-label={t('project.back')} title={t('project.back')}><ArrowLeft/></button> : <Folders className="tc-folder"/>}
+      {id && !desktop ? <button disabled={busy} onClick={() => go()} aria-label={t('project.back')} title={t('project.back')}><ArrowLeft/></button> : <Folders className="tc-folder"/>}
       <h2>{project?.name ?? t('project.projects')}</h2>
       <button disabled={busy} onClick={() => { fail(false); refresh(v => v + 1) }} title={t('project.again')} aria-label={t('project.again')}><RefreshCw/></button>
       <button disabled={busy} onClick={close} aria-label={t('project.close')}><X/></button>
@@ -414,13 +517,29 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message, initia
           <small>{role(p)}</small><ChevronRight/>
         </button>)}
         {!list.length && !error && <p className="tc-empty">{loaded ? <><Folders/>{t('project.begin')}</> : t('common.loading')}</p>}
+        <button className="tc-row" onClick={() => run(async () => setRemoved(await api.get('/trash/projects')))}>
+          {t('projectSync.trash')}</button>
+        {removed?.length === 0 && <p>{t('projectSync.trashEmpty')}</p>}
+        {removed?.map(item => <div key={item.id} className="tc-actions">
+          <strong>{item.name}</strong>
+          <button onClick={() => run(async () => {
+            await api.post('/trash/projects/' + item.id + '/restore')
+            setRemoved(undefined)
+            go(item.id)
+          })}>{t('trash.restore')}</button>
+        </div>)}
       </div> : data && project ? <>
         <nav>{([['articles', Files], ['people', Users], ['chat', MessageCircle], ['share', Globe]] as const).map(([key, Icon]) =>
           <button key={key} aria-pressed={tab === key} onClick={() => { if (tab !== key) { start(); copy(false); switchTab(key) } }}>
             <Icon/>{t(('project.' + key) as TranslationKey)}
+            {key === 'chat' && chatUnread && <span className="tc-project-unread" role="img" aria-label={t('project.chatUnread')}/>}
           </button>)}</nav>
-        <div className="tc-body" key={tab + action}>
+        <div ref={body} className="tc-body" key={tab + action}>
         {tab === 'articles' && <>
+          {!action && projectActions}
+          {!action && connectFolder && <button className="tc-connect" onClick={() => { close(); connectFolder(project.id) }}>
+            <Folder/>{t('fileSync.linkProject')}
+          </button>}
           {!project.owner && <p className="tc-hint">{role(project)} · {t(project.role === 'editor' ? 'project.suggest' : 'project.edit')}</p>}
           {action === 'settings' && moving ? <form className="tc-stack" onSubmit={event => {
             event.preventDefault()
@@ -432,7 +551,8 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message, initia
           }}>
             <strong>{t('project.articleSettings')}</strong>
             <label>{t('project.draftTitle')}<input required maxLength={500} defaultValue={moving.title} name="title"/></label>
-            <label>{t('project.visibility')}<select defaultValue={moving.access_state} name="access_state">
+            {moving.author_id !== userId && <input type="hidden" name="access_state" value={moving.access_state}/>}
+            <label>{t('project.visibility')}<select disabled={moving.author_id !== userId} defaultValue={moving.access_state} name="access_state">
               <option value="private">{t('publish.private')}</option>
               <option value="link">{t('publish.link')}</option>
               <option value="public">{t('publish.public')}</option>
@@ -477,7 +597,7 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message, initia
               void run(async () => {
                 if (action === 'draft') {
                   const draft = await api.post<{id: number}>(path + '/articles', { title: values.get('title'), folder: destination })
-                  close(); open(draft.id); return
+                  openDocument(draft.id, '', destination); return
                 }
                 if (action === 'import') {
                   for (const file of files) {
@@ -542,7 +662,7 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message, initia
           </div> : !data.articles.length && !folders.length && can('create_articles') ? <>
             <h3>{t('project.first')}</h3>{choices}
             {can('create_folders') && <button className="tc-soft" onClick={() => start('newFolder')}><FolderPlus/>{t('project.newFolder')}</button>}
-          </> : <Tree t={t} articles={data.articles} open={aid => { close(); open(aid) }}
+          </> : <Tree t={t} articles={data.articles} initialQuery={restore.current?.query} open={openDocument}
             folder={currentFolder} navigate={browse} paths={folders}
             createFolder={can('create_folders') ? () => start('newFolder') : undefined}
             editFolder={can('manage_folders') ? f => { setTargetFolder(f); start('folderSettings') } : undefined}
@@ -550,6 +670,18 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message, initia
             add={can('create_articles') ? () => start('choose') : undefined}
             move={can('manage_articles') ? a => start('move', a) : undefined}
             remove={can('manage_articles') ? a => { if (confirm(a.title + '\n' + t('project.confirm'))) void run(() => api.delete(path + '/articles/' + a.id)) } : undefined} />}
+          {!action && data.articles.some(article => article.author_id === userId) &&
+            <BatchPublish key={project.id} api={api} t={t} userId={userId} project={project.id} articles={data.articles}/>}
+          {!action && project.owner && <details className="tc-management">
+            <summary>{t('project.actions')} · {project.name}</summary>
+            <button className="tc-leave" onClick={() => {
+              if (confirm(t('projectSync.trashConfirm'))) void run(async () => {
+                await api.post('/trash/projects/' + project.id)
+                setRemoved(undefined)
+                go()
+              })
+            }}>{t('projectSync.trashAction')}</button>
+          </details>}
         </>}
         {tab === 'people' && <>
           <p className="tc-hint">{t('project.access')}</p>
@@ -593,7 +725,7 @@ function Workspace({ api, t, open, close, userId, siteUrl, chat, message, initia
               run(() => api.post(path + '/members/' + m.user_id, {role, permissions}))}/>)}
           {!project.owner && <button className="tc-leave" onClick={() => leave(userId)}>{t('project.leave')}</button>}
         </>}
-        {tab === 'chat' && <Chat api={api} path={path} t={t} focus={chat === id ? message : undefined} />}
+        {tab === 'chat' && <Chat api={api} path={path} t={t} focus={chat === id ? message : undefined} onRead={onChatRead} />}
         {tab === 'share' && <div className="tc-stack">
           <div className="tc-actions">
             <strong>{t(data.listed ? 'project.online' : 'project.hidden')}</strong>

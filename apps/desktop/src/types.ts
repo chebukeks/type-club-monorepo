@@ -137,6 +137,7 @@ export type FocusMode = 'none' | 'paragraph' | 'sentence' | 'lines';
 
 /** Вкладка открытого файла в редакторе */
 export interface Tab {
+  edition?: import('@type-club/editor').PublicationInfo
   id: string;
   filePath: string;
   fileName: string;
@@ -239,7 +240,8 @@ export interface AppState {
 
 /** Действия для редьюсера состояния */
 export type AppAction =
-  | { type: 'OPEN_FILE'; payload: { filePath: string; fileName: string; content: string; articleId?: number } }
+  | { type: 'OPEN_FILE'; payload: { filePath: string; fileName: string; content: string; articleId?: number; edition?: import('@type-club/editor').PublicationInfo } }
+  | { type: 'SET_PUBLICATION'; payload: { articleId: number; title: string; edition: import('@type-club/editor').PublicationInfo } }
   | { type: 'CLOSE_TAB'; payload: { tabId: string } }
   | { type: 'TRASH_SUCCESS'; payload: { path: string } }
   | { type: 'SET_ACTIVE_TAB'; payload: { tabId: string } }
@@ -329,17 +331,23 @@ export interface IElectronAPI {
   exists: (filePath: string) => Promise<boolean>;
   createDir: (dirPath: string) => Promise<void>;
   renameItem: (oldPath: string, newPath: string) => Promise<void>;
+  syncGrant?: (id: string, filePath: string | null, remember: boolean, directory?: boolean) => Promise<void>;
+  syncRoot: (path: string) => Promise<{ repository: boolean; branch: string | null; available: number | null }>;
+  syncSizes: (root: string, paths: string[]) => Promise<[number, string][]>;
+  syncCreate: (root: string, relative: string, content?: string) => Promise<void>;
+  trashSyncCopy: (filePath: string, expectedContent: string) => Promise<void>;
   deleteItem: (filePath: string) => Promise<void>;
   showItemInFolder: (filePath: string) => void;
   copyFileToClipboard: (filePath: string) => Promise<boolean>;
   startFileDrag: (filePath: string) => Promise<boolean>;
   getPathForFile: (file: File) => string;
-  saveLocalImage: (filePath: string, filename: string, base64: string) => Promise<string | null>;
+  readSyncImage: (filePath: string, fileUrl: string) => Promise<string>;
+  saveLocalImage: (filePath: string, filename: string, base64: string, folder?: string) => Promise<string | null>;
   confirmDelete: (itemName: string) => Promise<boolean>;
   openFolder: () => Promise<string | null>;
   openFile: () => Promise<OpenFileResult | null>;
   importFile: () => Promise<OpenFileResult | null>;
-  saveFileAs: (content: string, defaultName: string) => Promise<{ filePath: string } | null>;
+  saveFileAs: (content: string, defaultName: string, createNew?: boolean) => Promise<{ filePath: string } | null>;
   rendererReady?: () => void;
   importElectronProfile?: (includeHistory: boolean) => Promise<void>;
   minimizeWindow: () => void;
@@ -388,6 +396,9 @@ export interface IElectronAPI {
   onBeforeClose: (callback: () => void) => () => void;
   /** Подтвердить закрытие окна (разрешить) */
   confirmClose: () => void;
+  syncConditions?: () => Promise<import('./utils/syncPolicy').Conditions>;
+  syncTray?: (open: string, quit: string) => Promise<void>;
+  syncStartup?: (enabled?: boolean) => Promise<boolean>;
   /** Увеличить масштаб интерфейса */
   zoomIn: () => number;
   /** Уменьшить масштаб интерфейса */

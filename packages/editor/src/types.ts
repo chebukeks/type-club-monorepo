@@ -37,13 +37,14 @@ export interface EditorProps {
   onRawTextarea?: (textarea: HTMLTextAreaElement | null) => void
   rawSearchMatch?: { from: number; to: number } | null
   interactiveTasks?: boolean
+  sharedTasks?: Record<string, boolean> | null
   taskProgressKey?: string
   onSaveTask?: (id: string, checked: boolean) => Promise<void>
   className?: string
   focusMode?: FocusMode
   onTocUpdate?: (toc: TocItem[], suggestions?: SuggestionItem[]) => void
   extraPlugins?: Plugin[]
-  resolveImageSrc?: (src: string) => string
+  resolveImageSrc?: (src: string) => string | Promise<string>
   containerStyle?: React.CSSProperties
   collaboration?: CollaborationConfig
   userRole?: 'author' | 'co_author' | 'editor' | null

@@ -94,7 +94,7 @@ export const interactivePlugin = new Plugin({
             const isRelative = !/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(rawHref) && !rawHref.startsWith('//')
             
             if (isRelative) {
-              if ((window as any).api) { // desktop check
+              if ((window as any).api || /\.(md|markdown)(#.*)?$/i.test(rawHref)) {
                 view.dom.dispatchEvent(
                   new CustomEvent('editor-open-relative-link', {
                     bubbles: true,

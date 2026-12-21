@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
+import { useOffline } from "../utils/offlineMode";
 import { getToken } from "../api";
 import { config } from "../config";
 import type { CollaborationConfig } from "@type-club/editor";
@@ -20,9 +21,11 @@ const idle: CollaborationState = {
 export function useCollaboration(
   articleId: number | null,
   user: { id?: number; nickname: string } | null,
-  userRole?: string | null
+  userRole?: string | null,
+  isolatedReconnect = false,
 ): CollaborationState {
-  const token = user && getToken();
+  const offline = useOffline();
+  const token = !offline && user && getToken();
   const [room, setRoom] = useState<(CollaborationState & {
     articleId: number; token: string;
   }) | null>(null);
@@ -34,7 +37,7 @@ export function useCollaboration(
     }
     const doc = new Y.Doc();
     const provider = new WebsocketProvider(config.collabWsUrl, `article-${articleId}`, doc, {
-      params: { articleId: String(articleId), token },
+      params: { articleId: String(articleId), token, ...(isolatedReconnect ? { fileSync: '1' } : {}) },
       connect: false,
       // Every session must sync through the server, including tabs on the same machine.
       disableBc: true,
@@ -63,6 +66,7 @@ export function useCollaboration(
       // y-websocket removes remote states on disconnect but keeps their clocks.
       // Accept the server's snapshot even if a peer hasn't moved since then.
       if (status === "disconnected") {
+        if (isolatedReconnect) provider.shouldConnect = false;
         for (const id of awareness.meta.keys()) {
           if (id !== awareness.clientID) awareness.meta.delete(id);
         }
@@ -75,7 +79,7 @@ export function useCollaboration(
     // StrictMode can dispose a newly mounted effect before it is committed.
     queueMicrotask(() => { if (!destroyed) provider.connect(); });
     return binding.destroy;
-  }, [articleId, token]);
+  }, [articleId, token, isolatedReconnect]);
 
   const active = room && room.articleId === articleId && room.token === token ? room : idle;
   const awareness = active.config?.awareness;

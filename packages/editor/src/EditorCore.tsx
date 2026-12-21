@@ -113,6 +113,7 @@ export function EditorCore({
   onRawTextarea,
   rawSearchMatch,
   interactiveTasks,
+  sharedTasks,
   taskProgressKey,
   onSaveTask,
   className,
@@ -355,7 +356,9 @@ export function EditorCore({
     });
 
     const plugins: Plugin[] = isPreview
-      ? [...historyPlugins, dropCursor(), gapCursor(), syncPlugin, foldingPlugin, interactivePlugin, syntaxHighlightPlugin, typographyPlugin(), focusModePlugin(() => focusModeRef.current || 'none'), tocPlugin((toc, sug) => onTocUpdateRef.current?.(toc, sug)), customColumnResizing({}), selectionTrackingPlugin, ...(interactiveTasks ? [taskProgressPlugin(taskProgressKey, onSaveTask)] : []), ...collabPlugins, ...(extraPlugins || [])]
+      ? [...historyPlugins, dropCursor(), gapCursor(), syncPlugin, foldingPlugin, interactivePlugin, syntaxHighlightPlugin, typographyPlugin(), focusModePlugin(() => focusModeRef.current || 'none'), tocPlugin((toc, sug) => onTocUpdateRef.current?.(toc, sug)), customColumnResizing({}), selectionTrackingPlugin,
+          ...(interactiveTasks || sharedTasks ? [taskProgressPlugin(taskProgressKey, onSaveTask, sharedTasks, !interactiveTasks)] : []),
+          ...collabPlugins, ...(extraPlugins || [])]
       : [
           ...suggestionPlugins,
           ...getKeymapPlugins(useDefaultCommandShortcuts),
@@ -425,7 +428,7 @@ export function EditorCore({
       view.destroy();
       viewRef.current = null;
     };
-  }, [editorMode, readOnly, nativeTextAssistance, collaboration, userRole, userId, userNickname, suggestionModeActive, resolveImageSrc, interactiveTasks, taskProgressKey, onSaveTask, useDefaultCommandShortcuts]);
+  }, [editorMode, readOnly, nativeTextAssistance, collaboration, userRole, userId, userNickname, suggestionModeActive, resolveImageSrc, interactiveTasks, sharedTasks, taskProgressKey, onSaveTask, useDefaultCommandShortcuts]);
 
   useEffect(() => {
     const handleFlushSync = () => {
@@ -575,6 +578,7 @@ export function EditorCore({
       <div
         ref={(el) => { scrollContainerRef.current = el; }}
         onScroll={handleScroll}
+        tabIndex={0}
         className={`flex-1 overflow-auto bg-[var(--bg-base)] rounded-[inherit] ${className || ''} ${focusClass}`}
         style={{
           "--editor-font-size": `${15 * (textZoom / 100) * docScale}px`,

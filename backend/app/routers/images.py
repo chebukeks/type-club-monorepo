@@ -321,6 +321,13 @@ async def delete_image(
         if not (is_author or is_uploader):
             raise HTTPException(status_code=403, detail="Not authorized to delete this image")
 
+    referenced = await db.scalar(select(Article.id).where(
+        Article.published_content.contains(image.filename, autoescape=True)
+        | Article.content.contains(image.filename, autoescape=True)
+    ).limit(1))
+    if referenced is not None:
+        raise HTTPException(status_code=409, detail="Image is still used by a document")
+
     # Delete from filesystem
     if os.path.exists(image.file_path):
         try:

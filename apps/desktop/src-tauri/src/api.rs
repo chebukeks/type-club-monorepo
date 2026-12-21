@@ -139,7 +139,20 @@ mod tests {
         let (sender, receiver) = std::sync::mpsc::channel();
         let mut ctx = tauri::generate_context!();
         ctx.config_mut().app.windows.clear();
-        let script = script.to_owned();
+        let docs = tempfile::tempdir().unwrap();
+        let root = docs.path();
+        for dir in [".git", ".hidden", "node_modules", "empty", "personal"] {
+            std::fs::create_dir(root.join(dir)).unwrap();
+        }
+        std::fs::write(root.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        for name in [".hidden/skip.md", "node_modules/skip.md", "personal/skip.md", "code.ts"] {
+            std::fs::write(root.join(name), "ignored").unwrap();
+        }
+        std::fs::write(root.join("INTRO.MD"), "intro").unwrap();
+        std::fs::write(root.join("guide.markdown"), "guide").unwrap();
+        let mut workspace = crate::files::Workspace::default();
+        workspace.select_folder(root).unwrap();
+        let script = format!("window.probeFolder = {};\n{}", serde_json::to_string(root).unwrap(), script);
         let builder = tauri::Builder::default().any_thread();
         let builder = if let Some(port) = port {
             let _ = client().unwrap();
@@ -155,7 +168,13 @@ mod tests {
             builder.manage(client().unwrap())
         };
         let app = builder
-            .invoke_handler(tauri::generate_handler![api_request])
+            .manage(std::sync::Mutex::new(workspace))
+            .invoke_handler(tauri::generate_handler![
+                api_request, crate::read_dir, crate::read_file, crate::write_file,
+                crate::project_sync::sync_root, crate::project_sync::sync_sizes,
+                crate::background::sync_conditions,
+                crate::project_sync::sync_create,
+            ])
             .setup(move |app| {
                 let handle = app.handle().clone();
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("print.html".into()))

@@ -7,8 +7,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, UploadFi
 from sqlalchemy import func, select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.article_cover import published_cover_url
 from app.database import get_session
 from app.models import Article, ArticleLike, ArticleView, User
+from app.publication import reader_title
 from app.config import settings
 from app.utils import escape_like
 from app.routers.auth import get_current_user, get_optional_user, get_verified_user
@@ -27,10 +29,11 @@ MAX_AVATAR_SIZE = 2 * 1024 * 1024  # 2 MB
 def _article_to_list_item(article: Article, my_roles: list[str] | None = None) -> ArticleListItem:
     return ArticleListItem(
         id=article.id,
-        title=article.title,
+        title=reader_title(article) if article.access_state in ("public", "link") else article.title,
         access_state=article.access_state,
         slug=article.slug,
         author_nickname=article.author.nickname,
+        cover_url=published_cover_url(article),
         view_count=len(article.views),
         like_count=len(article.likes),
         comment_count=len(article.comments),

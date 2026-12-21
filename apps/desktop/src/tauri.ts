@@ -1,5 +1,5 @@
 import { buildTree, type ScanEntry } from './utils/workspaceTree'
-import type { IElectronAPI, AppTheme } from './types'
+import type { IElectronAPI, AppTheme, OpenFileResult } from './types'
 import { desktopPaths } from './utils/desktopPaths'
 import { mergeThemeImport } from './utils/themePresets'
 import { readLocalizedReleaseNotes, readReleaseNotes } from './utils/releaseNotes'
@@ -27,6 +27,8 @@ const settings: Record<string, unknown> = JSON.parse(localStorage.getItem('previ
 for (const key of historyKeys) delete settings[key]
 const messages = {
   ru: {
+    encoding: 'Выберите исходную кодировку для предпросмотра. Доступны windows-1251, windows-1252, koi8-r, utf-16le и utf-16be.',
+    converted: 'Сохранить отдельную копию UTF-8? Исходный файл останется без изменений.',
     failed: 'Не удалось выполнить операцию с файлом.',
     PDF_INVALID: 'Не удалось прочитать PDF. Проверьте, не повреждён ли файл и не защищён ли он паролем.',
     PDF_NO_TEXT: 'В PDF не найден текст. Для сканов требуется распознавание текста.',
@@ -38,6 +40,8 @@ const messages = {
     DOCX_LIMIT: 'Размер XML или встроенных изображений в DOCX превышает 32 МиБ.',
   },
   en: {
+    encoding: 'Choose a source encoding to preview. Available encodings include windows-1251, windows-1252, koi8-r, utf-16le and utf-16be.',
+    converted: 'Save a separate UTF-8 copy? The original file will remain unchanged.',
     failed: 'The file operation failed.',
     PDF_INVALID: 'Cannot read this PDF. Check for file damage or password protection.',
     PDF_NO_TEXT: 'No text found in this PDF. Scanned pages require text recognition.',
@@ -126,9 +130,24 @@ async function checkWords(words: string[]): Promise<string[]> {
 const api: IElectronAPI = {
   platform,
   ...desktopPaths(platform === 'win32'),
-  openFile: () => file('open_file'),
+  openFile: async () => {
+    const selection = await file<(OpenFileResult & { encoded?: string }) | null>('open_file')
+    if (!selection?.encoded) return selection
+    const bytes = Uint8Array.from(atob(selection.encoded), char => char.charCodeAt(0))
+    const suggested = bytes[0] === 255 && bytes[1] === 254 ? 'utf-16le' :
+      bytes[0] === 254 && bytes[1] === 255 ? 'utf-16be' : settings.language === 'ru' ? 'windows-1251' : 'windows-1252'
+    const encoding = window.prompt(message('encoding'), suggested)
+    if (!encoding) return null
+    let content: string
+    try { content = new TextDecoder(encoding, { fatal: true }).decode(bytes) }
+    catch { window.alert(message('failed')); return null }
+    if (!window.confirm(content.slice(0, 800) + '\n\n' + message('converted'))) return null
+    const saved = await api.saveFileAs(content, selection.fileName.replace(/\.(md|markdown)$/i, '-utf8.md'), true)
+    if (!saved) return null
+    return { ...saved, fileName: saved.filePath.split(/[/\\]/).pop()!, content }
+  },
   openFolder: () => file('open_folder'),
-  saveFileAs: (content, defaultName) => file('save_as', { content, defaultName }),
+  saveFileAs: (content, defaultName, createNew) => file('save_as', { content, defaultName, createNew }),
   // A file can disappear between a watcher event and the background read.
   readFile: (filePath, options) => options?.silent
     ? invoke<string>('read_file', { filePath })
@@ -188,6 +207,9 @@ const api: IElectronAPI = {
   maximizeWindow: () => action('maximize'),
   closeWindow: () => action('close'),
   confirmClose: () => action('destroy'),
+  syncConditions: () => invoke('sync_conditions'),
+  syncTray: (open, quit) => invoke('sync_tray', { open, quit }),
+  syncStartup: enabled => invoke('sync_startup', { enabled }),
   onBeforeClose: callback => subscribe('preview-close', callback),
   zoomIn: () => zoom(scale + 0.1),
   zoomOut: () => zoom(scale - 0.1),
@@ -250,9 +272,15 @@ const api: IElectronAPI = {
   onContextMenuInfo: inactive,
   localImageUrl: url => window.__TAURI__.core.convertFileSrc('image', 'typeclub-image') + '?file=' + encodeURIComponent(url),
   readLocalImageAsDataUrl: fileUrl => file('read_image', { fileUrl }),
-  saveLocalImage: (filePath, filename, base64) => file('save_image', { filePath, filename, base64 }),
+  readSyncImage: (filePath, fileUrl) => file('read_sync_image', { filePath, fileUrl }),
+  saveLocalImage: (filePath, filename, base64, folder) => file('save_image', { filePath, filename, base64, folder }),
   // EditorContext uses the shared React confirmation dialog before deleteItem.
   confirmDelete: async () => false,
+  syncGrant: (id, filePath, remember, directory) => invoke('sync_grant', { id, filePath, remember, directory }),
+  syncSizes: (root, paths) => invoke('sync_sizes', { root, paths }),
+  syncRoot: path => invoke('sync_root', { path }),
+  syncCreate: (root, relative, content) => invoke('sync_create', { root, relative, content }),
+  trashSyncCopy: (filePath, expectedContent) => file('trash_sync_copy', { filePath, expectedContent }),
   deleteItem: filePath => file('trash_item', { filePath }),
   showItemInFolder: filePath => { void file('reveal_item', { filePath }).catch(() => {}) },
   copyFileToClipboard: filePath => invoke<boolean>('copy_file', { filePath }),
