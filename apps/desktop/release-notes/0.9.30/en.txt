@@ -1,0 +1,7 @@
+Edits are saved to the working version while readers see the last published one. Publication settings now offer a reader preview, version comparison, restoring text from a publication, updating and withdrawing it.
+Deleted articles and projects go to a 30-day trash and can be restored; after restoring an article, publish it again to restore reader access.
+Projects now support reviewing and publishing changed articles in batches, and project chat shows an unread message indicator.
+Articles starting with an image now show a cover in article lists and My Articles, with article actions grouped into a convenient menu.
+Meta tags and preview images for articles and profiles are built from the published version, so links in messengers and social networks show current title, description and cover.
+Shared task checkboxes in published articles are stored separately from the text and survive publication updates.
+Mobile editor menus and article pages are improved: card actions and navigation are adapted for narrow screens.
