@@ -110,17 +110,20 @@ async def get_account_user(current_user: User = Depends(get_current_user)) -> Us
     return current_user
 
 
-def check_scope(user: User | None, scope: str, *alternatives: str) -> None:
-    if not user:
-        return
+def has_scope(user: User | None, scope: str, *alternatives: str) -> bool:
     api_key: ApiKey | None = getattr(user, "_api_key", None)
-    if api_key is not None:
-        granted = [s.strip() for s in api_key.scopes.split(",") if s.strip()]
-        if not any(candidate in granted for candidate in (scope, *alternatives)):
-            raise HTTPException(
-                status_code=403,
-                detail=f"API key missing required scope: {' or '.join((scope, *alternatives))}",
-            )
+    if api_key is None:
+        return True
+    granted = {s.strip() for s in api_key.scopes.split(",") if s.strip()}
+    return any(candidate in granted for candidate in (scope, *alternatives))
+
+
+def check_scope(user: User | None, scope: str, *alternatives: str) -> None:
+    if not has_scope(user, scope, *alternatives):
+        raise HTTPException(
+            status_code=403,
+            detail=f"API key missing required scope: {' or '.join((scope, *alternatives))}",
+        )
 
 
 def require_scope(required_scope: str):

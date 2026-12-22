@@ -80,14 +80,17 @@ async function client(port) {
 test('check offline changes against a fresh room before replay, including after a server restart', { timeout: 30000 }, async t => {
   const storage = await mkdtemp(join(tmpdir(), 'tc-reconnect-'))
   const saved = []
+  const authors = []
   const backend = createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json')
-    if (req.url.endsWith('/collaboration-identity')) return res.end(JSON.stringify({ role: 'author', id: 1 }))
+    if (req.url.endsWith('/collaboration-identity')) return res.end(JSON.stringify({ role: 'author', user_id: 1, can_auto_update: true }))
     if (req.url.endsWith('/content')) return res.end(JSON.stringify({ content: saved.at(-1) ?? 'Original' }))
     if (req.url.endsWith('/sync-state')) {
       let raw = ''
       for await (const chunk of req) raw += chunk
-      saved.push(JSON.parse(raw).content)
+      const payload = JSON.parse(raw)
+      authors.push(payload.saved_by)
+      saved.push(payload.content)
       return res.end('{}')
     }
     res.writeHead(404).end()
@@ -166,6 +169,7 @@ test('check offline changes against a fresh room before replay, including after 
   const parts = reconcileMarkdown(base, offline, fresh.content())
   assert.ok(parts.some(p => p.local === 'Offline' && p.remote === 'Online'))
   assert.ok(saved.every(s => s.trim() === 'Online'))
+  assert.equal(authors.at(-1), 1)
   const restore = expected => fetch('http://127.0.0.1:' + secondPort + '/internal/restore-publication', {
     method: 'POST', headers: { Authorization: 'Bearer ' + serviceToken },
     body: JSON.stringify({ articleId: 1, expected, content: 'Original' }),

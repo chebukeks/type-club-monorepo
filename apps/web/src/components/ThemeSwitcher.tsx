@@ -35,7 +35,7 @@ export default function ThemeSwitcher() {
     <div className="relative shrink-0" ref={ref}>
       <button
         onClick={() => setOpen(!open)}
-        className="px-2.5 py-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors inline-flex items-center gap-1 text-xs font-semibold text-gray-700 dark:text-gray-300"
+        className="px-1.5 py-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors inline-flex items-center gap-1 text-xs font-semibold text-gray-700 dark:text-gray-300"
         title={`${t('language.title')} / ${t('theme.title')}`}
       >
         <span>{language.toUpperCase()}</span>

@@ -1,3 +1,4 @@
+import { showNotice } from "@type-club/editor";
 import { createEmptyTable, listAndQuoteActions, ContextPopup, clearInlineAction, createSuggestionId } from '@type-club/editor'
 import { useState, useRef, useMemo, useEffect, useLayoutEffect } from "react";
 import { MessageCircleMore, Copy, Link2, HardDriveDownload, CloudUpload, Trash2, X, RefreshCw } from "lucide-react";
@@ -112,7 +113,7 @@ export function MarkdownEditor({
           (!readOnly) + '&href=' + encodeURIComponent(href));
         const url = new URL(result.path + hash, window.location.origin);
         if (url.origin === window.location.origin) window.location.assign(url.href);
-      } catch { window.alert(t('projectSync.linkError')); }
+      } catch { showNotice(t, t('projectSync.linkError')); }
     };
     const anchor = () => {
       if (!window.location.hash) return;
@@ -340,11 +341,11 @@ export function MarkdownEditor({
 
   const handleUploadImage = async (src: string, pos: number) => {
     if (!articleId) {
-      alert(t('image.contextMenu.onlineArticleOnly') || 'Not an online article')
+      showNotice(t, t('image.contextMenu.onlineArticleOnly') || 'Not an online article')
       return
     }
     if (!userId || userId < 0) {
-      alert(t('image.contextMenu.notLoggedIn') || 'Not logged in')
+      showNotice(t, t('image.contextMenu.notLoggedIn') || 'Not logged in')
       return
     }
     try {
@@ -392,7 +393,7 @@ export function MarkdownEditor({
       }
     } catch (e) {
       console.error('Failed to upload image', e)
-      alert(t('image.contextMenu.uploadFailed') || 'Failed to upload image')
+      showNotice(t, t('image.contextMenu.uploadFailed') || 'Failed to upload image')
     }
   }
 
@@ -448,7 +449,7 @@ export function MarkdownEditor({
       } catch (err: unknown) {
         console.error("Image upload failed", err);
         const detail = (err as any)?.detail || (err as any)?.message;
-        alert(`${t("image.contextMenu.uploadFailed") || "Upload failed"}${detail ? `: ${detail}` : ""}`);
+        showNotice(t, `${t("image.contextMenu.uploadFailed") || "Upload failed"}${detail ? `: ${detail}` : ""}`);
       }
       return;
     }

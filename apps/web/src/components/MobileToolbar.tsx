@@ -1,3 +1,4 @@
+import { showNotice } from "@type-club/editor";
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import type { EditorView } from "prosemirror-view";
 import { toggleMark, wrapIn } from "prosemirror-commands";
@@ -183,7 +184,7 @@ export default function MobileToolbar({
       await insertFile.current(photo);
       window.dispatchEvent(new CustomEvent("editor-flush-sync"));
     } catch {
-      alert(t("toolbar.cameraFailed"));
+      showNotice(t, t("toolbar.cameraFailed"));
     } finally {
       onCameraBusy?.(false);
     }
@@ -287,10 +288,10 @@ export default function MobileToolbar({
         }
       }
 
-      alert(t("toolbar.clipboardNoImage"));
+      showNotice(t, t("toolbar.clipboardNoImage"));
     } catch (err) {
       console.warn("Clipboard read error:", err);
-      alert(t("toolbar.clipboardError"));
+      showNotice(t, t("toolbar.clipboardError"));
     }
   };
 

@@ -1,4 +1,4 @@
-"""Reader projections are independent from writes to the live document."""
+"""Reader snapshots, updated manually or on an author save."""
 from datetime import datetime, timezone
 
 from sqlalchemy import func, text, update
@@ -16,6 +16,19 @@ async def migrate_publications(conn):
     await conn.execute(text("ALTER TABLE typeclub_articles ADD COLUMN IF NOT EXISTS publication_updated_at TIMESTAMPTZ"))
     await conn.execute(text("ALTER TABLE typeclub_articles ADD COLUMN IF NOT EXISTS shared_tasks JSON"))
     await conn.execute(backfill_publications())
+    # Existing drafts may contain work deliberately withheld from readers.
+    await conn.execute(text("ALTER TABLE typeclub_articles ADD COLUMN IF NOT EXISTS auto_update BOOLEAN"))
+    await conn.execute(text("""
+        UPDATE typeclub_articles SET auto_update = (
+            published_content IS NULL OR (
+                access_state IN ('public', 'link')
+                AND published_content IS NOT DISTINCT FROM content
+                AND published_title IS NOT DISTINCT FROM title
+            )
+        ) WHERE auto_update IS NULL
+    """))
+    await conn.execute(text("ALTER TABLE typeclub_articles ALTER COLUMN auto_update SET DEFAULT TRUE"))
+    await conn.execute(text("ALTER TABLE typeclub_articles ALTER COLUMN auto_update SET NOT NULL"))
 
 
 def backfill_publications():
@@ -89,3 +102,18 @@ async def retained_tasks(article: Article, next_content: str) -> dict[str, bool]
         if key in old and key in new and key.endswith(":0")
         and key[:-1] + "1" not in old and key[:-1] + "1" not in new
     }
+
+
+async def update_readers(article: Article, saved_by: int | None, *, title=False, content=False) -> None:
+    if (not settings.publication_updates_enabled or not article.auto_update
+            or article.access_state not in ("link", "public") or saved_by != article.author_id
+            or article.published_content is None or not (title or content)):
+        return
+    # Title autosaves must not publish a pending document (or vice versa).
+    next_title = article.title if title else reader_title(article)
+    next_content = reader_markdown(article.content) if content else reader_content(article)
+    if next_title == reader_title(article) and next_content == reader_content(article):
+        return
+    if content:
+        article.shared_tasks = await retained_tasks(article, next_content)
+    capture(article, next_title, next_content)

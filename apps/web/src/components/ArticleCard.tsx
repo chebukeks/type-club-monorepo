@@ -1,3 +1,4 @@
+import { askConfirmation } from "@type-club/editor";
 import { Link } from "react-router-dom";
 import { ArticleListItem, articlesApi } from "../api";
 import { useLanguage } from "../context/LanguageContext";
@@ -34,7 +35,7 @@ export default function ArticleCard({ article, personalAccessLabel, isModerator,
 
   const handleDelete = async (e: React.MouseEvent) => {
     e.preventDefault();
-    if (!confirm(t('articles.deleteConfirm'))) return;
+    if (!await askConfirmation(t, t('articles.deleteConfirm'))) return;
     try {
       await articlesApi.delete(article.id);
       onModerate?.();

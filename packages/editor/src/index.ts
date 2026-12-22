@@ -1,3 +1,4 @@
+export { askConfirmation, showNotice } from './actionDialog'
 export { createSuggestionId } from './editor/suggestionId'
 export { Projects, PublicProject, Workspace as ProjectWorkspace } from './Projects'
 export { ContextPopup, clearInlineAction } from './ContextPopup'

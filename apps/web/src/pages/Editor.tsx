@@ -141,6 +141,16 @@ export default function Editor({ guest }: { guest?: GuestCollaboration }) {
   }, [articleId, guest, accountId, navigate]);
 
   // Autosave
+  // Collaborative saves can advance the publication while the editor is open.
+  useEffect(() => {
+    if (!showPublish || !articleId || !publication.auto_update) return;
+    let active = true;
+    articlesApi.get(articleId).then(latest => {
+      if (active) setEdition(latest);
+    }).catch(() => { /* Keep the last known edition while offline. */ });
+    return () => { active = false; };
+  }, [showPublish, articleId, publication.auto_update]);
+
   const loadedRef = useRef(loaded);
   loadedRef.current = loaded;
   useEffect(() => {

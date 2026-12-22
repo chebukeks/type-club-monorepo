@@ -17,11 +17,13 @@ const checkboxModes = [
 ] as const
 
 export type PublicationOptions = {
+  auto_update?: boolean
   download_roles: (typeof downloadRoles)[number][0][]
   checkbox_mode: (typeof checkboxModes)[number][0]
 }
 
 export const defaultPublication: PublicationOptions = {
+  auto_update: true,
   download_roles: ['co_author', 'editor'],
   checkbox_mode: 'disabled',
 }

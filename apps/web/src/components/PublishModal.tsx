@@ -115,8 +115,7 @@ export default function PublishModal({
               });
               onClose();
             } : undefined} />
-          {accessState !== 'private' && <p className="text-sm mb-3">{t('publish.frozen')}</p>}
-          <PublicationAccess form={form} states={states} />
+          <PublicationAccess form={form} states={states} t={t} />
           <details className="tc-publish-options">
             <summary>{t('publish.moreOptions')}</summary>
             <PublicationFields value={publication} onChange={publication => form.change({ publication })} disabled={saving} t={t} />

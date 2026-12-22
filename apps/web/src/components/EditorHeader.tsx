@@ -221,7 +221,7 @@ export default function EditorHeader({
                 if (guestNickname) {
                   navigate("/");
                 } else if (Number.isSafeInteger(project) && project > 0) {
-                  navigate('/my-articles?project=' + project, { replace: true });
+                  navigate('/projects?project=' + project, { replace: true });
                 } else if (articleId && authorNickname && slug) {
                   navigate(`/${authorNickname}/${slug}`);
                 } else {

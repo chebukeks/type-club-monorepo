@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database import get_session
+from app.publication import update_readers
 from app.models import Article, AuthSession, SyncPart, SyncReceipt, User
 from app.routers import projects
 from app.models import ProjectArticle, CollaborationMember, FileProposal, SyncActivity, ArticleImage
@@ -369,6 +370,7 @@ async def commit_change(aid: int, data: Commit, db: DB):
             raise HTTPException(409, "Proposal changed")
         proposal.status = "accepted"
     article.content = change.content
+    await update_readers(article, uid, content=True)
     receipt = SyncReceipt(user_id=uid, operation_id=op, request_hash=fingerprint,
                           article_id=aid, revision=digest(change.content))
     db.add(receipt)

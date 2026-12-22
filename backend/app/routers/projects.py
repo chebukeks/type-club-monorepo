@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_session
 from app.config import settings as config
 from app.reader import attribute_local_notes
-from app.publication import capture, reader_title_sql
+from app.publication import capture, reader_title_sql, update_readers
 from app.collab_reload import notify_collab_server_reload
 from app.replies import previews, reply_target
 from app.models import Notification, Article, CollaborationMember, Project, ProjectArticle, ProjectChatRead, ProjectLink, ProjectMember, ProjectMessage, User
@@ -391,6 +391,7 @@ async def settings(pid: int, aid: int, data: Metadata, db: DB, user: Account):
         raise HTTPException(404, "Article unavailable")
     if article.author_id != user.id and article.access_state != data.access_state:
         raise HTTPException(403, "Only the author can change article visibility")
+    renamed = article.title != data.title
     article.title = data.title
     if data.access_state == "public" and article.access_state != "public":
         article.published_at = datetime.now(timezone.utc)
@@ -402,6 +403,8 @@ async def settings(pid: int, aid: int, data: Metadata, db: DB, user: Account):
             article.content = updated = content
         if article.published_content is None:
             capture(article, article.title, article.content)
+        elif renamed:
+            await update_readers(article, user.id, title=True)
     await db.commit()
     if updated is not None:
         await notify_collab_server_reload(aid, updated)

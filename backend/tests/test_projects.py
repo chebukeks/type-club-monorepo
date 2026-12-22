@@ -48,6 +48,32 @@ class Projects(unittest.IsolatedAsyncioTestCase):
             self.db.add(Article(author_id=self.owner.id, title=state, slug=state, access_state=state))
         self.pid = (await p.create(p.Name(name="Wiki"), self.db, self.owner))["id"]
 
+    async def test_my_articles_project_filter(self):
+        from types import SimpleNamespace
+
+        async def listing(user, **filters):
+            response = Response()
+            items = await articles.list_my_articles(
+                response, page=1, size=1, q=None, roles=None, access=None,
+                current_user=user, session=self.db, **filters)
+            return int(response.headers["X-Total-Count"]), items
+
+        await p.place(self.pid, 1, p.Placement(), self.db, self.owner)
+        await p.place(self.pid, 2, p.Placement(), self.db, self.owner)
+        self.assertEqual((await listing(self.owner))[0], 3)
+        count, rows = await listing(self.owner, in_project=True)
+        self.assertEqual(count, 2)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0].project_id, rows[0].project_name), (self.pid, "Wiki"))
+        await p.invite(self.pid, p.Invitation(nickname="member", role="editor"), self.db, self.owner)
+        self.assertEqual((await listing(self.member, in_project=True))[0], 0)
+        await p.accept(self.pid, self.db, self.member)
+        self.assertEqual((await listing(self.member, in_project=True))[0], 2)
+        self.owner._api_key = SimpleNamespace(scopes="articles:read")
+        self.assertIsNone((await listing(self.owner))[1][0].project_name)
+        with self.assertRaises(HTTPException):
+            await listing(self.owner, in_project=True)
+
     async def test_project_key_scopes_and_invite_privacy(self):
         from types import SimpleNamespace
         from fastapi import FastAPI
@@ -344,7 +370,9 @@ class Projects(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(HTTPException):
             await resolve()
         self.assertEqual((await resolve(self.owner))["path"], f"/editor/{target}")
-        published = await update_article(target, ArticleUpdateRequest(access_state="link"), self.owner, self.db)
+        published = await update_article(target, ArticleUpdateRequest(access_state="link",
+            publication=PublicationOptions(download_roles=[], checkbox_mode="disabled", auto_update=False)),
+            self.owner, self.db)
         await update_article(target, ArticleUpdateRequest(title="Secret"), self.owner, self.db)
         self.assertEqual((await resolve())["path"], "/owner/" + published.slug)
 
@@ -416,15 +444,71 @@ class Projects(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.db.scalar(select(Article).where(
             Article.id == aid).execution_options(include_trashed=True)))
 
+    async def test_reader_version_matches_article_timestamp(self):
+        from datetime import datetime, timezone
+        from fastapi import FastAPI
+        from httpx import ASGITransport, AsyncClient
+
+        article = await self.db.get(Article, 3)
+        article.publication_updated_at = datetime.now(timezone.utc)
+        await self.db.flush()
+        # Read both values back from SQLite, which stores naive datetimes.
+        await self.db.refresh(article)
+        app = FastAPI()
+        app.include_router(articles.router)
+        app.dependency_overrides[articles.get_optional_user] = lambda: None
+        app.dependency_overrides[articles.get_session] = lambda: self.db
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
+            response = await client.get("/api/articles/3/publication-version")
+            page = await client.get("/api/articles/lookup/owner/public")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["cache-control"], "no-store")
+            self.assertEqual(response.json()["publication_updated_at"], page.json()["publication_updated_at"])
+
+    async def test_automatic_reader_updates(self):
+        from app.schemas import SyncStateRequest
+        db, owner = self.db, self.owner
+        article = await articles.create_article(ArticleCreateRequest(
+            title="Live", slug="live", access_state="link", content="Original"), owner, db)
+        self.assertTrue(article.publication.auto_update)
+        aid = article.id
+
+        async def reader():
+            return await articles.get_article_by_path("owner", "live", None, db)
+
+        await articles.sync_state(aid, SyncStateRequest(content="Pending", saved_by=self.member.id), None, db)
+        await update_article(aid, ArticleUpdateRequest(title="New title"), owner, db)
+        self.assertEqual(((await reader()).title, (await reader()).content), ("New title", "Original"))
+        await articles.sync_state(aid, SyncStateRequest(
+            content='Saved<span class="suggestion-insert">hidden</span>', saved_by=owner.id), None, db)
+        self.assertEqual((await reader()).content, "Saved")
+        options = PublicationOptions(download_roles=[], checkbox_mode="disabled", auto_update=False)
+        await update_article(aid, ArticleUpdateRequest(publication=options), owner, db)
+        await articles.sync_state(aid, SyncStateRequest(content="Draft", saved_by=owner.id), None, db)
+        self.assertEqual((await reader()).content, "Saved")
+        options.auto_update = True
+        await update_article(aid, ArticleUpdateRequest(publication=options), owner, db)
+        self.assertEqual((await reader()).content, "Saved")
+        await articles.sync_state(aid, SyncStateRequest(content="Next", saved_by=owner.id), None, db)
+        self.assertEqual((await reader()).content, "Next")
+        version = await articles.publication_version(aid, Response(), db)
+        self.assertEqual(version["publication_updated_at"], (await reader()).publication_updated_at)
+        with patch.object(articles.settings, "publication_updates_enabled", False):
+            await articles.sync_state(aid, SyncStateRequest(content="Paused", saved_by=owner.id), None, db)
+        self.assertEqual((await reader()).content, "Next")
+        await update_article(aid, ArticleUpdateRequest(access_state="private"), owner, db)
+        with self.assertRaises(HTTPException):
+            await articles.publication_version(aid, Response(), db)
+
     async def test_reviewed_snapshot_preserves_concurrent_changes(self):
         from app.schemas import SyncStateRequest, PublicationSnapshot
         db, owner = self.db, self.owner
         created = await articles.create_article(ArticleCreateRequest(
             title="Reviewed", slug="reviewed", access_state="public", content="Original",
-            publication=PublicationOptions(download_roles=["reader"], checkbox_mode="disabled")), owner, db)
+            publication=PublicationOptions(download_roles=["reader"], checkbox_mode="disabled", auto_update=False)), owner, db)
         aid = created.id
         self.assertEqual(created.publication_status, "published")
-        await articles.sync_state(aid, SyncStateRequest(content="Later edit"), None, db)
+        await articles.sync_state(aid, SyncStateRequest(content="Later edit", saved_by=owner.id), None, db)
         updated = await update_article(aid, ArticleUpdateRequest(title="New draft"), owner, db)
         self.assertEqual(updated.publication_status, "changed")
         self.assertEqual((await articles.get_article(aid, None, db)).content, "Original")

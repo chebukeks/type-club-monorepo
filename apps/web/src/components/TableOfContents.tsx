@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { List, X, BookOpen, MessageSquare, Plus, Minus, FileText } from "lucide-react";
 import type { TocItem, SuggestionItem } from "@type-club/editor";
 import { useLanguage } from "../context/LanguageContext";
@@ -25,6 +25,20 @@ export default function TableOfContents({
     const current = toc.find(item => item.active)
     if (current) setActivePos(current.pos)
   }, [toc])
+  const sidebar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const list = sidebar.current;
+    if (isEditor || !list || activePos === null) return;
+    const active = list.querySelector<HTMLElement>('[aria-current="location"]');
+    if (!active || list.scrollHeight <= list.clientHeight) return;
+    const row = active.getBoundingClientRect();
+    const offset = row.top - list.getBoundingClientRect().top + (row.height - list.clientHeight) / 2;
+    list.scrollBy({
+      top: offset,
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+    });
+  }, [activePos, isEditor, variant]);
+
   const [mounted, setMounted] = useState(false);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [toolbarPopupOpen, setToolbarPopupOpen] = useState(false);
@@ -104,6 +118,7 @@ export default function TableOfContents({
         return (
           <button
             key={item.id}
+            aria-current={isActive ? "location" : undefined}
             onClick={() => handleSelectToc(item)}
             style={{ padding: '6px 10px', paddingLeft: `${levelIndent}px` }}
             className={`w-full text-left rounded-lg text-sm transition-all flex items-center gap-2 group ${
@@ -180,7 +195,7 @@ export default function TableOfContents({
   if (variant === "sidebar") {
     return (
       <nav className={`w-full h-full overflow-hidden rounded-2xl border border-gray-200/80 dark:border-gray-800/80 bg-white/80 dark:bg-gray-900/80 backdrop-blur-md shadow-xs flex flex-col ${className}`}>
-        <div className="overflow-y-auto flex-1 p-4 custom-scrollbar">
+        <div ref={sidebar} className="overflow-y-auto flex-1 p-4 custom-scrollbar">
           <div className="flex items-center gap-2 mb-3 pb-2 border-b border-gray-100 dark:border-gray-800/80">
             <BookOpen size={16} className="text-blue-500" />
             <h3 className="text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">{t('toc.title')}</h3>

@@ -83,6 +83,7 @@ const messageSync = 0
 const messageAwareness = 1
 
 interface ClientInfo {
+  can_auto_update?: boolean
   user_id?: number
   guest_id?: string
   nickname: string
@@ -168,6 +169,7 @@ interface DocState {
   articleId: number
   seeded: boolean
   dirty: boolean
+  savedBy?: number
   revision: number
   saving: Promise<boolean> | null
   saveFailures: number
@@ -236,6 +238,8 @@ function getOrCreateDoc(articleId: number): DocState {
     // Only persist real edits — not the initial seed (origin === undefined
     // during seeding, and `seeded` is still false at that point).
     if (newState.seeded && origin && origin !== 'file-committed') {
+      // Only a verified author edit may advance the reader snapshot.
+      newState.savedBy = client?.role === "author" && client.can_auto_update ? client.user_id : undefined
       scheduleSave(newState)
     }
   })
@@ -319,7 +323,7 @@ async function saveToBackend(state: DocState): Promise<boolean> {
         "Content-Type": "application/json",
         Authorization: `Bearer ${SERVICE_TOKEN}`,
       },
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({ content, saved_by: state.savedBy }),
     })
     if (!res.ok) {
       console.error(`[persist] article=${state.articleId} backend responded ${res.status}`)

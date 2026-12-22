@@ -200,6 +200,7 @@ class ResetPasswordRequest(BaseModel):
 # ── Articles ──
 
 class PublicationOptions(BaseModel):
+    auto_update: bool = True
     download_roles: list[Literal["co_author", "editor", "reader"]]
     checkbox_mode: Literal["disabled", "temporary", "persistent", "document"]
 
@@ -215,6 +216,11 @@ class ArticleCreateRequest(BaseModel):
     slug: Optional[str] = None
     access_state: Literal["private", "link", "public"] = "private"
     publication: PublicationOptions | None = None
+
+
+class PublicationVersion(BaseModel):
+    publication_updated_at: datetime | None
+    auto_update: bool
 
 
 class PublicationSnapshot(BaseModel):
@@ -278,6 +284,8 @@ class ArticleListItem(BaseModel):
     slug: str
     author_nickname: str
     cover_url: str | None = None
+    project_id: int | None = None
+    project_name: str | None = None
     view_count: int = 0
     like_count: int = 0
     comment_count: int = 0
@@ -485,6 +493,7 @@ class CheckAccessResponse(BaseModel):
 
 
 class SyncStateRequest(BaseModel):
+    saved_by: int | None = None
     content: str
 
 

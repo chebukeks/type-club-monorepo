@@ -1,3 +1,4 @@
+import MyProjects from "./pages/MyProjects";
 import { PublicProject } from '@type-club/editor'
 import { useLanguage } from './context/LanguageContext'
 import { api } from './api'
@@ -62,6 +63,7 @@ export default function App() {
         <Route path="/settings" element={<Protected><Settings /></Protected>} />
         <Route path="/projects/invite/:projectId" element={<JoinPage />} />
         <Route path="/projects/join/:projectToken" element={<JoinPage />} />
+        <Route path="/projects" element={<Protected><MyProjects /></Protected>} />
         <Route path="/projects/:id" element={<ProjectPage />} />
         <Route path="/articles" element={<Articles />} />
         <Route path="/my-articles" element={<Protected><MyArticles /></Protected>} />

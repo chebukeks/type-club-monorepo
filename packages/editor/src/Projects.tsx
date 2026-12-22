@@ -1,8 +1,9 @@
+import { askConfirmation } from './actionDialog'
 import { useState, useLayoutEffect, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import type { TranslationKey } from './i18n'
 import {
-  Ellipsis, ArrowLeft, ChevronRight, FolderPlus, Settings2, Pencil, Copy, FilePlus, Files, FileText, Folder, FolderInput, Folders, Globe,
+  Ellipsis, ArrowLeft, ChevronRight, FolderPlus, Settings2, Pencil, Copy, FilePlus, Files, FileText, Folder, FolderInput, Folders, Globe, Trash2,
   Link2, Lock, MessageCircle, Plus, RefreshCw, Reply as ReplyIcon, Search, Send, Upload, User, UserPlus, Users, X,
 } from 'lucide-react'
 import { PublicationReview } from './PublicationReview'
@@ -274,7 +275,7 @@ function BatchPublish({ api, t, userId, articles, project }: Props & { userId: n
     } finally { setBusy(false) }
   }
   async function publish() {
-    if (!items || !window.confirm(t('projectSync.batchConfirm'))) return
+    if (!items || !await askConfirmation(t, t('projectSync.batchConfirm'))) return
     setBusy(true)
     try {
       for (const item of items.filter(row => row.selected && !row.result)) {
@@ -312,7 +313,7 @@ function BatchPublish({ api, t, userId, articles, project }: Props & { userId: n
 }
 
 type ReturnPoint = { id: number; folder: string; query: string; scroll: number }
-type WorkspaceProps = Props & { desktop?: boolean; projectActions?: React.ReactNode; connectFolder?: (id: number) => void; initialProject?: number; chat?: number; message?: number; dismissChat?: () => void; siteUrl: string; userId: number; open: (id: number, project: number) => void; chatUnread?: boolean; onChatRead?: (id: number) => void }
+type WorkspaceProps = Props & { pageNavigation?: (id?: number) => void; desktop?: boolean; projectActions?: React.ReactNode; connectFolder?: (id: number) => void; initialProject?: number; chat?: number; message?: number; dismissChat?: () => void; siteUrl: string; userId: number; open: (id: number, project: number) => void; chatUnread?: boolean; onChatRead?: (id: number) => void }
 export function Projects(props: WorkspaceProps & { sidebar?: boolean; triggerClassName?: string }) {
   const [shown, show] = useState(false)
   const [resume, setResume] = useState<ReturnPoint>()
@@ -329,6 +330,10 @@ export function Projects(props: WorkspaceProps & { sidebar?: boolean; triggerCla
     setResume(point)
     try { sessionStorage.setItem(key, JSON.stringify(point)) } catch { /* in-memory only */ }
   }
+  if (props.pageNavigation) {
+    return <Workspace key={[props.userId, props.initialProject, props.chat, props.message].join('-')}
+      {...props} resume={props.initialProject ? returnPoint() : undefined} remember={remember} close={() => {}} />
+  }
   const close = () => { show(false); if (props.chat || props.initialProject) props.dismissChat?.() }
   return <>
     <button type="button" className={props.triggerClassName ?? ('tc-launch' + (props.sidebar ? ' tc-sidebar' : ''))} onClick={() => show(true)}>
@@ -337,7 +342,7 @@ export function Projects(props: WorkspaceProps & { sidebar?: boolean; triggerCla
   </>
 }
 
-export function Workspace({ api, t, desktop, projectActions, connectFolder, open, close, resume, remember, userId, siteUrl, chat, message, initialProject, chatUnread, onChatRead }: WorkspaceProps & { close: () => void; resume?: ReturnPoint; remember: (point: ReturnPoint) => void }) {
+export function Workspace({ api, t, pageNavigation, desktop, projectActions, connectFolder, open, close, resume, remember, userId, siteUrl, chat, message, initialProject, chatUnread, onChatRead }: WorkspaceProps & { close: () => void; resume?: ReturnPoint; remember: (point: ReturnPoint) => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [list, setList] = useState<Project[]>([])
   const [removed, setRemoved] = useState<{id: number; name: string}[]>()
@@ -446,12 +451,13 @@ export function Workspace({ api, t, desktop, projectActions, connectFolder, open
     finally { working(false); refresh(v => v + 1) }
   }
   function go(next?: number) {
+    if (pageNavigation) { pageNavigation(next); return }
     if (desktop && !next) { close(); return }
     restore.current = undefined
     select(next); setData(undefined); switchTab('articles'); start(); browse(''); setCreating(false); setInviteRole('editor'); copy(false)
   }
-  function leave(uid: number) {
-    if (confirm(uid === userId ? t('project.leave') + '?' : data?.members.find(m => m.user_id === uid)?.nickname + ' · ' + t('project.confirm'))) void run(async () => {
+  async function leave(uid: number) {
+    if (await askConfirmation(t, uid === userId ? t('project.leave') + '?' : data?.members.find(m => m.user_id === uid)?.nickname + ' · ' + t('project.confirm'))) void run(async () => {
       await api.delete(path + '/members/' + uid)
       if (uid === userId) go()
     })
@@ -475,15 +481,12 @@ export function Workspace({ api, t, desktop, projectActions, connectFolder, open
     <h3>{t('project.preview')} · {visible.length}</h3>
     {visible.length ? visible.map(a => <div key={a.id}><FileText/>{[a.folder, a.title].filter(Boolean).join(' / ')}</div>) : <p>{t('project.noPublic')}</p>}
   </div>
-  return <dialog className="tc-project" ref={dialog} onCancel={e => {
-    if (busy || action || creating) e.preventDefault()
-    if (!busy) { start(); setCreating(false) }
-  }} onClose={close} aria-label={t('project.projects')}>
+  const content = <>
     <header className="tc-line">
       {id && !desktop ? <button disabled={busy} onClick={() => go()} aria-label={t('project.back')} title={t('project.back')}><ArrowLeft/></button> : <Folders className="tc-folder"/>}
-      <h2>{project?.name ?? t('project.projects')}</h2>
+      {pageNavigation ? <h1>{project?.name ?? t('project.projects')}</h1> : <h2>{project?.name ?? t('project.projects')}</h2>}
       <button disabled={busy} onClick={() => { fail(false); refresh(v => v + 1) }} title={t('project.again')} aria-label={t('project.again')}><RefreshCw/></button>
-      <button disabled={busy} onClick={close} aria-label={t('project.close')}><X/></button>
+      {!pageNavigation && <button disabled={busy} onClick={close} aria-label={t('project.close')}><X/></button>}
     </header>
     {error && <p role="alert">{t('project.error')}</p>}
     <fieldset disabled={busy}>
@@ -506,19 +509,21 @@ export function Workspace({ api, t, desktop, projectActions, connectFolder, open
           {invitations.map(p => <div className="tc-invite" key={p.id}>
             <strong>{p.name}<small>@{p.nickname} · {role(p)}</small></strong>
             <div className="tc-actions">
-              <button onClick={() => { if (confirm(t('project.decline') + ' · ' + p.name + '?')) void run(() => api.delete('/projects/' + p.id + '/members/' + userId)) }}>{t('project.decline')}</button>
+              <button onClick={async () => { if (await askConfirmation(t, t('project.decline') + ' · ' + p.name + '?')) void run(() => api.delete('/projects/' + p.id + '/members/' + userId)) }}>{t('project.decline')}</button>
               <button className="tc-soft" onClick={() => run(async () => { await api.post('/projects/' + p.id + '/accept'); go(p.id) })}>{t('project.accept')}</button>
             </div>
           </div>)}</>}
         {joined.length > 0 && <h3>{t('project.back')} · {joined.length}</h3>}
-        {joined.map(p => <button className="tc-row" key={p.id} onClick={() => go(p.id)}>
-          {p.owner ? <Folder className="tc-folder"/> : <Users/>}
-          <strong>{p.name}{!p.owner && <small>@{p.nickname}</small>}</strong>
-          <small>{role(p)}</small><ChevronRight/>
-        </button>)}
+        <div className="tc-project-list">
+          {joined.map(p => <button className="tc-row" key={p.id} onClick={() => go(p.id)}>
+            {p.owner ? <Folder className="tc-folder"/> : <Users/>}
+            <strong>{p.name}{!p.owner && <small>@{p.nickname}</small>}</strong>
+            <small>{role(p)}</small><ChevronRight/>
+          </button>)}
+        </div>
         {!list.length && !error && <p className="tc-empty">{loaded ? <><Folders/>{t('project.begin')}</> : t('common.loading')}</p>}
         <button className="tc-row" onClick={() => run(async () => setRemoved(await api.get('/trash/projects')))}>
-          {t('projectSync.trash')}</button>
+          {pageNavigation && <Trash2/>}{t('projectSync.trash')}</button>
         {removed?.length === 0 && <p>{t('projectSync.trashEmpty')}</p>}
         {removed?.map(item => <div key={item.id} className="tc-actions">
           <strong>{item.name}</strong>
@@ -576,8 +581,8 @@ export function Workspace({ api, t, desktop, projectActions, connectFolder, open
               <input autoFocus required pattern="[^\/]+" name="name" maxLength={320} defaultValue={action === 'newFolder' ? '' : targetFolder.split('/').pop()}/>
             </label>
             <div className="tc-actions">
-              {action === 'folderSettings' && <button type="button" className="tc-leave" onClick={() => {
-                if (confirm(t('project.lift'))) void run(async () => {
+              {action === 'folderSettings' && <button type="button" className="tc-leave" onClick={async () => {
+                if (await askConfirmation(t, t('project.lift'))) void run(async () => {
                   await api.post(path + '/folders/change', {path: targetFolder})
                   start()
                 })
@@ -669,13 +674,13 @@ export function Workspace({ api, t, desktop, projectActions, connectFolder, open
             edit={can('manage_articles') ? a => start('settings', a) : undefined}
             add={can('create_articles') ? () => start('choose') : undefined}
             move={can('manage_articles') ? a => start('move', a) : undefined}
-            remove={can('manage_articles') ? a => { if (confirm(a.title + '\n' + t('project.confirm'))) void run(() => api.delete(path + '/articles/' + a.id)) } : undefined} />}
+            remove={can('manage_articles') ? async a => { if (await askConfirmation(t, a.title + '\n' + t('project.confirm'))) void run(() => api.delete(path + '/articles/' + a.id)) } : undefined} />}
           {!action && data.articles.some(article => article.author_id === userId) &&
             <BatchPublish key={project.id} api={api} t={t} userId={userId} project={project.id} articles={data.articles}/>}
           {!action && project.owner && <details className="tc-management">
             <summary>{t('project.actions')} · {project.name}</summary>
-            <button className="tc-leave" onClick={() => {
-              if (confirm(t('projectSync.trashConfirm'))) void run(async () => {
+            <button className="tc-leave" onClick={async () => {
+              if (await askConfirmation(t, t('projectSync.trashConfirm'))) void run(async () => {
                 await api.post('/trash/projects/' + project.id)
                 setRemoved(undefined)
                 go()
@@ -706,8 +711,8 @@ export function Workspace({ api, t, desktop, projectActions, connectFolder, open
             <div className="tc-actions">
               <strong>{t('project.link')} · {t(inviteRole === 'editor' ? 'role.editor' : 'role.co_author')}</strong>
               {link ? <>
-                <button type="button" onClick={() => {
-                  if (confirm(t('project.revoke') + '?')) void run(() => api.delete(path + '/links/' + inviteRole))
+                <button type="button" onClick={async () => {
+                  if (await askConfirmation(t, t('project.revoke') + '?')) void run(() => api.delete(path + '/links/' + inviteRole))
                 }}>{t('project.revoke')}</button>
                 <button type="button" className="tc-soft" onClick={() => navigator.clipboard.writeText(inviteUrl)
                   .then(() => copy(true)).catch(() => fail(true))}><Copy/>{t(copied ? 'common.copied' : 'project.copy')}</button>
@@ -748,5 +753,12 @@ export function Workspace({ api, t, desktop, projectActions, connectFolder, open
         </div>
       </> : !error && t('common.loading')}
     </fieldset>
+  </>
+  if (pageNavigation) return <section className={`tc-project tc-project-page${id ? "" : " tc-project-index"}`} aria-label={t('project.projects')}>{content}</section>
+  return <dialog className="tc-project" ref={dialog} onCancel={e => {
+    if (busy || action || creating) e.preventDefault()
+    if (!busy) { start(); setCreating(false) }
+  }} onClose={close} aria-label={t('project.projects')}>
+    {content}
   </dialog>
 }

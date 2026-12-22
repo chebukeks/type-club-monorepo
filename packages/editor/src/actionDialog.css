@@ -1,0 +1,29 @@
+.tc-action-dialog {
+  margin: auto;
+  width: min(420px, calc(100vw - 32px));
+  max-height: 85dvh;
+  overflow: auto;
+  padding: 0;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
+  border-radius: 16px;
+  box-shadow: 0 16px 48px #0003;
+  font-size: 15px;
+  line-height: 1.55;
+}
+.tc-action-dialog::backdrop { background: rgb(0 0 0 / 50%); }
+.tc-action-dialog p { margin: 0; padding: 22px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tc-action-dialog div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 0 18px 18px; }
+.tc-action-dialog button {
+  min-height: 42px;
+  padding: 8px 16px;
+  border-radius: 9px;
+  border: 1px solid var(--border-default);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.tc-action-dialog button:hover { background: var(--bg-hover); }
+.tc-action-dialog button:last-child { background: var(--accent); color: var(--bg-base); border-color: transparent; }
+.tc-action-dialog button:last-child:hover { filter: brightness(.92); }

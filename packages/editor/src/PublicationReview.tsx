@@ -1,3 +1,4 @@
+import { askConfirmation } from './actionDialog'
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { EditorCore } from './EditorCore'
@@ -120,7 +121,7 @@ export function PublicationReview({ draft, previous, date, interactive, tasks, r
             onClick={() => void saveCopy().catch(() => setFailed(true))}>{t('publish.backup')}</button>}
           <button type="button" disabled={busy} onPointerDown={e => e.preventDefault()}
             onClick={async () => {
-              if (!window.confirm(t('publish.restoreWarning'))) return
+              if (!await askConfirmation(t, t('publish.restoreWarning'))) return
               setBusy(true)
               setFailed(false)
               try { await restore() } catch { setFailed(true) } finally { setBusy(false) }

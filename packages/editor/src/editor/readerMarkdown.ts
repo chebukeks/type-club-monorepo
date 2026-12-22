@@ -40,6 +40,7 @@ export function publicationLabel(info: PublicationInfo, draft: Edition) {
   if (info.publication_status === 'withdrawn') return 'publish.withdrawn'
   const previous = info.published_snapshot
   if (!previous) return 'publish.draftStatus'
+  if (info.publication?.auto_update) return 'publish.autoStatus'
   return previous.title !== draft.title || previous.content !== readerMarkdown(draft.content)
     ? 'publish.changed' : 'publish.active'
 }

@@ -17,6 +17,7 @@ export default function SiteHeader({ onLogoClick }: SiteHeaderProps) {
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
 
+  const home = location.pathname === "/" || location.pathname === "/home";
   const navLinks = [
     { to: "/articles", label: t('nav.articles'), icon: BookOpen },
     { to: "/download", label: t('nav.download'), icon: Download },
@@ -29,7 +30,7 @@ export default function SiteHeader({ onLogoClick }: SiteHeaderProps) {
   const LogoContent = (
     <span className="flex items-center gap-2 text-xl font-bold tracking-tight">
       <img src="/icons/icon_48x48.png" alt="Type Club" className="h-8 w-8" />
-      <span className="hidden min-[360px]:inline">Type Club</span>
+      <span className="hidden min-[380px]:inline">Type Club</span>
     </span>
   );
 
@@ -46,13 +47,13 @@ export default function SiteHeader({ onLogoClick }: SiteHeaderProps) {
           </Link>
         )}
 
-        <div className="flex items-center gap-1">
-          <button className="md:hidden p-1" onClick={() => setMenuOpen(!menuOpen)}>
+        <div className="flex items-center">
+          {!home && <button className="md:hidden p-1" onClick={() => setMenuOpen(!menuOpen)}>
             {menuOpen ? <X size={22} /> : <Menu size={22} />}
-          </button>
+          </button>}
 
-          <nav className="flex items-center gap-1">
-            {navLinks.map((l) => (
+          <nav className="flex items-center">
+            {!home && navLinks.map((l) => (
               <Link
                 key={l.to}
                 to={l.to}
@@ -65,25 +66,25 @@ export default function SiteHeader({ onLogoClick }: SiteHeaderProps) {
 
             {user ? (
               <>
-                <Link
+                {!home && <Link
                   to="/editor"
                   className="hidden md:block px-4 py-2 ml-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition-colors"
                 >
                   {t('nav.newArticle')}
-                </Link>
+                </Link>}
 
                 <NotificationBell onOpen={() => setMenuOpen(false)} />
 
                 <Link
                   to={`/${user.nickname}`}
-                  className={`hidden md:block px-3 py-2 rounded-lg text-sm font-medium transition-colors ${location.pathname === `/${user.nickname}` ? "bg-gray-100 dark:bg-gray-800" : "hover:bg-gray-100 dark:hover:bg-gray-800"}`}
+                  className={`${home ? "" : "hidden md:block"} p-2 rounded-lg text-sm font-medium transition-colors ${location.pathname === `/${user.nickname}` ? "bg-gray-100 dark:bg-gray-800" : "hover:bg-gray-100 dark:hover:bg-gray-800"}`}
                   title={t('nav.profile')}
                 >
                   <User size={18} />
                 </Link>
                 <button
                   onClick={() => { logout(); navigate("/"); }}
-                  className="hidden md:block px-3 py-2 rounded-lg text-sm font-medium text-red-600 hover:bg-red-50 dark:hover:bg-red-950 transition-colors"
+                  className={`${home ? "" : "hidden md:block"} p-2 rounded-lg text-sm font-medium text-red-600 hover:bg-red-50 dark:hover:bg-red-950 transition-colors`}
                   title={t('auth.logout')}
                 >
                   <LogOut size={18} />
@@ -92,7 +93,7 @@ export default function SiteHeader({ onLogoClick }: SiteHeaderProps) {
             ) : (
               <Link
                 to="/login"
-                className="px-4 py-2 ml-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition-colors hidden md:flex items-center gap-1"
+                className={`px-3 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition-colors ${home ? "flex" : "hidden md:flex"} items-center gap-1`}
               >
                 <LogIn size={16} /> {t('auth.login')}
               </Link>
@@ -103,7 +104,7 @@ export default function SiteHeader({ onLogoClick }: SiteHeaderProps) {
         </div>
       </div>
 
-      {menuOpen && (
+      {!home && menuOpen && (
         <div className="md:hidden border-t border-gray-200 dark:border-gray-800 p-4 bg-white dark:bg-gray-950 animate-in slide-in-from-top-2 fade-in duration-200 ease-out">
           {navLinks.map((l) => (
             <Link key={l.to} to={l.to} onClick={() => setMenuOpen(false)}

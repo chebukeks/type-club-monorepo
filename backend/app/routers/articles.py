@@ -14,16 +14,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.article_cover import published_cover_url
 from app.database import get_session
-from app.models import Article, ArticleLike, CollaborationMember, Notification, User, ProjectArticle, Project
+from app.models import Article, ArticleLike, CollaborationMember, Notification, User, ProjectArticle, Project, ProjectMember
 from app.routers.projects import rights
 from app.config import settings
 from app.rate_limit import limiter
 from app.reader import attribute_local_notes
-from app.publication import capture, publication_status, reader_content, reader_title, reader_title_sql, retained_tasks, task_ids
+from app.publication import capture, update_readers, publication_status, reader_content, reader_title, reader_title_sql, retained_tasks, task_ids
 from app.reader import reader_markdown
 from app.collab_reload import notify_collab_server_reload
 from app.utils import escape_like
-from app.routers.auth import authenticate_user, check_scope, get_current_user, get_moderator_user, get_optional_user, get_verified_user
+from app.routers.auth import authenticate_user, check_scope, has_scope, get_current_user, get_moderator_user, get_optional_user, get_verified_user
 from app.schemas import (
     ArticleCreateRequest,
     ArticleListItem,
@@ -40,6 +40,7 @@ from app.schemas import (
     ModerateResponse,
     PublicationOptions,
     PublicationSnapshot,
+    PublicationVersion,
     RestorePublication,
     ShareLinkResponse,
     SyncStateRequest,
@@ -81,7 +82,7 @@ def _article_to_response(
         publication_updated_at=article.publication_updated_at,
         shared_tasks=article.shared_tasks if article.checkbox_mode == "document" else None,
         access_state=article.access_state,
-        publication=PublicationOptions(download_roles=article.download_roles, checkbox_mode=article.checkbox_mode),
+        publication=PublicationOptions(auto_update=article.auto_update, download_roles=article.download_roles, checkbox_mode=article.checkbox_mode),
         can_download=_can_download(article, current_user),
         slug=article.slug,
         view_count=len(article.views),
@@ -165,6 +166,7 @@ async def list_my_articles(
     q: str | None = Query(None, max_length=500),
     roles: str | None = Query(None, max_length=100),
     access: str | None = Query(None, max_length=100),
+    in_project: bool = False,
     current_user: User = Depends(get_verified_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -213,28 +215,50 @@ async def list_my_articles(
     if q and q.strip():
         filters.append(Article.title.ilike(f"%{escape_like(q.strip())}%", escape="\\"))
 
+    # One placement per article. Never expose a private project through
+    # an invitation or a separate article collaboration.
+    can_read_projects = has_scope(current_user, "projects:read")
+    if in_project:
+        check_scope(current_user, "projects:read")
+    placements = (
+        select(ProjectArticle.article_id, Project.id, Project.name)
+        .join(Project, Project.id == ProjectArticle.project_id)
+        .where(can_read_projects, Project.deleted_at.is_(None), or_(
+            Project.owner_id == current_user.id,
+            Project.id.in_(select(ProjectMember.project_id).where(
+                ProjectMember.user_id == current_user.id, ProjectMember.accepted.is_(True)
+            )),
+        ))
+        .subquery()
+    )
+    if in_project:
+        filters.append(Article.id.in_(select(placements.c.article_id)))
+
     total = (
         await session.execute(select(func.count(Article.id)).where(*filters))
     ).scalar_one()
     result = await session.execute(
-        select(Article)
+        select(Article, placements.c.id, placements.c.name)
+        .outerjoin(placements, placements.c.article_id == Article.id)
         .where(*filters)
         .order_by(Article.updated_at.desc())
         .offset(offset)
         .limit(size)
     )
-    articles = result.scalars().all()
     response.headers["X-Total-Count"] = str(total)
 
     items = []
-    for a in articles:
+    for a, project_id, project_name in result.all():
         my_roles = []
         if a.author_id == current_user.id:
             my_roles.append("author")
         collab_role = collab_role_by_article.get(a.id)
         if collab_role:
             my_roles.append(collab_role)
-        items.append(_article_to_list_item(a, my_roles, current_user))
+        item = _article_to_list_item(a, my_roles, current_user)
+        item.project_id = project_id
+        item.project_name = project_name
+        items.append(item)
     return items
 
 
@@ -329,6 +353,18 @@ async def get_article(
     response = _article_to_response(article, author, current_user, editor=bool(is_collab))
     response.can_rename = await _can_rename(session, article, current_user)
     return response
+
+
+@router.get("/{article_id}/publication-version", response_model=PublicationVersion)
+async def publication_version(article_id: int, response: Response, session: AsyncSession = Depends(get_session)):
+    response.headers["Cache-Control"] = "no-store"
+    row = (await session.execute(
+        select(Article.publication_updated_at, Article.auto_update)
+        .where(Article.id == article_id, Article.access_state.in_(("public", "link")))
+    )).one_or_none()
+    if not row:
+        raise HTTPException(404, "Publication unavailable")
+    return {"publication_updated_at": row.publication_updated_at, "auto_update": row.auto_update}
 
 
 @router.get("/{article_id}/relative")
@@ -501,7 +537,8 @@ async def update_article(
     if data.publish_snapshot is not None and (data.access_state or article.access_state) not in ("public", "link"):
         raise HTTPException(422, "Select a reader visibility before publishing")
 
-    if data.title is not None and data.title != article.title:
+    title_updated = data.title is not None and data.title != article.title
+    if title_updated:
         if not await _can_rename(session, article, current_user):
             raise HTTPException(403, "Cannot rename project article")
         article.title = data.title
@@ -524,7 +561,11 @@ async def update_article(
         # Older clients may publish for the first time, but saving settings
         # must never replace a previously reviewed edition.
         capture(article, article.title, article.content)
+    elif data.publication is None and data.access_state is None and has_scope(current_user, "articles:manage"):
+        await update_readers(article, current_user.id, title=title_updated, content=content_updated)
     if data.publication is not None:
+        if "auto_update" in data.publication.model_fields_set:
+            article.auto_update = data.publication.auto_update
         article.download_roles = data.publication.download_roles
         article.checkbox_mode = data.publication.checkbox_mode
     if data.slug is not None:
@@ -998,7 +1039,8 @@ async def collaboration_identity(
         raise HTTPException(403, "File sync not permitted")
     if not role:
         raise HTTPException(status_code=403, detail="User has no access to this article")
-    return {"user_id": user.id, "nickname": user.nickname, "role": role}
+    return {"user_id": user.id, "nickname": user.nickname, "role": role,
+            "can_auto_update": role == "author" and has_scope(user, "articles:manage")}
 
 
 @router.post("/{article_id}/collaboration-finished", status_code=204)
@@ -1069,10 +1111,12 @@ async def sync_state(
     _service: None = Depends(_verify_service_token),
     session: AsyncSession = Depends(get_session),
 ):
-    article = await session.get(Article, article_id)
+    article = await session.get(Article, article_id, with_for_update=True)
     if not article:
         raise HTTPException(status_code=404, detail="Article not found")
-    article.content = data.content
+    if data.content != article.content:
+        article.content = data.content
+        await update_readers(article, data.saved_by, content=True)
     await session.commit()
     return {"status": "ok"}
 

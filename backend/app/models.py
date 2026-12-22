@@ -43,6 +43,7 @@ class Article(Base):
     deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     delete_everywhere: Mapped[bool] = mapped_column(Boolean, server_default="false")
     published_title: Mapped[Optional[str]] = mapped_column(String(500))
+    auto_update: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
     published_content: Mapped[Optional[str]] = mapped_column(Text)
     publication_updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     shared_tasks: Mapped[Optional[dict[str, bool]]] = mapped_column(JSON)

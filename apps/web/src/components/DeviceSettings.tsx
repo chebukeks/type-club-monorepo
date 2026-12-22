@@ -1,3 +1,4 @@
+import { askConfirmation } from "@type-club/editor";
 import { useEffect, useState } from "react";
 import { LogOut, Monitor, Globe } from "lucide-react";
 import { ApiError, authApi, type AuthSession } from "../api";
@@ -26,7 +27,7 @@ export function DeviceSettings() {
   }, [logout]);
 
   async function revoke(device?: AuthSession) {
-    if (!window.confirm(t(device ? "settings.devices.confirmOne" : "settings.devices.confirmAll"))) return;
+    if (!await askConfirmation(t, t(device ? "settings.devices.confirmOne" : "settings.devices.confirmAll"))) return;
     setWorking(true);
     setError(null);
     try {

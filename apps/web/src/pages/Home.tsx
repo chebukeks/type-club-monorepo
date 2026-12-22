@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Projects } from '@type-club/editor'
 import { MarkdownDrop } from "../components/MarkdownDrop";
-import { api, articlesApi, ArticleListItem } from "../api";
+import { articlesApi, ArticleListItem } from "../api";
 import ArticleCard from "../components/ArticleCard";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import {
   Search,
+  Folders,
   FileText,
   Download,
   ArrowRight,
@@ -142,10 +142,8 @@ export default function Home() {
                 <span className="truncate">{t('nav.download')}</span>
               </Link>
             </div>
-            {user && <Projects api={api} t={t} userId={user.id} siteUrl={window.location.origin}
-              open={(id, project) => navigate('/editor/' + id, { state: { project } })}
-              triggerClassName="w-full h-[38px] flex items-center justify-center gap-1.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-[13px] font-medium text-gray-800 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors shadow-xs [&_svg]:text-gray-400"
-            />}
+            {user && <Link to="/projects" className="w-full h-[38px] flex items-center justify-center gap-1.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-[13px] font-medium text-gray-800 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors shadow-xs [&_svg]:text-gray-400"
+            ><Folders size={17}/>{t('project.projects')}</Link>}
           </div>
         </div>
       </section>

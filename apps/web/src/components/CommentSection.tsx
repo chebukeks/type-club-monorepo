@@ -1,3 +1,4 @@
+import { askConfirmation } from "@type-club/editor";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { handleSendKey, ReplyPreview, type Reply } from '@type-club/editor'
 import { Link, useLocation } from "react-router-dom";
@@ -87,7 +88,7 @@ export default function CommentSection({ articleId }: Props) {
   };
 
   const handleDelete = async (commentId: number) => {
-    if (!confirm(t('comments.deleteConfirm'))) return;
+    if (!await askConfirmation(t, t('comments.deleteConfirm'))) return;
     try {
       await commentsApi.delete(commentId);
       if (reply?.id === commentId) setReply(undefined)

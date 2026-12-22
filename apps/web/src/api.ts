@@ -185,6 +185,8 @@ export interface ArticleListItem {
   slug: string;
   author_nickname: string;
   cover_url?: string | null;
+  project_id?: number | null;
+  project_name?: string | null;
   view_count: number;
   like_count: number;
   comment_count: number;
@@ -201,6 +203,7 @@ export interface ArticlesQuery {
   author?: string;
   roles?: string[];
   access?: string[];
+  inProject?: boolean;
 }
 
 function buildQuery(params: ArticlesQuery): string {
@@ -210,6 +213,7 @@ function buildQuery(params: ArticlesQuery): string {
   if (params.q) sp.set("q", params.q);
   if (params.author) sp.set("author", params.author);
   if (params.roles) sp.set("roles", params.roles.join(","));
+  if (params.inProject) sp.set("in_project", "true");
   if (params.access) sp.set("access", params.access.join(","));
   return sp.toString();
 }
@@ -224,6 +228,8 @@ export const articlesApi = {
   create: (data: { title: string; content?: string; slug?: string; access_state?: string; publication?: PublicationOptions }) =>
     api.post<Article>("/articles", data),
   get: (id: number) => api.get<Article>(`/articles/${id}`),
+  publicationVersion: (id: number) =>
+    api.get<{ publication_updated_at: string | null; auto_update: boolean }>(`/articles/${id}/publication-version`),
   getByPath: (username: string, slug: string) =>
     api.get<Article>(`/articles/lookup/${username}/${slug}`),
   download: (id: number, includeNotes = true) => api.get<{ content: string }>(`/articles/${id}/download?include_notes=${includeNotes}`),

@@ -64,7 +64,8 @@ export function PublicationNotice({ form, t }: {
   </div>
 }
 
-export function PublicationAccess({ form, states }: {
+export function PublicationAccess({ form, states, t }: {
+  t: (key: TranslationKey) => string
   form: ReturnType<typeof usePublicationForm>
   states: { value: string; label: string; desc: string }[]
 }) {
@@ -80,6 +81,14 @@ export function PublicationAccess({ form, states }: {
       ))}
     </div>
     <p aria-live="polite">{states.find(state => state.value === form.accessState)?.desc}</p>
+    {form.accessState !== 'private' && <>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 14 }}>
+        <input type="checkbox" checked={form.publication.auto_update ?? true}
+          onChange={event => form.change({ publication: { ...form.publication, auto_update: event.target.checked } })} />
+        {t('publish.autoUpdate')}
+      </label>
+      <p>{t(form.publication.auto_update === false ? 'publish.frozen' : 'publish.autoHint')}</p>
+    </>}
   </div>
 }
 

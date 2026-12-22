@@ -283,7 +283,6 @@ export function PublishModal({ onClose, linked, linkedFile }: PublishModalProps)
                   });
                   onClose();
                 } : undefined} />
-              {accessState !== 'private' && <p style={{fontSize: 13, marginBottom: 12}}>{t('publish.frozen')}</p>}
 
               <div style={{ marginBottom: "16px" }}>
                 <label className="modal-label">{t('publish.articleTitle')}</label>
@@ -306,7 +305,7 @@ export function PublishModal({ onClose, linked, linkedFile }: PublishModalProps)
                       controller.request({ path: activeTab.filePath });
                     }}>{t('fileSync.linkArticle')}</button>}
                 </div>}
-              <PublicationAccess form={form} states={states} />
+              <PublicationAccess form={form} states={states} t={t} />
               <details className="tc-publish-options">
                 <summary>{t('publish.moreOptions')}</summary>
                 <PublicationFields value={publication} onChange={publication => form.change({ publication })} disabled={status === "publishing"} t={t} />

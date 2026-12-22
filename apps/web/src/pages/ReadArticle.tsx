@@ -1,7 +1,8 @@
+import { askConfirmation } from "@type-club/editor";
 import { downloadMarkdown } from "../downloadMarkdown";
 import { useCallback, useEffect, useState } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
-import { articlesApi, collaborationApi, Article } from "../api";
+import { ApiError, articlesApi, collaborationApi, Article } from "../api";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { MarkdownEditor } from "../components/MarkdownEditor";
@@ -32,12 +33,17 @@ export default function ReadArticle() {
 
   useEffect(() => {
     if (!username || !slug) return;
+    let active = true;
+    setError("");
+    setArticle(null);
     articlesApi.getByPath(username, slug)
-      .then((a) => setArticle(a))
-      .catch((err) => {
+      .then(a => { if (active) setArticle(a); })
+      .catch(err => {
+        if (!active) return;
         setError(err.message);
         if (err.message === "Not authenticated") navigate("/login");
       });
+    return () => { active = false; };
   }, [username, slug, navigate, user?.id]);
 
   useEffect(() => {
@@ -56,6 +62,40 @@ export default function ReadArticle() {
   }, [article, user]);
 
   const articleId = article?.id;
+  const version = article?.publication_updated_at;
+  const followUpdates = article?.publication?.auto_update &&
+    (article.access_state === "public" || article.access_state === "link");
+  useEffect(() => {
+    if (!followUpdates || !articleId || !username || !slug) return;
+    let active = true;
+    let pending = false;
+    const check = async () => {
+      if (document.hidden || pending) return;
+      pending = true;
+      try {
+        const latest = await articlesApi.publicationVersion(articleId);
+        if (!active || (latest.auto_update && latest.publication_updated_at === version)) return;
+        const next = await articlesApi.getByPath(username, slug);
+        if (active && next.id === articleId) setArticle(next);
+      } catch (err) {
+        // Keep the loaded article through intermittent network failures.
+        if (active && err instanceof ApiError && [403, 404].includes(err.status)) {
+          setArticle(null);
+          setError(err.message);
+        }
+      } finally {
+        pending = false;
+      }
+    };
+    const timer = window.setInterval(check, 15000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [articleId, version, followUpdates, username, slug]);
+
   const saveTask = useCallback(async (id: string, checked: boolean) => {
     if (articleId == null) return;
     setTaskError("");
@@ -111,7 +151,7 @@ export default function ReadArticle() {
   };
 
   const handleDelete = async () => {
-    if (!confirm(t('articles.deleteConfirm'))) return;
+    if (!await askConfirmation(t, t('articles.deleteConfirm'))) return;
     try {
       await articlesApi.delete(article.id);
       navigate("/articles");

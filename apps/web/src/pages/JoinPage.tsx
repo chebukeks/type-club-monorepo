@@ -30,7 +30,7 @@ export default function JoinPage() {
   const projectPath = projectId ? "/projects/" + encodeURIComponent(projectId)
     : "/projects/shared/" + encodeURIComponent(projectToken ?? "")
   const destination = invitation && "project_id" in invitation
-    ? "/my-articles?project=" + invitation.project_id
+    ? "/projects?project=" + invitation.project_id
     : "/editor/" + invitation?.article_id
 
   useEffect(() => {

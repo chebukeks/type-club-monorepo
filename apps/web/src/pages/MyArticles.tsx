@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArticleTrash, Projects } from '@type-club/editor'
+import { ArticleTrash, askConfirmation } from '@type-club/editor'
 import { useAuth } from '../context/AuthContext'
 import { api } from '../api'
-import { Link, useNavigate } from "react-router-dom";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { articlesApi, ArticleListItem } from "../api";
 import ArticleCover from "../components/ArticleCover";
 import { useLanguage } from "../context/LanguageContext";
 import Pagination from "../components/Pagination";
 import SearchInput from "../components/SearchInput";
 import { useListQuery } from "../hooks/useListQuery";
-import { Ellipsis, Trash2, Edit, Lightbulb, SlidersHorizontal } from "lucide-react";
+import { Folders, Trash2, Edit, Lightbulb, SlidersHorizontal } from "lucide-react";
 
 const PAGE_SIZE = 20;
 const ALL_ROLES = ["author", "co_author", "editor"] as const;
@@ -31,8 +31,15 @@ function nextFilter<T extends string>(options: readonly T[], selected: T[], togg
 }
 
 export default function MyArticles() {
+  const [params] = useSearchParams();
+  if (params.get("chat") || params.get("project")) {
+    return <Navigate replace to={"/projects?" + params.toString()} />;
+  }
+  return <ArticleList />;
+}
+
+function ArticleList() {
   const { user } = useAuth()
-  const navigate = useNavigate()
   const { t } = useLanguage();
   const [articles, setArticles] = useState<ArticleListItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -61,7 +68,8 @@ export default function MyArticles() {
 
   const rolesKey = selectedRoles.join(",");
   const accessKey = selectedAccess.join(",");
-  const filterCount = Number(selectedRoles.length < ALL_ROLES.length) + Number(selectedAccess.length < ALL_ACCESS.length);
+  const inProject = searchParams.get("in_project") === "1";
+  const filterCount = Number(inProject) + Number(selectedRoles.length < ALL_ROLES.length) + Number(selectedAccess.length < ALL_ACCESS.length);
 
   const fetchArticles = useCallback(() => {
     const request = ++requestRef.current;
@@ -69,7 +77,7 @@ export default function MyArticles() {
     setFailed(false);
     articlesApi
       .myListPaged({
-        page, size: PAGE_SIZE, q,
+        page, size: PAGE_SIZE, q, inProject,
         roles: rolesKey ? rolesKey.split(",") : [],
         access: accessKey ? accessKey.split(",") : [],
       })
@@ -82,7 +90,7 @@ export default function MyArticles() {
       .finally(() => {
         if (request === requestRef.current) setLoading(false);
       });
-  }, [page, q, rolesKey, accessKey]);
+  }, [page, q, rolesKey, accessKey, inProject]);
 
   useEffect(() => {
     fetchArticles();
@@ -115,13 +123,11 @@ export default function MyArticles() {
 
   const [removed, setRemoved] = useState<ArticleListItem>()
   const [removing, setRemoving] = useState(false)
-  const [rowActions, setRowActions] = useState<number>()
   const [removeError, setRemoveError] = useState<'trash.failed' | 'articles.removeError'>()
-  const handleDelete = async (item: ArticleListItem, restore = false) => {
-    if (removing || (!restore && !confirm(item.title + '\n\n' + t('articles.trashConfirm')))) return
+  const handleDelete = async (item: ArticleListItem, restore = false, skipConfirm = false) => {
+    if (removing || (!restore && !skipConfirm && !await askConfirmation(t, item.title + '\n\n' + t('articles.trashConfirm'), t('common.delete')))) return
     setRemoving(true)
     setRemoveError(undefined)
-    setRowActions(undefined)
     try {
       if (restore) await api.post('/trash/articles/' + item.id + '/restore')
       else await articlesApi.delete(item.id)
@@ -134,39 +140,37 @@ export default function MyArticles() {
   const hasFilters = Boolean(q) || filterCount > 0;
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-8">
-      <div className="flex flex-wrap gap-3 items-center justify-between mb-6">
-        <h1 className="text-3xl font-bold mr-auto">{t('myArticles.title')}</h1>
-        {user && <ArticleTrash key={user.id} api={api} t={t} refresh={() => { setRemoved(undefined); fetchArticles() }} />}
-        {user && <Projects initialProject={Number(searchParams.get('project')) || undefined} chat={Number(searchParams.get('chat')) || undefined} message={Number(searchParams.get('message')) || undefined}
-          dismissChat={() => {
-            const params = new URLSearchParams(searchParams)
-            params.delete('project')
-            params.delete('chat')
-            params.delete('message')
-            navigate({ search: params.toString() }, { replace: true })
-          }} siteUrl={window.location.origin} api={api} t={t} userId={user.id} open={(id, project) => navigate('/editor/' + id, { state: { project } })} />}
-        <Link to="/editor" className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700">
+    <div className="max-w-6xl mx-auto px-4 py-5 sm:py-8">
+      <div className="grid grid-cols-2 sm:flex items-center gap-2 sm:gap-3 mb-4 sm:mb-6">
+        <div className="col-span-2 flex items-center justify-between gap-2 sm:contents">
+          <h1 className="text-2xl sm:text-3xl font-bold mr-auto">{t('myArticles.title')}</h1>
+          {user && <ArticleTrash key={user.id} api={api} t={t} refresh={() => { setRemoved(undefined); fetchArticles() }} />}
+        </div>
+        <Link to="/projects" className="inline-flex items-center justify-center gap-2 h-11 sm:h-10 px-2 sm:px-4 rounded-lg border border-gray-200 dark:border-gray-700 text-sm font-medium hover:bg-gray-100 dark:hover:bg-gray-800">
+          <Folders size={17} className="text-blue-600 dark:text-blue-400" />{t('project.projects')}
+        </Link>
+        <Link to="/editor" className="inline-flex items-center justify-center h-11 sm:h-10 px-2 sm:px-4 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700">
           {t('myArticles.newArticle')}
         </Link>
       </div>
-      <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-6">
-        <SearchInput value={searchInput} onChange={setSearchInput} placeholder={t('articles.searchPlaceholder')} />
-        <div ref={filtersRef} className="relative shrink-0 self-end sm:self-auto">
+      <div className="relative flex items-center gap-3 mb-4 sm:mb-6">
+        <SearchInput hasFilters value={searchInput} onChange={setSearchInput} placeholder={t('articles.searchPlaceholder')} />
+        <div ref={filtersRef} className="absolute right-0 sm:relative shrink-0">
           <button
             ref={filtersButtonRef}
             type="button"
             aria-expanded={filtersOpen}
             aria-controls="my-articles-filters"
             onClick={() => setFiltersOpen((open) => !open)}
-            className="inline-flex items-center gap-2 rounded-xl border border-gray-200 dark:border-gray-700 px-3 py-2 text-sm font-medium hover:bg-gray-100 dark:hover:bg-gray-800"
+            title={t('myArticles.filters')}
+            className="relative inline-flex items-center justify-center gap-2 rounded-lg sm:border border-gray-200 dark:border-gray-700 w-11 sm:w-auto sm:px-3 h-10 text-sm font-medium hover:bg-gray-100 dark:hover:bg-gray-800"
           >
-            <SlidersHorizontal size={15} />
-            {t('myArticles.filters')}
-            {filterCount > 0 && <span className="text-blue-600 dark:text-blue-400">{filterCount}</span>}
+            <SlidersHorizontal size={17} />
+            <span className="sr-only sm:not-sr-only">{t('myArticles.filters')}</span>
+            {filterCount > 0 && <span className="max-sm:absolute max-sm:top-0 max-sm:right-0 max-sm:bg-blue-600 max-sm:text-white max-sm:text-[10px] max-sm:size-4 max-sm:rounded-full max-sm:leading-4 sm:text-blue-600 sm:dark:text-blue-400">{filterCount}</span>}
           </button>
           {filtersOpen && (
-            <div id="my-articles-filters" className="absolute right-0 top-full z-20 mt-2 w-64 space-y-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-3 shadow-lg">
+            <div id="my-articles-filters" className="absolute right-0 top-full z-20 mt-2 w-64 max-w-[calc(100vw-2rem)] max-h-[60dvh] overflow-y-auto space-y-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-3 shadow-lg">
               <fieldset>
                 <legend className="mb-1 text-sm font-semibold">{t('myArticles.filterRoles')}</legend>
                 {ALL_ROLES.map((role) => (
@@ -187,6 +191,11 @@ export default function MyArticles() {
                   </label>
                 ))}
               </fieldset>
+              <label className="flex items-center gap-2 border-t border-gray-200 dark:border-gray-700 px-2 pt-3 pb-1 text-sm cursor-pointer">
+                <input type="checkbox" className="accent-blue-600" checked={inProject}
+                  onChange={() => setParam("in_project", inProject ? null : "1")} />
+                {t('myArticles.inProjects')}
+              </label>
             </div>
           )}
         </div>
@@ -226,10 +235,10 @@ export default function MyArticles() {
                 <div key={a.id} className="article-card flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 p-4 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900">
                   <ArticleCover src={a.cover_url} />
                   <div className="flex-1 min-w-0">
-                    <Link to={`/${a.author_nickname}/${a.slug}`} className="article-cover-text font-semibold hover:text-blue-600 line-clamp-2">
+                    <Link to={`/${a.author_nickname}/${a.slug}`} className="article-cover-text font-semibold hover:text-blue-600 line-clamp-2 [overflow-wrap:anywhere]">
                       {a.title}
                     </Link>
-                    <div className="article-cover-text text-sm text-gray-500 mt-0.5 flex items-center flex-wrap gap-x-2 gap-y-1">
+                    <div className="article-cover-text text-xs sm:text-sm text-gray-500 dark:text-gray-400 mt-1 flex items-center flex-wrap gap-x-1.5 gap-y-1">
                       <span>{new Date(a.updated_at).toLocaleDateString()}</span>
                       <span>·</span>
                       <span className="article-cover-control text-gray-700 dark:text-gray-200 text-xs px-2 py-0.5 rounded-full bg-gray-100 dark:bg-gray-800">
@@ -240,36 +249,38 @@ export default function MyArticles() {
                           {roleLabels[role as Role] ?? role}
                         </span>
                       ))}
+                      {a.project_id && a.project_name && (
+                        <Link to={`/projects?project=${a.project_id}`} title={a.project_name}
+                          className="inline-flex max-w-full min-w-0 items-center gap-1 text-xs hover:underline">
+                          <Folders size={14} className="shrink-0" /><span className="truncate">{a.project_name}</span>
+                        </Link>
+                      )}
                       {!isAuthor && <span className="text-xs">{t('articles.byAuthor', { author: a.author_nickname })}</span>}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-1 shrink-0 max-sm:border-t max-sm:border-gray-200/60 max-sm:dark:border-gray-700 max-sm:pt-1 max-sm:-mb-2">
                     {canSuggest && (
                       <Link to={`/editor/${a.id}?mode=suggest`}
-                        className="article-cover-control inline-flex items-center gap-2 min-h-11 px-2 text-sm rounded-lg hover:bg-amber-50 dark:hover:bg-amber-950 text-amber-800 dark:text-amber-300 transition-colors"
-                        title={t('myArticles.suggest')}>
+                        className="article-cover-control inline-flex items-center justify-center gap-2 min-w-11 h-11 px-2 text-sm rounded-lg hover:bg-amber-50 dark:hover:bg-amber-950 text-amber-800 dark:text-amber-300 transition-colors"
+                        aria-label={t('myArticles.suggest')} title={t('myArticles.suggest')}>
                         <Lightbulb size={16} /><span className={canEdit ? "sr-only" : "sm:hidden"}>{t('myArticles.suggest')}</span>
                       </Link>
                     )}
                     {canEdit && (
                       <Link to={`/editor/${a.id}`}
-                        className="article-cover-control inline-flex items-center gap-2 min-h-11 px-2 text-sm rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
-                        title={t('myArticles.edit')}>
+                        className="article-cover-control inline-flex items-center justify-center gap-2 min-w-11 h-11 px-2 text-sm rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+                        aria-label={t('myArticles.edit')} title={t('myArticles.edit')}>
                         <Edit size={16} /><span className="sm:hidden">{t('myArticles.edit')}</span>
                       </Link>
                     )}
-                    {isAuthor && <button className="ml-auto p-3" aria-label={t('project.actions') + ' · ' + a.title}
-                      aria-expanded={rowActions === a.id} onClick={() => setRowActions(rowActions === a.id ? undefined : a.id)}>
-                      <Ellipsis size={18} />
-                    </button>}
-                  </div>
-                  {isAuthor && rowActions === a.id && (
-                      <button disabled={removing} onClick={() => handleDelete(a)}
-                        className="article-cover-control inline-flex items-center gap-2 p-3 rounded-lg hover:bg-red-50 dark:hover:bg-red-950 text-red-700 dark:text-red-300"
-                        title={t('common.delete')}>
-                        <Trash2 size={16} />{t('common.delete')}
+                    {isAuthor && (
+                      <button type="button" disabled={removing} onClick={event => handleDelete(a, false, event.shiftKey)}
+                        className="article-cover-control ml-auto inline-flex items-center justify-center size-11 rounded-lg hover:bg-red-50 dark:hover:bg-red-950 text-red-700 dark:text-red-300 transition-colors disabled:opacity-50"
+                        aria-label={t('common.delete') + ' · ' + a.title} title={t('common.delete')}>
+                        <Trash2 size={16} />
                       </button>
-                  )}
+                    )}
+                  </div>
                 </div>
               );
             })}
