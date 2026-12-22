@@ -25,7 +25,7 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.article_cover import uploaded_cover_url
+from app.article_cover import cover_url
 from app.config import settings
 from app.database import get_session
 from app.models import Article, User
@@ -188,8 +188,8 @@ async def _load_avatar(avatar_url: str | None, nickname: str, size: int = AVATAR
 
 
 def _load_article_background(source: str) -> Image.Image | None:
-    image_url = uploaded_cover_url(source)
-    if not image_url:
+    image_url = cover_url(source)
+    if not image_url or not image_url.startswith("/uploads/"):
         return None
 
     try:

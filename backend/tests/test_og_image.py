@@ -3,16 +3,16 @@ import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from PIL import Image
 
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://localhost/test")
 os.environ.setdefault("JWT_SECRET_KEY", "local-test-placeholder-not-for-production")
 
-from app.article_cover import opening_image, published_cover_url
-from app.models import Article
-from app.routers import og_image
+from app.article_cover import ARTICLE_MARKDOWN, opening_image, published_cover_url
+from app.models import Article, User
+from app.routers import og, og_image
 
 
 class PreviewTitles(unittest.TestCase):
@@ -33,6 +33,29 @@ class PreviewTitles(unittest.TestCase):
 
 
 class PreviewBackground(unittest.IsolatedAsyncioTestCase):
+    async def test_external_opening_image_in_cards_and_metadata(self):
+        url = "https://images.example.com/cover.jpeg?x=1&y=2"
+        article = Article(access_state="link", published_title="Story", published_content=f"\n![]({url})\n\n> Intro")
+        self.assertEqual(published_cover_url(article), url)
+        session = AsyncMock()
+        session.execute.side_effect = [
+            Mock(scalar_one_or_none=Mock(return_value=User(id=1, nickname="author"))),
+            Mock(scalar_one_or_none=Mock(return_value=article)),
+        ]
+        response = await og.og_article("author", "story", Mock(), session)
+        head = response.body.decode().split("</head>")[0]
+        for tag in ("og:image", "twitter:image"):
+            self.assertIn(f'"{tag}" content="https://images.example.com/cover.jpeg?x=1&amp;y=2"', head)
+        self.assertNotIn("og:image:width", head)
+
+    def test_cover_parser_skips_article_body_and_reuses_opening(self):
+        url = "/uploads/articles/8/cover.webp"
+        opening = f"![Opening]({url})"
+        with patch.object(ARTICLE_MARKDOWN, "parse", wraps=ARTICLE_MARKDOWN.parse) as parse:
+            for body in ("first", "second"):
+                self.assertEqual(opening_image(opening + "\n\n" + body * 10000), url)
+            parse.assert_called_once_with(opening)
+
     async def test_uploaded_image_as_first_block_or_after_heading(self):
         image_url = "/uploads/articles/1/cover.png"
         image_md = f'![Cover]({image_url} "Title")'

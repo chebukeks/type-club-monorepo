@@ -10,6 +10,8 @@ export default function ArticleCover({ src }: { src?: string | null }) {
         src={src}
         alt=""
         loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
         onLoad={(event) => { event.currentTarget.dataset.loaded = ""; }}
       />
     </span>

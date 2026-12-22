@@ -11,6 +11,7 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.article_cover import cover_url
 from app.config import settings
 from app.database import get_session
 from app.models import Article, User
@@ -66,6 +67,7 @@ def _render_og_html(
     url: str,
     image_url: str,
     og_type: str = "article",
+    external_image: bool = False,
     author: str | None = None,
     body_html: str = "",
     indexable: bool = True,
@@ -76,6 +78,8 @@ def _render_og_html(
     url = escape(url)
     image_url = escape(image_url)
     robots = "index,follow" if indexable else "noindex,follow"
+    dimensions = '' if external_image else '''<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">'''
     head = f"""<title>{t} | {SITE_NAME}</title>
 <meta name="description" content="{d}">
 <meta name="robots" content="{robots}">
@@ -84,8 +88,7 @@ def _render_og_html(
 <meta property="og:title" content="{t}">
 <meta property="og:description" content="{d}">
 <meta property="og:image" content="{image_url}">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
+{dimensions}
 <meta property="og:url" content="{url}">
 <meta property="og:site_name" content="{SITE_NAME}">
 <meta name="twitter:card" content="summary_large_image">
@@ -192,14 +195,17 @@ async def og_article(
         return _fallback_html(request)
 
     base = _base_url(request)
-    article_text = _strip_markdown(reader_content(article))
+    source = reader_content(article)
+    article_text = _strip_markdown(source)
     description = " ".join(article_text.split())
     if len(description) > 200:
         description = description[:199] + "…"
     author_path = quote(username, safe="")
     article_path = f"{author_path}/{quote(slug, safe='')}"
     url = f"{base}/{article_path}"
-    image_url = f"{base}/api/og-image/{article_path}"
+    cover = cover_url(source)
+    external = cover if cover and cover.startswith("https://") else None
+    image_url = external or f"{base}/api/og-image/{article_path}"
 
     spa_index = await _load_spa_index() if spa else None
     body = ""
@@ -221,6 +227,7 @@ async def og_article(
             url=url,
             image_url=image_url,
             og_type="article",
+            external_image=external is not None,
             author=author.nickname,
             body_html=body,
             indexable=article.access_state == "public",
