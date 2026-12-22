@@ -328,7 +328,24 @@ export class CodeBlockView implements NodeView {
     )
   }
 
+  private themeObserver?: MutationObserver
+
+  private isDarkTheme() {
+    const root = document.documentElement
+    return root.getAttribute('data-theme') === 'dark' || root.classList.contains('dark')
+  }
+
   private setupMermaidUI() {
+    let dark = this.isDarkTheme()
+    this.themeObserver = new MutationObserver(() => {
+      const next = this.isDarkTheme()
+      if (next === dark) return
+      dark = next
+      this.scheduleRenderMermaid()
+    })
+    this.themeObserver.observe(document.documentElement, {
+      attributes: true, attributeFilter: ['class', 'data-theme'],
+    })
     if (!this.mermaidContainer) {
       this.mermaidContainer = document.createElement('div')
       this.mermaidContainer.className = 'mermaid-render-wrapper'
@@ -448,9 +465,7 @@ export class CodeBlockView implements NodeView {
       const mermaid = await getMermaid()
       if (currentRender !== this.renderCounter) return
 
-      const isDark =
-        document.documentElement.getAttribute('data-theme') === 'dark' ||
-        document.documentElement.classList.contains('dark')
+      const isDark = this.isDarkTheme()
 
       mermaid.initialize({
         startOnLoad: false,
@@ -498,6 +513,7 @@ export class CodeBlockView implements NodeView {
       if (this.isMermaid()) {
         this.setupMermaidUI()
       } else {
+        this.stopMermaid()
         this.updateViewMode()
       }
     } else if (this.isMermaid() && node.textContent !== oldText) {
@@ -517,6 +533,13 @@ export class CodeBlockView implements NodeView {
 
   destroy() {
     this.closeHeaderMenu?.()
+    this.stopMermaid()
+  }
+
+  private stopMermaid() {
+    this.themeObserver?.disconnect()
+    this.themeObserver = undefined
+    this.renderCounter++
     if (this.renderDebounceTimer) {
       clearTimeout(this.renderDebounceTimer)
       this.renderDebounceTimer = null
