@@ -114,6 +114,9 @@
 !macroend
 
 !macro customInstall
+  !ifmacrodef TypeClubRegisterMarkdown
+    !insertmacro TypeClubRegisterMarkdown
+  !endif
   ; Commit the choice only after installation, in the initiating user's hive.
   ${If} ${UAC_IsInnerInstance}
     !insertmacro UAC_AsUser_Call Function RecordImport 0
@@ -128,4 +131,12 @@
       ${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" "--updated"
     !endif
   ${EndIf}
+!macroend
+
+!macro customUnInstall
+  !ifmacrodef TypeClubUnregisterMarkdown
+    ${IfNot} ${isUpdated}
+      !insertmacro TypeClubUnregisterMarkdown
+    ${EndIf}
+  !endif
 !macroend

@@ -18,8 +18,7 @@ const stage = path.join(out, old ? 'old-app' : 'app')
 const include = path.join(out, 'transition.nsh')
 mkdirSync(out, { recursive: true })
 if (!old) {
-  // The NSIS association macro writes its icon under resources, which a
-  // prepackaged Rust application (unlike Electron) does not normally have.
+  // The Markdown registration uses this stable path across updates.
   const resources = path.join(stage, 'resources')
   if (!tag) {
     mkdirSync(resources, { recursive: true })
@@ -30,7 +29,9 @@ if (!old) {
   if (files.join('|') !== productName + '.exe|WebView2Loader.dll' ||
       readFileSync(path.join(tag && fixture === 'upgrade' ? out : dir, 'version.txt'), 'utf8') !== version) throw Error('Unexpected Rust payload')
   const mockRestart = tag && fixture !== 'upgrade'
-  writeFileSync(include, (mockRestart ? '!define TRANSITION_TEST\n' : '') + readFileSync('rust/transition.nsh', 'utf8'))
+  const associations = tag ? '' : readFileSync('rust/markdown-release.nsh', 'utf8')
+  writeFileSync(include, (mockRestart ? '!define TRANSITION_TEST\n' : '') +
+    associations + '\n' + readFileSync('rust/transition.nsh', 'utf8'))
 }
 // Use an explicit config file. Merging with the desktop config would append
 // the production Markdown association to test installers as well.
@@ -41,7 +42,9 @@ writeFileSync(config, JSON.stringify({
     extraMetadata: { version: electron ? '0.9.21' : old ? '0.9.22' : version },
     ...(electron && { compression: 'store' }),
     directories: { output: out },
-    fileAssociations: tag ? [] : base.fileAssociations,
+    // The generated uninstaller deletes the ProgID even during --updated.
+    // Use the upgrade-aware hooks instead, including for manual upgrades.
+    fileAssociations: [],
     win: { signAndEditExecutable: false, artifactName: base.win.artifactName },
     nsis: {
       ...base.nsis, differentialPackage: false, packElevateHelper: false,
