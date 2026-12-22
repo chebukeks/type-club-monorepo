@@ -109,54 +109,69 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
   const overlayMouseDownRef = useRef(false);
 
   // Dragging and detachment state (only for theme tab)
-  const [panelOffset, setPanelOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [isDragging, setIsDragging] = useState(false);
-  const dragStartRef = useRef<{ startX: number; startY: number; initialOffsetX: number; initialOffsetY: number } | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const panelOffset = useRef({ x: 0, y: 0 });
+  const drag = useRef<{ pointerId: number; originX: number; originY: number } | null>(null);
+  const dragFrame = useRef<number | null>(null);
+
+  const paintPosition = () => {
+    dragFrame.current = null;
+    const { x, y } = panelOffset.current;
+    if (panelRef.current) panelRef.current.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+  };
+
+  const stopDragging = () => {
+    drag.current = null;
+    if (dragFrame.current !== null) cancelAnimationFrame(dragFrame.current);
+    dragFrame.current = null;
+    panelRef.current?.classList.remove("dragging");
+  };
+
+  const resetPosition = () => {
+    stopDragging();
+    panelOffset.current = { x: 0, y: 0 };
+    panelRef.current?.style.removeProperty("transform");
+  };
+
+  useEffect(() => () => {
+    if (dragFrame.current !== null) cancelAnimationFrame(dragFrame.current);
+  }, []);
 
   const [isDetached, setIsDetached] = useState(false);
   const [pipWindow, setPipWindow] = useState<Window | null>(null);
   const pipWindowRef = useRef<Window | null>(null);
 
   const handleHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (activeTab !== "theme" || isDetached) return;
-    if ((e.target as HTMLElement).closest("button, input, select, textarea, a")) {
-      return;
-    }
+    if (activeTab !== "theme" || isDetached || drag.current || e.button !== 0) return;
+    if ((e.target as HTMLElement).closest("button, input, select, textarea, a")) return;
     e.preventDefault();
-    try {
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    } catch {}
-    setIsDragging(true);
-    dragStartRef.current = {
-      startX: e.clientX,
-      startY: e.clientY,
-      initialOffsetX: panelOffset.x,
-      initialOffsetY: panelOffset.y,
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = {
+      pointerId: e.pointerId,
+      originX: e.clientX - panelOffset.current.x,
+      originY: e.clientY - panelOffset.current.y,
     };
+    panelRef.current?.classList.add("dragging");
   };
 
+  // Keep the entire settings tree out of the pointer-move path.
   const handleHeaderPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isDragging || !dragStartRef.current) return;
-    const dx = e.clientX - dragStartRef.current.startX;
-    const dy = e.clientY - dragStartRef.current.startY;
-    setPanelOffset({
-      x: dragStartRef.current.initialOffsetX + dx,
-      y: dragStartRef.current.initialOffsetY + dy,
-    });
+    const start = drag.current;
+    if (!start || start.pointerId !== e.pointerId) return;
+    panelOffset.current.x = e.clientX - start.originX;
+    panelOffset.current.y = e.clientY - start.originY;
+    if (dragFrame.current === null) dragFrame.current = requestAnimationFrame(paintPosition);
   };
 
   const handleHeaderPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isDragging) return;
-    try {
-      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-    } catch {}
-    setIsDragging(false);
-    dragStartRef.current = null;
+    if (drag.current?.pointerId !== e.pointerId) return;
+    stopDragging();
+    paintPosition();
   };
 
   const handleSelectTab = (tabKey: SettingsTab) => {
     if (tabKey !== "theme") {
-      setPanelOffset({ x: 0, y: 0 });
+      resetPosition();
       if (pipWindowRef.current && !pipWindowRef.current.closed) {
         pipWindowRef.current.close();
         pipWindowRef.current = null;
@@ -175,7 +190,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
       pipWindowRef.current = null;
       setPipWindow(null);
       setIsDetached(false);
-      setPanelOffset({ x: 0, y: 0 });
+      resetPosition();
       return;
     }
 
@@ -192,6 +207,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
       }
 
       pipWindowRef.current = win;
+      win.addEventListener("contextmenu", event => event.preventDefault(), true);
       win.document.title = t("settings.modalTitle") + " — Type Club";
 
       // Clone existing styles into detached window
@@ -231,7 +247,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
         pipWindowRef.current = null;
         setPipWindow(null);
         setIsDetached(false);
-        setPanelOffset({ x: 0, y: 0 });
+        resetPosition();
       };
 
       const pollTimer = setInterval(() => {
@@ -241,6 +257,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
         }
       }, 200);
 
+      resetPosition();
       win.focus();
       setPipWindow(win);
       setIsDetached(true);
@@ -504,9 +521,8 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
 
   const panelContent = (
     <div
-      className={`modal-panel ${activeTab === "theme" ? "no-shadow theme-tab" : ""} ${
-        isDragging ? "dragging" : ""
-      } ${
+      ref={panelRef}
+      className={`modal-panel settings-panel ${activeTab === "theme" ? "no-shadow theme-tab" : ""} ${
         closing
           ? "animate-out fade-out zoom-out-95 duration-100 ease-in fill-mode-forwards"
           : "animate-in fade-in zoom-in-95 duration-150 ease-out"
@@ -524,24 +540,22 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
         borderRadius: isDetached ? 0 : undefined,
         border: isDetached ? "none" : undefined,
         boxShadow: isDetached ? "none" : undefined,
-        transform: isDetached ? "none" : `translate(${panelOffset.x}px, ${panelOffset.y}px)`,
-        transition: isDragging ? "none" : "transform 0.35s cubic-bezier(0.16, 1, 0.3, 1)",
-        animation: (activeTab === "theme" || isDragging || panelOffset.x !== 0 || panelOffset.y !== 0) ? "none" : undefined,
       }}
       onClick={(e) => e.stopPropagation()}
     >
       {/* Header */}
       <div
-        className="flex items-center justify-between select-none"
+        className="settings-header flex items-center justify-between select-none"
         style={{
           padding: "16px 20px 10px 20px",
-          cursor: activeTab === "theme" && !isDetached ? (isDragging ? "grabbing" : "grab") : "default",
+          cursor: activeTab === "theme" && !isDetached ? "grab" : "default",
           touchAction: activeTab === "theme" && !isDetached ? "none" : undefined,
         }}
         onPointerDown={handleHeaderPointerDown}
         onPointerMove={handleHeaderPointerMove}
         onPointerUp={handleHeaderPointerUp}
         onPointerCancel={handleHeaderPointerUp}
+        onLostPointerCapture={handleHeaderPointerUp}
       >
         <div className="flex items-center gap-2">
           <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">
@@ -623,7 +637,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
             style={{ padding: "0 12px 12px 0" }}
           >
             <div
-              className="flex-1 overflow-y-auto rounded-xl border border-[var(--border-default)] shadow-xs bg-[var(--bg-base)] flex flex-col relative isolate"
+              className="settings-scroll flex-1 overflow-y-auto rounded-xl border border-[var(--border-default)] shadow-xs bg-[var(--bg-base)] flex flex-col relative isolate"
               style={{ backgroundClip: "padding-box", padding: "18px 24px" }}
             >
               <div className="select-none" style={{ marginBottom: "16px" }}>
@@ -652,7 +666,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
                     >
                       <button
                         onClick={() => setThemeMode('light')}
-                        className={`flex-1 flex items-center justify-center rounded-lg text-[13px] font-medium transition-all cursor-pointer ${
+                        className={`flex-1 flex items-center justify-center rounded-lg text-[13px] font-medium cursor-pointer ${
                           state.theme === 'light'
                             ? 'bg-[var(--bg-base)] text-[var(--text-primary)] shadow-xs border border-[var(--border-default)]'
                             : 'text-[var(--text-dim)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] border border-transparent'
@@ -664,7 +678,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
                       </button>
                       <button
                         onClick={() => setThemeMode('dark')}
-                        className={`flex-1 flex items-center justify-center rounded-lg text-[13px] font-medium transition-all cursor-pointer ${
+                        className={`flex-1 flex items-center justify-center rounded-lg text-[13px] font-medium cursor-pointer ${
                           state.theme === 'dark'
                             ? 'bg-[var(--bg-base)] text-[var(--text-primary)] shadow-xs border border-[var(--border-default)]'
                             : 'text-[var(--text-dim)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] border border-transparent'
@@ -676,7 +690,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
                       </button>
                       <button
                         onClick={() => setThemeMode('system')}
-                        className={`flex-1 flex items-center justify-center rounded-lg text-[13px] font-medium transition-all cursor-pointer ${
+                        className={`flex-1 flex items-center justify-center rounded-lg text-[13px] font-medium cursor-pointer ${
                           state.theme === 'system'
                             ? 'bg-[var(--bg-base)] text-[var(--text-primary)] shadow-xs border border-[var(--border-default)]'
                             : 'text-[var(--text-dim)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] border border-transparent'
@@ -717,7 +731,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
                                 setDarkThemeId(bTheme.id);
                               }
                             }}
-                            className={`flex items-center justify-between rounded-lg cursor-pointer transition-colors hover:bg-[var(--bg-hover)] ${
+                            className={`flex items-center justify-between rounded-lg cursor-pointer hover:bg-[var(--bg-hover)] ${
                               isEditing ? 'bg-[var(--bg-hover)]/60' : ''
                             }`}
                             style={{ padding: "8px 12px" }}
@@ -739,7 +753,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
                                   setDraftTheme(bTheme);
                                 }}
                                 title={t("settings.theme.selectDay")}
-                                className={`flex items-center justify-center w-7 h-7 rounded-lg transition-all cursor-pointer ${
+                                className={`flex items-center justify-center w-7 h-7 rounded-lg cursor-pointer ${
                                   isDay
                                     ? "bg-amber-500/15 border border-amber-500/40 text-amber-500 shadow-xs"
                                     : "text-[var(--text-dim)] hover:text-amber-500 hover:bg-[var(--bg-hover)] border border-transparent"
@@ -754,7 +768,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
                                   setDraftTheme(bTheme);
                                 }}
                                 title={t("settings.theme.selectNight")}
-                                className={`flex items-center justify-center w-7 h-7 rounded-lg transition-all cursor-pointer ${
+                                className={`flex items-center justify-center w-7 h-7 rounded-lg cursor-pointer ${
                                   isNight
                                     ? "bg-indigo-500/15 border border-indigo-500/40 text-indigo-400 shadow-xs"
                                     : "text-[var(--text-dim)] hover:text-indigo-400 hover:bg-[var(--bg-hover)] border border-transparent"
@@ -806,7 +820,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
                           return (
                             <div
                               key={cTheme.id}
-                              className={`flex items-center justify-between rounded-lg transition-colors hover:bg-[var(--bg-hover)] group cursor-pointer ${
+                              className={`flex items-center justify-between rounded-lg hover:bg-[var(--bg-hover)] group cursor-pointer ${
                                 isEditing ? 'bg-[var(--bg-hover)]/60' : ''
                               }`}
                               style={{ padding: "8px 12px" }}
@@ -836,7 +850,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
                                     setDraftTheme({ ...cTheme });
                                   }}
                                   title={t("settings.theme.selectDay")}
-                                  className={`flex items-center justify-center w-7 h-7 rounded-lg transition-all cursor-pointer ${
+                                  className={`flex items-center justify-center w-7 h-7 rounded-lg cursor-pointer ${
                                     isDay
                                       ? "bg-amber-500/15 border border-amber-500/40 text-amber-500 shadow-xs"
                                       : "text-[var(--text-dim)] hover:text-amber-500 hover:bg-[var(--bg-hover)] border border-transparent"
@@ -851,7 +865,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
                                     setDraftTheme({ ...cTheme });
                                   }}
                                   title={t("settings.theme.selectNight")}
-                                  className={`flex items-center justify-center w-7 h-7 rounded-lg transition-all cursor-pointer ${
+                                  className={`flex items-center justify-center w-7 h-7 rounded-lg cursor-pointer ${
                                     isNight
                                       ? "bg-indigo-500/15 border border-indigo-500/40 text-indigo-400 shadow-xs"
                                       : "text-[var(--text-dim)] hover:text-indigo-400 hover:bg-[var(--bg-hover)] border border-transparent"
@@ -864,7 +878,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
                                     e.stopPropagation();
                                     handleDeleteTheme(cTheme);
                                   }}
-                                  className="w-7 h-7 flex items-center justify-center rounded-lg text-[var(--text-dim)] hover:text-red-400 hover:bg-red-500/10 transition-colors ml-1"
+                                  className="w-7 h-7 flex items-center justify-center rounded-lg text-[var(--text-dim)] hover:text-red-400 hover:bg-red-500/10 ml-1"
                                   title={t("common.delete")}
                                 >
                                   <X size={14} />
@@ -1498,7 +1512,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
 
   return (
     <div
-      className={`modal-overlay ${activeTab === "theme" ? "no-blur" : ""} ${
+      className={`modal-overlay settings-overlay ${activeTab === "theme" ? "no-blur" : ""} ${
         closing
           ? "animate-out fade-out duration-100 ease-in fill-mode-forwards"
           : "animate-in fade-in duration-150 ease-out"

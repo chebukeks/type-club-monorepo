@@ -496,6 +496,27 @@ body {
   pointer-events: auto;
 }
 
+/* Avoid sampling the editor behind a moving settings panel in WebView2. */
+.modal-overlay.settings-overlay,
+.modal-panel.settings-panel {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition: none;
+}
+
+.settings-panel.theme-tab .settings-scroll {
+  contain: paint;
+  will-change: scroll-position;
+}
+
+.settings-panel.dragging {
+  will-change: transform;
+}
+
+.settings-panel.dragging .settings-header {
+  cursor: grabbing !important;
+}
+
 .modal-panel.theme-tab,
 .modal-panel.dragging {
   animation: none !important;

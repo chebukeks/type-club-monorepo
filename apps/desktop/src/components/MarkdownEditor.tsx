@@ -517,8 +517,10 @@ export function MarkdownEditor() {
         }
       }
     }
-    window.addEventListener('wheel', onWheel, { passive: false })
-    return () => window.removeEventListener('wheel', onWheel)
+    // Only editor zoom needs a blocking wheel listener. Keep settings scrolling independent.
+    const container = containerRef.current
+    container?.addEventListener('wheel', onWheel, { passive: false })
+    return () => container?.removeEventListener('wheel', onWheel)
   }, [state.documentZoom, state.textZoom, setDocumentZoom, setTextZoom, showZoomToast])
 
   useEffect(() => {
