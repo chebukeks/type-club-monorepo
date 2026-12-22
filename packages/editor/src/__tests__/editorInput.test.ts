@@ -160,6 +160,74 @@ describe('Code block input', () => {
 })
 
 describe('Math block input', () => {
+  function selectedFormula(markdown: string) {
+    const plugins = getKeymapPlugins()
+    const doc = parseMarkdown(markdown)
+    let from = -1
+    doc.descendants((node, pos) => {
+      if (node.text?.includes('x+y')) from = pos + node.text.indexOf('x+y')
+    })
+    const view = editor(markdown)
+    view.state = EditorState.create({ doc, plugins, selection: TextSelection.create(doc, from, from + 3) })
+    const press = () => plugins.some(plugin =>
+      plugin.props.handleKeyDown?.call(plugin, view, { key: '$', shiftKey: true } as KeyboardEvent))
+    return { view, press }
+  }
+
+  it('promotes only the newly wrapped formula and keeps both sides of the paragraph', () => {
+    const { view, press } = selectedFormula('**before** x+y *after*')
+    assert.ok(press())
+    assert.equal(view.state.selection.$head.nodeBefore?.type.name, 'math_inline')
+    assert.ok(press())
+    const { doc, selection } = view.state
+    assert.equal(doc.childCount, 3)
+    assert.equal(doc.child(0).textContent, 'before ')
+    assert.equal(doc.child(0).firstChild?.marks[0].type.name, 'strong')
+    assert.equal(doc.child(1).type.name, 'math_block')
+    assert.equal(doc.child(1).textContent.trim(), 'x+y')
+    assert.equal(doc.child(2).textContent, ' after')
+    assert.equal(doc.child(2).lastChild?.marks[0].type.name, 'em')
+    assert.equal(selection.$head.parent, doc.child(1))
+    doc.check()
+  })
+
+  it('does not leave empty paragraphs at the edges', () => {
+    for (const source of ['x+y', 'x+y after', 'before x+y']) {
+      const { view, press } = selectedFormula(source)
+      assert.ok(press() && press())
+      view.state.doc.forEach(node => assert.ok(node.content.size))
+      assert.equal(view.state.selection.$head.parent.type.name, 'math_block')
+    }
+  })
+
+  it('handles two text inputs from a virtual keyboard within a list item', () => {
+    const { view } = selectedFormula('- x+y')
+    const typeDollar = () => {
+      const { from, to } = view.state.selection
+      return view.state.plugins.some(plugin =>
+        plugin.props.handleTextInput?.call(plugin, view, from, to, '$', () => view.state.tr.insertText('$')))
+    }
+    assert.ok(typeDollar() && typeDollar())
+    view.state.doc.check()
+    assert.equal(view.state.selection.$head.parent.type.name, 'math_block')
+    assert.equal(view.state.selection.$head.node(-1).type.name, 'list_item')
+  })
+
+  it('leaves inline math alone after a pause or a cursor move', t => {
+    t.mock.timers.enable({ apis: ['Date'], now: 1000 })
+    const { view, press } = selectedFormula('x+y')
+    assert.ok(press())
+    t.mock.timers.tick(1000)
+    assert.equal(press(), false)
+    assert.equal(view.state.selection.$head.nodeBefore?.type.name, 'math_inline')
+    const other = selectedFormula('x+y')
+    assert.ok(other.press())
+    const { doc, selection } = other.view.state
+    other.view.dispatch(other.view.state.tr.setSelection(TextSelection.create(doc, 1)))
+    other.view.dispatch(other.view.state.tr.setSelection(selection))
+    assert.equal(other.press(), false)
+  })
+
   it('creates an empty block with the caret inside and keeps it empty after saving', () => {
     const view = editor('$$')
     const keymap = getKeymapPlugins()[0]

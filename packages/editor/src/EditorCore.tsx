@@ -406,7 +406,7 @@ export function EditorCore({
         suggestion_note: (node, view, getPos) => new SuggestionNoteView(node, view, getPos, userId, userNickname, userRole === "author"),
         math_inline: isPreview
           ? (node: PMNode) => new MathInlinePreviewView(node)
-          : (node, view, getPos) => new MathInlineView(node, view, getPos),
+          : (node) => new MathInlineView(node),
       },
     });
 

@@ -923,6 +923,14 @@ html[data-lang="ru"] figure[data-sug-delete]::after {
   border: 1px solid var(--math-block-editor-border);
   border-top: none; border-radius: 0 0 8px 8px; margin: -12px -12px 12px -12px;
 }
+.math-block-actions { display: flex; align-items: center; gap: 6px; }
+.math-btn-copy {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 32px; min-height: 32px; padding: 4px 6px; border-radius: 5px;
+  background: none; border: none; color: var(--codeblock-copy); cursor: pointer;
+}
+.math-btn-copy:hover { background: var(--codeblock-copy-hover-bg); color: var(--codeblock-copy-hover-text); }
+.math-btn-copy:has(span:not(:empty)) svg { display: none; }
 .math-btn-ok { background: none; border: none; color: var(--math-btn-ok); cursor: pointer; padding: 2px 6px; border-radius: 4px; }
 .math-btn-ok:hover { background: var(--math-btn-ok-hover); }
 .math-block-wrapper.is-active .math-block-editor-wrapper { display: block; }

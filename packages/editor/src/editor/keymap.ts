@@ -1,7 +1,8 @@
 /**
  * keymap.ts — Горячие клавиши для ProseMirror
  */
-import { keymap } from 'prosemirror-keymap'
+import { keydownHandler, keymap } from 'prosemirror-keymap'
+import { Fragment } from 'prosemirror-model'
 import { toggleMark, wrapIn, chainCommands, newlineInCode } from 'prosemirror-commands'
 import { deleteCodePair, enterInCode, indentInCode, pairInCode } from './codeEditing'
 import { baseKeymap } from 'prosemirror-commands'
@@ -11,7 +12,7 @@ import { splitListItem, sinkListItem, liftListItem } from 'prosemirror-schema-li
 import { addRowAfter, deleteRow, CellSelection } from 'prosemirror-tables'
 import { Command, TextSelection, NodeSelection, EditorState } from 'prosemirror-state'
 import { schema } from './schema'
-import { Plugin } from 'prosemirror-state'
+import { Plugin, PluginKey } from 'prosemirror-state'
 
 /**
  * Универсальная команда выхода:
@@ -708,6 +709,9 @@ function wrapSelection(open: string, close: string): Command {
   }
 }
 
+const wrappedMath = new PluginKey<number | null>('wrappedMath')
+const doubleDollarMs = 400
+
 /** Клавиши для оборачивания выделения (#38) */
 export function formatSelection(kind: 'code' | 'math'): Command {
   return (state, dispatch) => {
@@ -726,23 +730,74 @@ export function formatSelection(kind: 'code' | 'math'): Command {
       tr.addMark(from, to, schema.marks.code.create())
     } else {
       tr.replaceWith(from, to, schema.nodes.math_inline.create(null, schema.text(state.doc.textBetween(from, to))))
+      tr.setMeta(wrappedMath, tr.time)
     }
     dispatch?.(tr.setSelection(TextSelection.create(tr.doc, kind === 'math' ? to + 2 : to)).removeStoredMark(schema.marks.code).scrollIntoView())
     return true
   }
 }
 
-const bracketKeymap = keymap({
+const promoteWrappedMath: Command = (state, dispatch) => {
+  const wrappedAt = wrappedMath.getState(state)
+  if (wrappedAt == null || Date.now() - wrappedAt > doubleDollarMs) return false
+  const { $head, empty } = state.selection
+  const inline = $head.nodeBefore
+  if (!empty || inline?.type !== state.schema.nodes.math_inline) return false
+
+  const paragraph = $head.parent
+  const container = $head.node(-1)
+  const index = $head.index(-1)
+  const before = paragraph.cut(0, $head.parentOffset - inline.nodeSize)
+  const after = paragraph.cut($head.parentOffset)
+  const block = state.schema.nodes.math_block.create(null, inline.content)
+  // A list item must still start with a paragraph.
+  const keepBefore = before.content.size > 0 || (container.type === state.schema.nodes.list_item && index === 0)
+  const nodes = keepBefore ? [before, block] : [block]
+  if (after.content.size) nodes.push(after)
+  const replacement = Fragment.fromArray(nodes)
+  if (!container.canReplace(index, index + 1, replacement)) return false
+  if (dispatch) {
+    const tr = state.tr.replaceWith($head.before(), $head.after(), replacement)
+    const caret = $head.before() + (keepBefore ? before.nodeSize : 0) + block.nodeSize - 1
+    dispatch(tr.setSelection(TextSelection.create(tr.doc, caret)).scrollIntoView())
+  }
+  return true
+}
+
+const wrapMath = chainCommands(promoteWrappedMath, formatSelection('math'))
+const handleBracketKey = keydownHandler({
   '(': chainCommands(pairInCode('('), wrapSelection('(', ')')),
   '[': chainCommands(pairInCode('['), wrapSelection('[', ']')),
   '{': chainCommands(pairInCode('{'), wrapSelection('{', '}')),
   '"': chainCommands(pairInCode('"'), wrapSelection('"', '"')),
   "'": chainCommands(pairInCode("'"), wrapSelection("'", "'")),
-  '$': formatSelection('math'),
+  '$': wrapMath,
   '`': chainCommands(pairInCode('`'), formatSelection('code')),
   ')': pairInCode(')'),
   ']': pairInCode(']'),
   '}': pairInCode('}'),
+})
+
+const bracketKeymap = new Plugin<number | null>({
+  key: wrappedMath,
+  state: {
+    init: () => null,
+    apply(tr, previous) {
+      // Only a second press at the original caret can promote this formula.
+      return tr.getMeta(wrappedMath) ?? (tr.docChanged || tr.selectionSet ? null : previous)
+    },
+  },
+  props: {
+    handleKeyDown(view, event) {
+      if (event.key === '$' && event.repeat && wrappedMath.getState(view.state) != null) return true
+      return handleBracketKey(view, event)
+    },
+    handleTextInput(view, from, to, text) {
+      const { selection } = view.state
+      if (text !== '$' || !view.editable || view.composing || from !== selection.from || to !== selection.to) return false
+      return wrapMath(view.state, view.dispatch, view)
+    },
+  },
 })
 
 /** Базовые клавиши (Enter, Backspace, Delete, etc.) */

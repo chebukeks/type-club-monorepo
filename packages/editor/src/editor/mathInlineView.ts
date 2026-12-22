@@ -1,5 +1,5 @@
 import { Node as PMNode } from 'prosemirror-model'
-import { EditorView, NodeView } from 'prosemirror-view'
+import type { NodeView } from 'prosemirror-view'
 import katex from 'katex'
 
 export class MathInlineView implements NodeView {
@@ -7,13 +7,8 @@ export class MathInlineView implements NodeView {
   contentDOM: HTMLElement
   renderDOM: HTMLElement
   node: PMNode
-  view: EditorView
-  getPos: () => number | undefined
-
-  constructor(node: PMNode, view: EditorView, getPos: () => number | undefined) {
+  constructor(node: PMNode) {
     this.node = node
-    this.view = view
-    this.getPos = getPos
 
     this.dom = document.createElement('span')
     // ВАЖНО: класс должен матчить parseDOM ('math-inline')
@@ -33,7 +28,6 @@ export class MathInlineView implements NodeView {
   }
 
   renderMath() {
-    this.renderDOM.dataset.pos = String(this.getPos?.())
     const text = this.node.textContent?.trim() || ''
     if (!text) {
       this.renderDOM.innerHTML = '<span style="color: grey; opacity: 0.5;">Empty Math</span>'

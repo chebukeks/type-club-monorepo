@@ -1,5 +1,6 @@
 import { Plugin, PluginKey, NodeSelection, TextSelection } from 'prosemirror-state'
 import { Decoration, DecorationSet } from 'prosemirror-view'
+import type { EditorView } from 'prosemirror-view'
 import katex from 'katex'
 import { suggestionPluginKey } from './suggestionPlugin'
 
@@ -25,31 +26,40 @@ export const mathActivePlugin = new Plugin({
     },
     handleClick(view, _pos, event) {
       const isSuggestion = suggestionPluginKey.getState(view.state)?.active
-      if (isSuggestion) return false
+      if (isSuggestion || !view.editable || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false
 
       const target = event.target as HTMLElement
-      const renderEl = target.closest('.math-inline-render') as HTMLElement
+      const renderEl = target.closest('.math-inline-render')
       if (renderEl) {
-        let clickPos = parseInt(renderEl.dataset.pos || '-1', 10)
-        if (isNaN(clickPos)) clickPos = -1
-
-        if (clickPos === -1) {
-           try {
-               const domPos = view.posAtDOM(renderEl, 0)
-               if (domPos > 0) clickPos = domPos
-           } catch (_) {}
-        }
-
-        if (clickPos > -1) {
-          const tr = view.state.tr
-          view.dispatch(tr.setSelection(TextSelection.create(view.state.doc, clickPos + 1)))
-          return true
-        }
+        const source = renderEl.previousElementSibling
+        if (!source) return false
+        return placeCaret(view, view.posAtDOM(source, 0))
       }
-      return false
+
+      // The browser can map a click beyond an uneditable KaTeX span to
+      // another line. Use the clicked text block's document position.
+      const paragraph = target.closest('p, h1, h2, h3, h4, h5, h6')
+      if (!paragraph || !view.dom.contains(paragraph) || target.closest('[contenteditable="false"]')) return false
+      const { doc } = view.state
+      const end = view.posAtDOM(paragraph, paragraph.childNodes.length)
+      const $end = doc.resolve(end)
+      const formula = $end.nodeBefore
+      if (!$end.parent.isTextblock || end !== $end.end() || formula?.type.name !== 'math_inline') return false
+      const formulaDOM = view.nodeDOM(end - formula.nodeSize)
+      if (!(formulaDOM instanceof HTMLElement)) return false
+      const bounds = formulaDOM.getBoundingClientRect()
+      if (event.clientX < bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) return false
+      return placeCaret(view, end)
     }
   }
 })
+
+function placeCaret(view: EditorView, pos: number): true {
+  const { tr, doc } = view.state
+  view.dispatch(tr.setSelection(TextSelection.create(doc, pos)))
+  view.focus()
+  return true
+}
 
 function buildDecorations(state: any): DecorationSet {
   const isSuggestion = suggestionPluginKey.getState(state)?.active

@@ -3,6 +3,8 @@ import { EditorView, NodeView } from 'prosemirror-view'
 import { TextSelection } from 'prosemirror-state'
 import katex from 'katex'
 import { suggestionPluginKey } from './suggestionPlugin'
+import { serializeMarkdown } from './markdownConfig'
+import { getTranslation } from '../i18n'
 
 export class MathBlockView implements NodeView {
   dom: HTMLElement
@@ -12,6 +14,7 @@ export class MathBlockView implements NodeView {
   node: PMNode
   view: EditorView
   getPos: () => number | undefined
+  private copyTimer?: ReturnType<typeof setTimeout>
 
   constructor(node: PMNode, view: EditorView, getPos: () => number | undefined) {
     this.node = node
@@ -39,9 +42,35 @@ export class MathBlockView implements NodeView {
     previewHeader.innerHTML = `
       <span class="math-block-title">Preview <i>(math)</i></span>
       <div class="math-block-actions">
-        <button class="math-btn-ok">✔ OK</button>
+        <button type="button" class="math-btn-copy">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <rect x="8" y="8" width="13" height="13" rx="2"/>
+            <path d="M16 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h1"/>
+          </svg>
+          <span role="status"></span>
+        </button>
+        <button type="button" class="math-btn-ok">✔ OK</button>
       </div>
     `
+    const copy = previewHeader.querySelector<HTMLButtonElement>('.math-btn-copy')!
+    const feedback = copy.querySelector('span')!
+    const locale = document.documentElement.lang === 'ru' ? 'ru' : 'en'
+    copy.title = getTranslation(locale, 'editor.math.copyBlock')
+    copy.setAttribute('aria-label', copy.title)
+    copy.addEventListener('pointerdown', event => event.preventDefault())
+    copy.addEventListener('click', async () => {
+      try {
+        const doc = this.node.type.schema.topNodeType.createChecked(null, this.node)
+        const markdown = serializeMarkdown(doc)
+        if (!markdown) throw new Error('Empty Markdown')
+        await navigator.clipboard.writeText(markdown)
+        feedback.textContent = getTranslation(locale, 'common.copied')
+      } catch {
+        feedback.textContent = getTranslation(locale, 'editor.math.copyFailed')
+      }
+      clearTimeout(this.copyTimer)
+      this.copyTimer = setTimeout(() => { feedback.textContent = '' }, 1800)
+    })
     // Кнопка OK убирает фокус
     const okBtn = previewHeader.querySelector('.math-btn-ok')
     okBtn?.addEventListener('click', () => {
@@ -70,7 +99,7 @@ export class MathBlockView implements NodeView {
     this.dom.appendChild(this.previewWrapper)
     
     this.previewWrapper.addEventListener('mousedown', (e) => {
-      if ((e.target as HTMLElement).closest('.math-btn-ok')) return
+      if ((e.target as HTMLElement).closest('.math-block-actions')) return
       if (suggestionPluginKey.getState(this.view.state)?.active) return
       
       const pos = this.getPos()
@@ -94,6 +123,10 @@ export class MathBlockView implements NodeView {
     })
 
     this.renderMath()
+  }
+
+  destroy() {
+    clearTimeout(this.copyTimer)
   }
 
   renderMath() {
