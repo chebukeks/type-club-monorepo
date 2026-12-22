@@ -6,6 +6,9 @@ services:
     env_file: .env
     environment:
       COLLAB_INTERNAL_URL: ${COLLAB_INTERNAL_URL:-http://collab-server:8001}
+      FILE_SYNC_ENABLED: ${FILE_SYNC_ENABLED:-true}
+      PROJECT_SYNC_ENABLED: ${PROJECT_SYNC_ENABLED:-true}
+      PARTICIPANT_SYNC_ENABLED: ${PARTICIPANT_SYNC_ENABLED:-true}
       WEB_INDEX_PATH: /web/index.html
       # Port 8000 is internal. Nginx replaces the incoming forwarded IP header.
       FORWARDED_ALLOW_IPS: "*"
