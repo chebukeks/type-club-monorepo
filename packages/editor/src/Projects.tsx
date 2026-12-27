@@ -23,8 +23,10 @@ type Api = {
 type Props = { api: Api; t: T }
 type Role = 'editor' | 'co_author'
 type Project = { id: number; name: string; nickname: string; owner: boolean; accepted: boolean; role: Role }
-type Article = { id: number; author_id: number; title: string; slug: string; nickname: string; folder: string; access_state: string }
-const permissions = ['create_articles', 'create_folders', 'manage_articles', 'manage_folders', 'invite', 'manage_members'] as const
+export type BoardStage = 'idea' | 'writing' | 'review' | 'ready'
+type Article = { id: number; author_id: number; title: string; slug: string; nickname: string; folder: string; access_state: string
+  my_role?: Role | 'author'; updated_at?: string; cover_url?: string; board_stage?: BoardStage }
+const permissions = ['create_articles', 'create_folders', 'manage_articles', 'manage_folders', 'invite', 'manage_members', 'board_read', 'board_move'] as const
 type Permission = typeof permissions[number]
 type Member = { user_id: number; nickname: string; role: Role; accepted: boolean; permissions: Permission[] }
 type Detail = {
@@ -38,11 +40,14 @@ function ancestors(path: string) {
   return parts.map((_, i) => parts.slice(0, i + 1).join('/'))
 }
 
-function Tree({ initialQuery = '', articles, t, open, move, remove, folder = '', navigate, add, paths, createFolder, editFolder, edit }: {
-  initialQuery?: string; articles: Article[]; t: T; open?: (id: number, query: string) => void; move?: (a: Article) => void; remove?: (a: Article) => void
+export type ProjectMaterialsProps = {
+  initialQuery?: string; articles: Article[]; t: T; open?: (id: number, query: string, suggest?: boolean) => void; move?: (a: Article) => void; remove?: (a: Article) => void
   paths?: string[]; createFolder?: () => void; editFolder?: (path: string) => void; edit?: (a: Article) => void
   folder?: string; navigate?: (path: string) => void; add?: () => void
-}) {
+  board?: boolean; moveCard?: (a: Article, stage: BoardStage) => void
+}
+
+function Tree({ initialQuery = '', articles, t, open, move, remove, folder = '', navigate, add, paths, createFolder, editFolder, edit }: ProjectMaterialsProps) {
   const [query, search] = useState(initialQuery)
   const [expandedRow, expandRow] = useState<number>()
   const [local, setLocal] = useState('')
@@ -241,8 +246,8 @@ function MemberRow({ member, t, allowed, save, remove }: {
         <option value="editor">{t('role.editor')}</option><option value="co_author">{t('role.co_author')}</option>
       </select></label>
       <div className="tc-grants">{permissions.map(key => <label key={key} className="tc-check">
-        <input type="checkbox" checked={grants.includes(key)} disabled={!allowed.includes(key)}
-          onChange={e => grant(e.target.checked ? [...grants, key] : grants.filter(p => p !== key))}/>
+        <input type="checkbox" checked={grants.includes(key)} disabled={!allowed.includes(key) || (key === 'board_move' && !grants.includes('board_read'))}
+          onChange={e => grant(e.target.checked ? [...grants, key] : grants.filter(p => p !== key && !(key === 'board_read' && p === 'board_move')))}/>
         {t(key === 'invite' ? 'project.invitePermission' : ('project.' + key) as TranslationKey)}
       </label>)}</div>
       <div className="tc-actions">
@@ -313,7 +318,7 @@ function BatchPublish({ api, t, userId, articles, project }: Props & { userId: n
 }
 
 type ReturnPoint = { id: number; folder: string; query: string; scroll: number }
-type WorkspaceProps = Props & { pageNavigation?: (id?: number) => void; desktop?: boolean; projectActions?: React.ReactNode; connectFolder?: (id: number) => void; initialProject?: number; chat?: number; message?: number; dismissChat?: () => void; siteUrl: string; userId: number; open: (id: number, project: number) => void; chatUnread?: boolean; onChatRead?: (id: number) => void }
+type WorkspaceProps = Props & { Materials?: React.ComponentType<ProjectMaterialsProps>; pageNavigation?: (id?: number) => void; desktop?: boolean; projectActions?: React.ReactNode; connectFolder?: (id: number) => void; initialProject?: number; chat?: number; message?: number; dismissChat?: () => void; siteUrl: string; userId: number; open: (id: number, project: number, suggest?: boolean) => void; chatUnread?: boolean; onChatRead?: (id: number) => void }
 export function Projects(props: WorkspaceProps & { sidebar?: boolean; triggerClassName?: string }) {
   const [shown, show] = useState(false)
   const [resume, setResume] = useState<ReturnPoint>()
@@ -342,7 +347,7 @@ export function Projects(props: WorkspaceProps & { sidebar?: boolean; triggerCla
   </>
 }
 
-export function Workspace({ api, t, pageNavigation, desktop, projectActions, connectFolder, open, close, resume, remember, userId, siteUrl, chat, message, initialProject, chatUnread, onChatRead }: WorkspaceProps & { close: () => void; resume?: ReturnPoint; remember: (point: ReturnPoint) => void }) {
+export function Workspace({ Materials = Tree, api, t, pageNavigation, desktop, projectActions, connectFolder, open, close, resume, remember, userId, siteUrl, chat, message, initialProject, chatUnread, onChatRead }: WorkspaceProps & { close: () => void; resume?: ReturnPoint; remember: (point: ReturnPoint) => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [list, setList] = useState<Project[]>([])
   const [removed, setRemoved] = useState<{id: number; name: string}[]>()
@@ -374,12 +379,12 @@ export function Workspace({ api, t, pageNavigation, desktop, projectActions, con
       restore.current = undefined
     }
   }, [data])
-  function openDocument(article: number, query: string, folder = currentFolder) {
+  function openDocument(article: number, query: string, folder = currentFolder, suggest = false) {
     if (!id) return
     const point = { id, folder, query, scroll: body.current?.scrollTop ?? 0 }
     close()
     remember(point)
-    open(article, id)
+    open(article, id, suggest)
   }
   const [subfolder, setSubfolder] = useState('')
   const [targetFolder, setTargetFolder] = useState('')
@@ -667,7 +672,13 @@ export function Workspace({ api, t, pageNavigation, desktop, projectActions, con
           </div> : !data.articles.length && !folders.length && can('create_articles') ? <>
             <h3>{t('project.first')}</h3>{choices}
             {can('create_folders') && <button className="tc-soft" onClick={() => start('newFolder')}><FolderPlus/>{t('project.newFolder')}</button>}
-          </> : <Tree t={t} articles={data.articles} initialQuery={restore.current?.query} open={openDocument}
+          </> : <Materials t={t} articles={data.articles} initialQuery={restore.current?.query}
+            open={(aid, query, suggest) => openDocument(aid, query, currentFolder, suggest)}
+            board={can('board_read')}
+            moveCard={can('board_read') && can('board_move') ? (a, stage) => {
+              if (a.board_stage && stage !== a.board_stage) void run(() =>
+                api.patch(path + '/articles/' + a.id + '/stage', { expected: a.board_stage, stage }))
+            } : undefined}
             folder={currentFolder} navigate={browse} paths={folders}
             createFolder={can('create_folders') ? () => start('newFolder') : undefined}
             editFolder={can('manage_folders') ? f => { setTargetFolder(f); start('folderSettings') } : undefined}

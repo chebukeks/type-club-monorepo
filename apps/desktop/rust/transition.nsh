@@ -1,4 +1,9 @@
 ; Included only in the Windows replacement package, never in Preview.
+!macro customHeader
+  ; Use native dialog units and fonts instead of Windows bitmap scaling.
+  ManifestDPIAware true
+!macroend
+
 !macro customPageAfterChangeDir
   ; Suppress automatic creation only in the installer. Keep uninstall cleanup.
   !ifndef DO_NOT_CREATE_DESKTOP_SHORTCUT
@@ -44,6 +49,44 @@
     ${EndIf}
   FunctionEnd
 !macroend
+
+!ifndef BUILD_UNINSTALLER
+  !define TC_UPDATE_WINDOW "${__FILEDIR__}\UpdateWindow.exe"
+  Var updateWindowStarted
+  !macro ShowUpdateWindow
+    InitPluginsDir
+    StrCpy $updateWindowStarted 1
+    File "/oname=$PLUGINSDIR\UpdateWindow.exe" "${TC_UPDATE_WINDOW}"
+    FileOpen $0 "$PLUGINSDIR\updating" w
+    FileClose $0
+    System::Call 'kernel32::GetCurrentProcessId() i.r0'
+    Exec '"$PLUGINSDIR\UpdateWindow.exe" $0 ${VERSION} $LANGUAGE'
+    ClearErrors
+  !macroend
+
+  Function StopUpdateWindow
+    StrCmp $updateWindowStarted 1 0 done
+    Delete "$PLUGINSDIR\updating"
+    ; Allow the helper to release its image before NSIS removes the temp directory.
+    StrCpy $0 20
+    retry:
+      ClearErrors
+      Delete "$PLUGINSDIR\UpdateWindow.exe"
+      IfErrors 0 done
+      Sleep 25
+      IntOp $0 $0 - 1
+      IntCmp $0 0 done retry retry
+    done:
+    ClearErrors
+  FunctionEnd
+
+  Function .onInstSuccess
+    Call StopUpdateWindow
+  FunctionEnd
+  Function .onInstFailed
+    Call StopUpdateWindow
+  FunctionEnd
+!endif
 
 !macro customInit
   ReadRegStr $0 HKCU "${INSTALL_REGISTRY_KEY}" "InstallLocation"
@@ -94,8 +137,10 @@
     ${AndIf} ${FileExists} "$1\resources\app.asar"
       StrCpy $importElectron 1
     ${EndIf}
-    ${If} $importElectron == 1
-    ${AndIfNot} ${isUpdated}
+    ; Only the outer installer owns the UI, including during UAC elevation.
+    ${If} ${isUpdated}
+      !insertmacro ShowUpdateWindow
+    ${ElseIf} $importElectron == 1
       System::Call 'kernel32::GetUserDefaultUILanguage() i.r0'
       IntOp $0 $0 & 1023
       StrCpy $1 "TypeClub (Electron) is installed. Import its settings and recent files for your Windows account? You will need to sign in again."

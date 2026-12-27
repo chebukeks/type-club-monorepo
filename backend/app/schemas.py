@@ -205,6 +205,14 @@ class PublicationOptions(BaseModel):
     checkbox_mode: Literal["disabled", "temporary", "persistent", "document"]
 
 
+class ArticleSuggestionRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    target_text: str = Field(max_length=4000)
+    replacement_text: str = Field(max_length=4000)
+    comment: str | None = Field(default=None, max_length=2000)
+
+
 class TaskStateRequest(BaseModel):
     task_id: str = Field(max_length=40, pattern=r"^\d+:\d+:\d+$")
     checked: bool
@@ -531,10 +539,13 @@ class NotificationListResponse(BaseModel):
 
 VALID_API_KEY_SCOPES = {
     "articles:read",
+    "articles:suggest",
     "articles:write",
     "articles:manage",
     "articles:delete",
     "projects:read",
+    "board:read",
+    "board:move",
     "projects:write",
     "projects:invite",
     "chat:read",
@@ -568,6 +579,10 @@ class ApiKeyCreateRequest(BaseModel):
         for s in v:
             if s not in VALID_API_KEY_SCOPES:
                 raise ValueError(f"Invalid scope: {s}. Valid scopes: {sorted(list(VALID_API_KEY_SCOPES))}")
+        if "board:read" in v and "projects:read" not in v:
+            raise ValueError("board:read requires projects:read")
+        if "board:move" in v and "board:read" not in v:
+            raise ValueError("board:move requires board:read")
         return sorted(list(set(v)))
 
 

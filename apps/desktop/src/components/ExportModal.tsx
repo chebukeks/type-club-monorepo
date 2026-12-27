@@ -13,9 +13,11 @@ import {
 } from 'lucide-react'
 import { useEditor } from '../context/EditorContext'
 import { articlesApi } from '../api'
-import { generateExportHtml, stripMarkdown } from '@type-club/editor'
+import { exportLatex } from '../utils/latex'
+import { exportNotebook } from '../utils/notebook'
+import { generateExportHtml, readerMarkdown, stripMarkdown } from '@type-club/editor'
 
-export type ExportFormat = 'pdf' | 'docx' | 'html' | 'txt'
+export type ExportFormat = 'pdf' | 'docx' | 'html' | 'txt' | 'ipynb' | 'tex'
 
 interface ExportModalProps {
   onClose: () => void
@@ -94,6 +96,16 @@ export function ExportModal({ onClose }: ExportModalProps) {
     return ''
   }, [content, format, stripMd])
 
+  const source = useMemo(() => {
+    try {
+      if (format === 'tex') return exportLatex(readerMarkdown(content))
+      if (format === 'ipynb') return exportNotebook(readerMarkdown(content))
+      return ''
+    } catch {
+      return null
+    }
+  }, [format, content])
+
   const handleExport = async () => {
     setIsExporting(true)
     setErrorMessage(null)
@@ -123,6 +135,8 @@ export function ExportModal({ onClose }: ExportModalProps) {
           preset: docxPreset,
           title: defaultBaseName,
         })
+      } else if (format === 'tex' || format === 'ipynb') {
+        if (source !== null) success = await window.api.exportSource(source, defaultBaseName, format)
       } else if (format === 'txt') {
         const txt = stripMd ? stripMarkdown(content) : content
         success = await window.api.exportTxt(txt, defaultBaseName)
@@ -143,6 +157,8 @@ export function ExportModal({ onClose }: ExportModalProps) {
     { id: 'pdf', label: 'PDF', ext: '.pdf', icon: FileText },
     { id: 'docx', label: 'Word', ext: '.docx', icon: FileSpreadsheet },
     { id: 'html', label: 'HTML', ext: '.html', icon: Code2 },
+    { id: 'ipynb', label: 'Jupyter', ext: '.ipynb', icon: BookOpen },
+    { id: 'tex', label: 'LaTeX', ext: '.tex', icon: Code2 },
     { id: 'txt', label: t('export.format') === 'Формат' ? 'Текст' : 'Text', ext: '.txt', icon: AlignLeft },
   ]
 
@@ -194,7 +210,7 @@ export function ExportModal({ onClose }: ExportModalProps) {
 
         {/* Форматы (вкладки) */}
         <div
-          className="flex items-center border-b border-[var(--border-default)] bg-[var(--bg-surface)] select-none shrink-0"
+          className="flex flex-wrap items-center border-b border-[var(--border-default)] bg-[var(--bg-surface)] select-none shrink-0"
           style={{ padding: '8px 20px', gap: '8px' }}
         >
           {formats.map((f) => {
@@ -203,7 +219,8 @@ export function ExportModal({ onClose }: ExportModalProps) {
             return (
               <button
                 key={f.id}
-                onClick={() => setFormat(f.id)}
+                onPointerDown={e => e.preventDefault()}
+                onClick={() => { setErrorMessage(null); setFormat(f.id) }}
                 className={`flex items-center rounded-lg text-[12px] font-medium transition-all cursor-pointer ${
                   active
                     ? 'bg-[var(--accent)] text-white shadow-xs'
@@ -491,6 +508,12 @@ export function ExportModal({ onClose }: ExportModalProps) {
               </div>
             )}
 
+            {(format === 'tex' || format === 'ipynb') && (
+              <p className="leading-relaxed text-[var(--text-secondary)]">
+                {t(format === 'tex' ? 'export.texHint' : 'export.notebookHint')}
+              </p>
+            )}
+            {source === null && <p role="alert">{t('export.sourceError')}</p>}
             {errorMessage && (
               <div
                 className="bg-red-500/10 border border-red-500/20 text-red-400 rounded-lg text-xs leading-relaxed"
@@ -557,14 +580,13 @@ export function ExportModal({ onClose }: ExportModalProps) {
                 </div>
               )}
 
-              {/* Для TXT отображаем чистый текст */}
-              {format === 'txt' && (
+              {(format === 'txt' || format === 'tex' || format === 'ipynb') && (
                 <div
                   className="w-full h-full bg-[var(--bg-surface)] rounded-lg border border-[var(--border-default)] overflow-auto"
                   style={{ padding: '16px' }}
                 >
                   <pre className="font-mono text-xs whitespace-pre-wrap text-[var(--text-primary)] leading-relaxed">
-                    {previewTxt || (
+                    {(format === 'txt' ? previewTxt : source) || (
                       <span className="text-[var(--text-dim)] italic">
                         {state.language === 'ru' ? 'Документ пуст' : 'Document is empty'}
                       </span>
@@ -591,7 +613,7 @@ export function ExportModal({ onClose }: ExportModalProps) {
           </button>
           <button
             type="button"
-            disabled={isExporting}
+            disabled={isExporting || source === null}
             onClick={handleExport}
             className="flex items-center rounded-xl text-[12.5px] font-semibold bg-[var(--accent)] hover:brightness-110 text-white shadow-xs transition-all disabled:opacity-50 cursor-pointer"
             style={{ padding: '8px 20px', gap: '8px' }}

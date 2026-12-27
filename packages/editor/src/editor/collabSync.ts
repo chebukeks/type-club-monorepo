@@ -15,6 +15,8 @@
  *              (bound to the schema's OWN module Node) -> serializeMarkdown()
  */
 import { prosemirrorToYXmlFragment, yXmlFragmentToProsemirrorJSON } from "y-prosemirror"
+import { Transform } from "prosemirror-transform"
+import { applySuggestionDecision } from "./suggestionUtils"
 import type * as Y from "yjs"
 import { schema } from "./schema"
 import { parseMarkdown, serializeMarkdown } from "./markdownConfig"
@@ -55,4 +57,38 @@ export function setTaskState(fragment: Y.XmlFragment, taskId: string, checked: b
     return false
   }
   return update(fragment)
+}
+
+// Accept text only. The caller never supplies a document, marks, or a Yjs update.
+export function suggestText(fragment: Y.XmlFragment, input: {
+  target_text: string; replacement_text: string; comment?: string | null
+  authorId: number; authorName: string
+}, odId: string): boolean {
+  const { target_text: target, replacement_text: replacement, comment } = input
+  if ((!target && !replacement) || /[<>\r\n\0]/.test(replacement) || /[<>"]/.test(input.authorName)) return false
+  const doc = schema.nodeFromJSON(yXmlFragmentToProsemirrorJSON(fragment))
+  let from = -1
+  doc.descendants((node, pos, parent) => {
+    if (!target && node.isTextblock && node.type.allowsMarkType(schema.marks.suggestion_insert)) {
+      from = pos + 1 + node.content.size
+    }
+    if (!target || from >= 0 || !node.isText || !parent?.type.allowsMarkType(schema.marks.suggestion_delete)
+        || node.marks.some(m => m.type.name.startsWith("suggestion_") || m.type.name === "code")) return
+    const index = node.text!.indexOf(target)
+    if (index >= 0) from = pos + index
+  })
+  if (from < 0) return false
+  const attrs = { sugAuthorId: input.authorId, sugAuthorName: input.authorName, sugCreatedAt: new Date().toISOString() }
+  const tr = new Transform(doc)
+  const end = from + target.length
+  if (target) tr.addMark(from, end, schema.marks.suggestion_delete.create({ ...attrs, odId }))
+  if (replacement) tr.insert(end, schema.text(replacement, [schema.marks.suggestion_insert.create({ ...attrs, odId })]))
+  if (comment) tr.insert(end + replacement.length, schema.nodes.suggestion_note.create({ ...attrs, noteId: odId, noteText: comment }))
+  // Refuse changes that would leave edits behind after rejection in persisted Markdown.
+  const markdown = serializeMarkdown(tr.doc)
+  const original = serializeMarkdown(doc)
+  if (!markdown || applySuggestionDecision(markdown, odId, "reject") !== original ||
+      applySuggestionDecision(serializeMarkdown(parseMarkdown(markdown)), odId, "reject") !== original) return false
+  prosemirrorToYXmlFragment(tr.doc, fragment)
+  return true
 }

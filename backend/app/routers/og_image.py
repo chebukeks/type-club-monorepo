@@ -13,9 +13,11 @@ Design specs:
 import asyncio
 import hashlib
 import io
+import ipaddress
 import logging
 import os
 import re
+import socket
 from pathlib import Path
 
 import httpx
@@ -187,17 +189,52 @@ async def _load_avatar(avatar_url: str | None, nickname: str, size: int = AVATAR
 # ── Card rendering ───────────────────────────────────────────
 
 
-def _load_article_background(source: str) -> Image.Image | None:
-    image_url = cover_url(source)
-    if not image_url or not image_url.startswith("/uploads/"):
-        return None
+MAX_REMOTE_COVER_BYTES = 8 * 1024 * 1024
 
+
+async def _public_cover_address(url: httpx.URL) -> str:
+    if url.scheme != "https" or not url.host or url.userinfo or url.port not in (None, 443):
+        raise ValueError("Invalid cover URL")
+    addresses = await asyncio.get_running_loop().getaddrinfo(
+        url.raw_host.decode("ascii"), 443, type=socket.SOCK_STREAM,
+    )
+    ips = [ipaddress.ip_address(address[4][0]) for address in addresses]
+    if not ips or any(not ip.is_global or ip.is_multicast or ip.is_reserved for ip in ips):
+        raise ValueError("Restricted cover address")
+    return str(ips[0])
+
+
+async def _download_cover(image_url: str) -> bytes:
+    url = httpx.URL(image_url)
+    for _ in range(4):
+        ip = await _public_cover_address(url)
+        # Connect to the checked address, keeping the hostname for TLS and HTTP.
+        # Each hop uses a fresh connection, even if the IP stays the same.
+        hostname = url.raw_host.decode("ascii")
+        async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
+            async with client.stream(
+                "GET", url.copy_with(host=ip),
+                headers={"Host": url.netloc.decode("ascii"), "Accept-Encoding": "identity"},
+                extensions={"sni_hostname": hostname},
+            ) as response:
+                if response.is_redirect:
+                    url = url.join(response.headers["location"])
+                    continue
+                response.raise_for_status()
+                if response.headers.get("content-encoding", "identity").lower() != "identity":
+                    raise ValueError("Unexpected content encoding")
+                data = bytearray()
+                async for chunk in response.aiter_raw(chunk_size=65536):
+                    if len(data) + len(chunk) > MAX_REMOTE_COVER_BYTES:
+                        raise ValueError("Cover too large")
+                    data.extend(chunk)
+                return bytes(data)
+    raise ValueError("Too many redirects")
+
+
+def _make_article_background(source: Path | io.BytesIO) -> Image.Image | None:
     try:
-        uploads = Path(settings.uploads_dir).resolve()
-        path = (uploads / image_url.removeprefix("/uploads/")).resolve()
-        if not path.is_relative_to(uploads):
-            return None
-        with Image.open(path, formats=("JPEG", "PNG", "GIF", "WEBP")) as image:
+        with Image.open(source, formats=("JPEG", "PNG", "GIF", "WEBP")) as image:
             if image.width * image.height > 40_000_000:
                 return None
             small_size = (INNER_SIZE[0] // 4, INNER_SIZE[1] // 4)
@@ -214,6 +251,22 @@ def _load_article_background(source: str) -> Image.Image | None:
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
         logger.debug("Could not load article preview background", exc_info=True)
         return None
+
+
+async def _load_article_background(image_url: str | None) -> Image.Image | None:
+    if not image_url:
+        return None
+    if image_url.startswith("/uploads/"):
+        uploads = Path(settings.uploads_dir).resolve()
+        path = (uploads / image_url.removeprefix("/uploads/")).resolve()
+        if path.is_relative_to(uploads):
+            return await asyncio.to_thread(_make_article_background, path)
+        return None
+    try:
+        data = await asyncio.wait_for(_download_cover(image_url), timeout=5)
+    except (OSError, ValueError, KeyError, httpx.HTTPError, httpx.InvalidURL):
+        return None
+    return await asyncio.to_thread(_make_article_background, io.BytesIO(data))
 
 
 # ── Article background ────────────────────────────────────────
@@ -438,7 +491,7 @@ async def og_image_article(
 
     # Check cache
     cache_key = _cache_key(
-        f"article:v6:{article.id}",
+        f"article:v7:{article.id}",
         str(article.publication_updated_at or article.updated_at),
     )
     cached = _get_cached(cache_key)
@@ -450,7 +503,8 @@ async def og_image_article(
         )
 
     # Render
-    background = await asyncio.to_thread(_load_article_background, reader_content(article))
+    image_url = cover_url(reader_content(article))
+    background = await _load_article_background(image_url)
     data = await _render_article_card(
         title=reader_title(article),
         author_name=author.nickname,
@@ -458,12 +512,14 @@ async def og_image_article(
         background=background,
     )
 
-    _set_cached(cache_key, data)
+    remote_failed = bool(image_url and image_url.startswith("https://") and background is None)
+    if not remote_failed:
+        _set_cached(cache_key, data)
 
     return Response(
         content=data,
         media_type="image/png",
-        headers={"Cache-Control": "public, max-age=3600"},
+        headers={"Cache-Control": "public, max-age=60" if remote_failed else "public, max-age=3600"},
     )
 
 

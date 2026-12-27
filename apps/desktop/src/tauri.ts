@@ -27,6 +27,9 @@ const settings: Record<string, unknown> = JSON.parse(localStorage.getItem('previ
 for (const key of historyKeys) delete settings[key]
 const messages = {
   ru: {
+    IMPORT_UTF8: 'Сохраните файл в кодировке UTF-8 и повторите импорт.',
+    IPYNB_INVALID: 'Не удалось прочитать блокнот. Нужен файл Jupyter Notebook версии 4.',
+    TEX_INVALID: 'Не удалось прочитать LaTeX. Проверьте скобки и границы документа.',
     encoding: 'Выберите исходную кодировку для предпросмотра. Доступны windows-1251, windows-1252, koi8-r, utf-16le и utf-16be.',
     converted: 'Сохранить отдельную копию UTF-8? Исходный файл останется без изменений.',
     failed: 'Не удалось выполнить операцию с файлом.',
@@ -40,6 +43,9 @@ const messages = {
     DOCX_LIMIT: 'Размер XML или встроенных изображений в DOCX превышает 32 МиБ.',
   },
   en: {
+    IMPORT_UTF8: 'Save the file as UTF-8 and try importing it again.',
+    IPYNB_INVALID: 'Cannot read this notebook. Use Jupyter Notebook format version 4.',
+    TEX_INVALID: 'Cannot read LaTeX. Check the braces and document boundaries.',
     encoding: 'Choose a source encoding to preview. Available encodings include windows-1251, windows-1252, koi8-r, utf-16le and utf-16be.',
     converted: 'Save a separate UTF-8 copy? The original file will remain unchanged.',
     failed: 'The file operation failed.',
@@ -146,7 +152,7 @@ const api: IElectronAPI = {
     if (!saved) return null
     return { ...saved, fileName: saved.filePath.split(/[/\\]/).pop()!, content }
   },
-  openFolder: () => file('open_folder'),
+  openFolder: initialDirectory => file('open_folder', { initialDirectory }),
   saveFileAs: (content, defaultName, createNew) => file('save_as', { content, defaultName, createNew }),
   // A file can disappear between a watcher event and the background read.
   readFile: (filePath, options) => options?.silent
@@ -291,7 +297,21 @@ const api: IElectronAPI = {
   },
   getPathForFile: () => '',
   openExternal: url => { void file('open_external', { url }).catch(() => {}) },
-  importFile: () => file('import_file'),
+  importFile: async () => {
+    const draft = await file<OpenFileResult | null>('import_file')
+    if (!draft || !/\.(ipynb|tex|latex)$/i.test(draft.filePath)) return draft
+    const notebook = /\.ipynb$/i.test(draft.filePath)
+    try {
+      draft.content = notebook
+        ? (await import('./utils/notebook')).importNotebook(draft.content)
+        : (await import('./utils/latex')).importLatex(draft.content)
+      return draft
+    } catch {
+      window.alert(message(notebook ? 'IPYNB_INVALID' : 'TEX_INVALID'))
+      return null
+    }
+  },
+  exportSource: (content, defaultName, format) => file('export_file', { content, defaultName, format }),
   exportTxt: (content, defaultName) => file('export_file', { content, defaultName, format: 'txt' }),
   exportDocx: async (markdown, defaultName, options = {}) => {
     const [{ docxTokens }, cleaned] = await Promise.all([

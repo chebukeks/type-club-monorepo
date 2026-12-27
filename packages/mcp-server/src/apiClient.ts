@@ -112,6 +112,12 @@ export class TypeClubApiClient {
     return this.request('/api/projects/' + id)
   }
 
+  moveProjectCard(project: number, article: number, expected: string, stage: string) {
+    return this.request('/api/projects/' + project + '/articles/' + article + '/stage', {
+      method: 'PATCH', body: { expected, stage },
+    })
+  }
+
   createProject(name: string) {
     return this.request('/api/projects', { method: 'POST', body: { name } })
   }
@@ -206,6 +212,10 @@ export class TypeClubApiClient {
       method: 'POST',
       body: data,
     })
+  }
+
+  async proposeSuggestion(id: number, body: { target_text: string; replacement_text: string; comment?: string }) {
+    await this.request('/api/articles/' + id + '/suggestions', { method: 'POST', body })
   }
 
   async updateArticle(

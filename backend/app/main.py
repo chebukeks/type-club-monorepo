@@ -114,6 +114,7 @@ async def startup():
         await conn.run_sync(Base.metadata.create_all)
         await conn.execute(text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS reply_to_id INTEGER REFERENCES comments(id) ON DELETE SET NULL"))
         await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_comments_reply_to_id ON comments(reply_to_id)"))
+        await conn.execute(text("ALTER TABLE typeclub_project_articles ADD COLUMN IF NOT EXISTS board_stage VARCHAR(16) NOT NULL DEFAULT 'idea'"))
         await conn.execute(text("ALTER TABLE typeclub_project_articles ADD COLUMN IF NOT EXISTS document_name VARCHAR(255)"))
         await conn.execute(text("ALTER TABLE typeclub_projects ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ"))
         await conn.execute(text("ALTER TABLE typeclub_projects ADD COLUMN IF NOT EXISTS include_links BOOLEAN NOT NULL DEFAULT FALSE"))

@@ -344,7 +344,7 @@ export interface IElectronAPI {
   readSyncImage: (filePath: string, fileUrl: string) => Promise<string>;
   saveLocalImage: (filePath: string, filename: string, base64: string, folder?: string) => Promise<string | null>;
   confirmDelete: (itemName: string) => Promise<boolean>;
-  openFolder: () => Promise<string | null>;
+  openFolder: (initialDirectory?: string) => Promise<string | null>;
   openFile: () => Promise<OpenFileResult | null>;
   importFile: () => Promise<OpenFileResult | null>;
   saveFileAs: (content: string, defaultName: string, createNew?: boolean) => Promise<{ filePath: string } | null>;
@@ -354,6 +354,7 @@ export interface IElectronAPI {
   maximizeWindow: () => void;
   closeWindow: () => void;
   openExternal: (url: string) => void;
+  exportSource: (content: string, defaultName: string, format: 'tex' | 'ipynb') => Promise<boolean>;
   exportTxt: (textContent: string, defaultName: string) => Promise<boolean>;
   exportDocx: (markdownContent: string, defaultName: string, options?: DocxExportOptions) => Promise<boolean>;
   exportHtml: (content: string, defaultName: string) => Promise<boolean>;

@@ -77,6 +77,10 @@ fn convert(path: &Path) -> Response<Imported> {
         "docx" => word::read(&data)?,
         "pdf" => import_pdf(&data)?,
         "htm" | "html" => converter::mammoth_html_to_markdown(text().into_owned())?,
+        "tex" | "latex" | "ipynb" => {
+            let value = std::str::from_utf8(&data).map_err(|_| "IMPORT_UTF8")?;
+            value.strip_prefix('\u{feff}').unwrap_or(value).to_owned()
+        }
         "txt" => {
             let value = text();
             value.strip_prefix('\u{feff}').unwrap_or(&value).to_owned()
@@ -101,9 +105,13 @@ fn convert(path: &Path) -> Response<Imported> {
 pub async fn import_file() -> Response<Option<Imported>> {
     let Some(selection) = AsyncFileDialog::new()
         .add_filter(
-            "DOCX, PDF, HTML, TXT, Markdown",
-            &["docx", "pdf", "html", "htm", "txt", "md", "markdown"],
+            "DOCX, PDF, HTML, TXT, Markdown, Jupyter, LaTeX",
+            &[
+                "docx", "pdf", "html", "htm", "txt", "md", "markdown", "ipynb", "tex", "latex",
+            ],
         )
+        .add_filter("Jupyter Notebook", &["ipynb"])
+        .add_filter("LaTeX", &["tex", "latex"])
         .add_filter("Word", &["docx"])
         .add_filter("PDF", &["pdf"])
         .pick_file()
@@ -171,6 +179,8 @@ pub async fn export_file(content: String, default_name: PathBuf, format: String)
         "html" => "html",
         "txt" => "txt",
         "json" => "json",
+        "ipynb" => "ipynb",
+        "tex" => "tex",
         _ => return Err("Unsupported export format".into()),
     };
     let Some(path) = destination(&default_name, ext).await else {
@@ -250,6 +260,21 @@ mod tests {
         );
         assert_eq!(std::fs::read_to_string(path).unwrap(), "original");
     }
+    #[test]
+    fn academic_formats_use_utf8_and_keep_the_original() {
+        let dir = tempfile::tempdir().unwrap();
+        for ext in ["ipynb", "tex", "latex"] {
+            let path = dir.path().join(format!("draft.{ext}"));
+            export(&path, ext, "\u{feff}Текст").unwrap();
+            let imported = convert(&path).unwrap();
+            assert_eq!(imported.content, "Текст");
+            assert_eq!(imported.file_name, "draft.md");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "\u{feff}Текст");
+            std::fs::write(&path, [0xff]).unwrap();
+            assert_eq!(convert(&path).err().as_deref(), Some("IMPORT_UTF8"));
+        }
+    }
+
     #[test]
     fn imports_html_and_bom_text_as_markdown_drafts() {
         let dir = tempfile::tempdir().unwrap();

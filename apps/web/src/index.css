@@ -327,3 +327,19 @@ input[type="checkbox"]:enabled {
     }
   }
 }
+
+/* The native fieldset and select otherwise take the longest option's width. */
+.web-publish :is(fieldset, legend, label, select, .tc-edition > *, .tc-download-row > *) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.web-publish select { width: 100%; text-overflow: ellipsis; }
+.web-publish .tc-publish-intro {
+  padding: 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent, #4285ef) 8%, transparent);
+}
+.web-publish .tc-access button.modal-option { min-height: 42px; font-weight: 500; }
+@media (max-height: 480px) {
+  .web-publish { display: block; overflow-y: auto; }
+}

@@ -41,8 +41,8 @@ export function ProjectSync({ request, close, account, sync, blocked, completed 
     sync.setError('')
     const done = beginTransfer()
     try { await task() }
-    catch (e) {
-      const code = (e as Error).message
+    catch (error) {
+      const code = error instanceof Error ? error.message : String(error)
       sync.setError(t(code === 'branch' ? 'projectSync.branchPaused' : code === 'space' ? 'projectSync.space'
         : code === 'overlap' ? 'projectSync.overlap' : code.includes('.typeclubignore') ? 'projectSync.rulesError' : 'fileSync.failed'))
     } finally { setBusy(false); done() }
@@ -53,8 +53,17 @@ export function ProjectSync({ request, close, account, sync, blocked, completed 
     void perform(() => start(request.root, request.project))
   }, [request, blocked])
   async function start(path?: string, projectId?: number) {
-    const root = path ?? await window.api.openFolder()
+    let root = path ?? await window.api.openFolder()
     if (!root) { close(); return }
+    let info
+    try {
+      info = await window.api.syncRoot(root)
+    } catch (error) {
+      if (error !== 'SYNC_SELECT_FOLDER') throw error
+      root = await window.api.openFolder(root)
+      if (!root) { close(); return }
+      info = await window.api.syncRoot(root)
+    }
     const known = (await syncStore.projects(account)).find(item => item.root === root)
     if (known) {
       if (projectId && known.project !== projectId) throw Error('overlap')
@@ -64,7 +73,6 @@ export function ProjectSync({ request, close, account, sync, blocked, completed 
       if (projectId) setPlan(await previewProject({ ...known, ignored: [] }, true))
       return
     }
-    const info = await window.api.syncRoot(root)
     if (info.repository && !info.branch) throw Error('branch')
     const projects = await api.get<Choice[]>('/projects')
     const available = projects.filter(item => item.owner || item.accepted)
@@ -75,7 +83,8 @@ export function ProjectSync({ request, close, account, sync, blocked, completed 
     setDraft({ account, id: crypto.randomUUID(), project: project?.id ?? 0, name: project?.name || root.split(/[/\\]/).pop() || 'Docs',
       root, mode: 'manual', branch: info.branch, rules: '', includeNew: false })
   }
-  if (!draft) return busy ? <p role="status">{t('common.loading')}</p> : null
+  if (!draft) return busy ? <p role="status">{t('common.loading')}</p> : blocked ? null :
+    <button onClick={() => perform(() => start(request.root, request.project))}>{t('articles.retry')}</button>
 
   const existing = roots.some(root => root.id === draft.id)
   function change(patch: Partial<ProjectConnection>) {

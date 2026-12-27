@@ -1,4 +1,4 @@
-use crate::{Response, Session, access, files};
+use crate::{Response, Session, Workspace, access, files};
 use serde::Serialize;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
@@ -90,9 +90,21 @@ fn inspect(root: &Path) -> io::Result<RootInfo> {
     Ok(info)
 }
 
+fn selected_root(ws: &Workspace, path: &Path) -> io::Result<PathBuf> {
+    ws.root(path).map_err(|error| {
+        if error.kind() == io::ErrorKind::PermissionDenied
+            && ws.scoped(path).is_ok_and(|dir| dir.is_dir())
+        {
+            io::Error::other("SYNC_SELECT_FOLDER")
+        } else {
+            error
+        }
+    })
+}
+
 #[tauri::command]
 pub async fn sync_root(state: Session<'_>, path: PathBuf) -> Response<RootInfo> {
-    let root = access(&state, |ws| ws.root(&path))?;
+    let root = access(&state, |ws| selected_root(ws, &path))?;
     tauri::async_runtime::spawn_blocking(move || inspect(&root))
         .await
         .map_err(|e| e.to_string())?
@@ -176,6 +188,30 @@ pub async fn sync_create(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nested_sync_root_requires_its_own_selection() {
+        let parent = tempfile::tempdir().unwrap();
+        let nested = parent.path().join("project");
+        std::fs::create_dir(&nested).unwrap();
+        let mut workspace = Workspace::default();
+
+        assert_eq!(
+            selected_root(&workspace, &nested).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        workspace.select_folder(parent.path()).unwrap();
+        assert_eq!(
+            selected_root(&workspace, &nested).unwrap_err().to_string(),
+            "SYNC_SELECT_FOLDER"
+        );
+        workspace.select_folder(&nested).unwrap();
+        assert_eq!(
+            selected_root(&workspace, &nested).unwrap(),
+            nested.canonicalize().unwrap()
+        );
+    }
+
     #[test]
     fn branch_and_folder_safety() {
         let temp = tempfile::tempdir().unwrap();

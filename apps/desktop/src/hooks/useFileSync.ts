@@ -4,6 +4,7 @@ import { beginTransfer, inspectConditions, policyBlocked } from '../utils/syncPo
 import { api, articlesApi, getToken } from '../api'
 import { config } from '../config'
 import { applyProject, articlePath, guardFile, previewProject } from '../utils/projectExchange'
+import { processSyncQueue, unchangedSinceSync } from '../utils/syncQueue'
 import { movedPath } from '../utils/movedPath'
 import { cloudFolder, folderOf, selectedPath } from '../utils/projectConnection'
 import { recordEvent } from '../utils/syncReport'
@@ -21,6 +22,7 @@ export function useFileSync(account: number, authenticated: boolean) {
   const verified = useRef(authenticated)
   verified.current = authenticated
   const { state, dispatch, t, confirmDelete } = useEditor()
+  const [restoredAccount, setRestoredAccount] = useState<number>()
   const [links, setLinks] = useState<Link[]>([])
   const [statuses, setStatuses] = useState<Record<string, Status>>({})
   const [reviews, setReviews] = useState<Record<string, Review>>({})
@@ -93,26 +95,30 @@ export function useFileSync(account: number, authenticated: boolean) {
     alive.current = true
     let cancelled = false
     void (async () => {
-      const rows = await syncStore.list(account)
-      for (const root of await syncStore.projects(account)) {
+      const [rows, roots] = await Promise.all([syncStore.list(account), syncStore.projects(account)])
+      for (const root of roots) {
+        if (cancelled) return
         try { await window.api.syncGrant?.(root.id, root.root, false, true) }
         catch { setError(t('fileSync.unavailable')) }
       }
       const copies: Record<string, BufferCopy> = {}
       const deferred: Record<string, Review> = {}
-      for (const row of rows) {
-        try { await window.api.syncGrant?.(row.id, row.path, false) }
-        catch { status(row.id, 'unavailable') }
-        const saved = await syncStore.review(row.id)
+      await processSyncQueue(rows, async row => {
+        if (cancelled) return
+        const [saved, copy] = await Promise.all([
+          syncStore.review(row.id),
+          syncStore.buffer(row.id),
+          window.api.syncGrant?.(row.id, row.path, false).catch(() => status(row.id, 'unavailable')),
+        ])
         if (saved) deferred[row.id] = saved.review
-        const copy = await syncStore.buffer(row.id)
         if (copy) copies[row.id] = copy
-      }
+      })
       if (cancelled) return
       setBackups(copies)
       setReviews(deferred)
       for (const id of Object.keys(deferred)) status(id, 'reviewNeeded')
       update(rows)
+      setRestoredAccount(account)
     })().catch(() => setError(t('fileSync.storage')))
     return () => { alive.current = false; cancelled = true }
   }, [account])
@@ -338,7 +344,7 @@ export function useFileSync(account: number, authenticated: boolean) {
   }
   const scanning = useRef(false)
   const runAll = async (background = false) => {
-    if (scanning.current || isOffline() || !verified.current || current.current.paused || !navigator.onLine) return
+    if (restoredAccount !== account || !alive.current || scanning.current || isOffline() || !verified.current || current.current.paused || !navigator.onLine) return
     scanning.current = true
     const done = beginTransfer()
     try {
@@ -370,21 +376,37 @@ export function useFileSync(account: number, authenticated: boolean) {
       }
       const priority = new Map(current.current.tabs.map(tab => [tab.filePath, tab.id === current.current.active ? 2 : 1]))
       const ordered = [...current.current.links].sort((a, b) => (priority.get(b.path) ?? 0) - (priority.get(a.path) ?? 0))
+      const pending: Link[] = []
+      const unchanged: string[] = []
       for (const link of ordered) {
-        if (!alive.current || current.current.paused || policyBlocked()) break
         if (link.rootId && (import.meta.env.VITE_PROJECT_SYNC !== 'true' || skipped.has(link.rootId))) continue
         if (link.paused || link.mode !== 'auto') continue
+        if (background && !priority.has(link.path) && !current.current.backups[link.id] &&
+            unchangedSinceSync(link, stamps.get(link.id))) unchanged.push(link.id)
+        else pending.push(link)
+      }
+      // A fresh project scan can confirm a saved stamp before any badge exists.
+      // Keep errors and deferred reviews, and don't record a fictitious transfer.
+      if (unchanged.length) setStatuses(old => {
+        const missing = unchanged.filter(id => !old[id])
+        if (!missing.length) return old
+        const next = { ...old }
+        for (const id of missing) next[id] = 'synced'
+        return next
+      })
+      await processSyncQueue(pending, async link => {
+        if (!alive.current || !verified.current || current.current.paused || policyBlocked() ||
+            isOffline() || !navigator.onLine) return
         const stamp = stamps.get(link.id)
-        if (background && stamp && stamp === link.scanStamp && !link.pending && !link.proposal &&
-            !link.imageChanges && !link.moveFrom && !Object.keys(link.images ?? {}).length &&
-            Date.now() - (link.synced ?? 0) < 900000 && !priority.has(link.path)) continue
         const result = await run(link.id)
         if (stamp && result?.state === 'synced' && current.current.links.find(row => row.id === link.id) === result.link)
           await put({ ...result.link, scanStamp: stamp, synced: Date.now() })
-      }
+      }, background ? 4 : 1)
     } finally { scanning.current = false; done() }
   }
   useEffect(() => {
+    // Account verification and recovery data can arrive in either order.
+    if (!authenticated || restoredAccount !== account) return
     const scheduled = () => {
       const until = Number(localStorage.getItem(pauseKey + '-until'))
       if (until && until <= Date.now()) {
@@ -396,13 +418,14 @@ export function useFileSync(account: number, authenticated: boolean) {
       }
       void runAll(true).catch(() => setError(t('fileSync.failed')))
     }
+    scheduled()
     const timer = window.setInterval(scheduled, 30000)
     window.addEventListener('online', scheduled)
     return () => {
       window.clearInterval(timer)
       window.removeEventListener('online', scheduled)
     }
-  }, [account])
+  }, [account, authenticated, restoredAccount])
   const recover = async (link: Link) => {
     const copy = backups[link.id]
     if (!copy || !await window.api.saveFileAs(copy.content, link.title + '-copy.md', true)) return

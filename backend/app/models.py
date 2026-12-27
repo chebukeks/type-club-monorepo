@@ -321,6 +321,7 @@ class ProjectLink(Base):
 
 class ProjectArticle(Base):
     __tablename__ = "typeclub_project_articles"
+    board_stage: Mapped[str] = mapped_column(String(16), default="idea", server_default="idea")
     document_name: Mapped[Optional[str]] = mapped_column(String(255))
 
     article_id: Mapped[int] = mapped_column(ForeignKey("typeclub_articles.id", ondelete="CASCADE"), primary_key=True)

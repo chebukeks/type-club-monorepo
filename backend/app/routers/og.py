@@ -8,10 +8,10 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
+from markdown_it import MarkdownIt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.article_cover import cover_url
 from app.config import settings
 from app.database import get_session
 from app.models import Article, User
@@ -67,7 +67,6 @@ def _render_og_html(
     url: str,
     image_url: str,
     og_type: str = "article",
-    external_image: bool = False,
     author: str | None = None,
     body_html: str = "",
     indexable: bool = True,
@@ -78,8 +77,6 @@ def _render_og_html(
     url = escape(url)
     image_url = escape(image_url)
     robots = "index,follow" if indexable else "noindex,follow"
-    dimensions = '' if external_image else '''<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">'''
     head = f"""<title>{t} | {SITE_NAME}</title>
 <meta name="description" content="{d}">
 <meta name="robots" content="{robots}">
@@ -88,7 +85,8 @@ def _render_og_html(
 <meta property="og:title" content="{t}">
 <meta property="og:description" content="{d}">
 <meta property="og:image" content="{image_url}">
-{dimensions}
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
 <meta property="og:url" content="{url}">
 <meta property="og:site_name" content="{SITE_NAME}">
 <meta name="twitter:card" content="summary_large_image">
@@ -97,6 +95,10 @@ def _render_og_html(
 <meta name="twitter:image" content="{image_url}">
 {f'<meta property="article:author" content="{escape(author)}">' if author else ''}"""
     if spa_index is not None:
+        # React replaces this initial reader view on mount. Clients without JS
+        # can read the same publication without a special User-Agent.
+        if body_html:
+            spa_index = spa_index.replace('<div id="root"></div>', f'<div id="root">{body_html}</div>', 1)
         return spa_index.replace(SPA_TITLE, head, 1)
 
     return f"""<!DOCTYPE html>
@@ -203,22 +205,17 @@ async def og_article(
     author_path = quote(username, safe="")
     article_path = f"{author_path}/{quote(slug, safe='')}"
     url = f"{base}/{article_path}"
-    cover = cover_url(source)
-    external = cover if cover and cover.startswith("https://") else None
-    image_url = external or f"{base}/api/og-image/{article_path}"
+    image_url = f"{base}/api/og-image/{article_path}"
 
     spa_index = await _load_spa_index() if spa else None
-    body = ""
-    if not spa:
-        paragraphs = "".join(
-            f"<p>{escape(paragraph.strip())}</p>"
-            for paragraph in re.split(r"\n\s*\n", article_text)
-            if paragraph.strip()
-        )
-        body = (
-            f'<article><h1>{escape(reader_title(article))}</h1>'
-            f'<p>Автор <a href="/{author_path}">{escape(author.nickname)}</a></p>{paragraphs}</article>'
-        )
+    renderer = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
+    # Avoid loading remote images before the application mounts.
+    renderer.add_render_rule("image", lambda self, tokens, idx, options, env: escape(tokens[idx].content))
+    rendered = await asyncio.to_thread(renderer.render, source)
+    body = (
+        f'<article><h1>{escape(reader_title(article))}</h1>'
+        f'<p>Автор <a href="/{author_path}">{escape(author.nickname)}</a></p>{rendered}</article>'
+    )
 
     return HTMLResponse(
         _render_og_html(
@@ -227,7 +224,6 @@ async def og_article(
             url=url,
             image_url=image_url,
             og_type="article",
-            external_image=external is not None,
             author=author.nickname,
             body_html=body,
             indexable=article.access_state == "public",

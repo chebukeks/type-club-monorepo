@@ -7,7 +7,6 @@ import {
   parseSuggestionsFromMarkdown,
   applySuggestionDecision,
   getCleanMarkdown,
-  proposeSuggestionInMarkdown,
 } from '@type-club/editor/src/editor/suggestionUtils.js'
 
 export function registerTools(
@@ -15,20 +14,6 @@ export function registerTools(
   api: TypeClubApiClient,
   collab: CollabClient
 ): void {
-  // Helper to fetch current user's nickname for tagging suggestions
-  let cachedNickname: string | null = null
-  async function getAuthorTag(): Promise<string> {
-    if (!cachedNickname) {
-      try {
-        const me = await api.getMe()
-        cachedNickname = me.nickname
-      } catch {
-        cachedNickname = 'AI Advisor'
-      }
-    }
-    return `${cachedNickname} (AI)`
-  }
-
   // Helper to apply markdown changes via collab-server (with REST fallback)
   async function applyArticleContentChange(
     articleId: number,
@@ -414,10 +399,10 @@ export function registerTools(
       article_id: z.number().int().describe('Article ID'),
       target_text: z
         .string()
-        .describe('Existing text in the article proposed to be replaced or deleted'),
+        .describe('Plain text in one formatting run outside existing suggestions. Empty to append.'),
       replacement_text: z
         .string()
-        .describe('Suggested new replacement text (empty string for proposed deletion)'),
+        .describe('Single-line plain text (empty string for proposed deletion)'),
       comment: z
         .string()
         .optional()
@@ -425,22 +410,13 @@ export function registerTools(
     },
     async ({ article_id, target_text, replacement_text, comment }) => {
       try {
-        const authorTag = await getAuthorTag()
-        await applyArticleContentChange(article_id, (current) => {
-          return proposeSuggestionInMarkdown(
-            current,
-            target_text,
-            replacement_text,
-            authorTag,
-            comment
-          )
-        })
+        await api.proposeSuggestion(article_id, { target_text, replacement_text, comment })
 
         return {
           content: [
             {
               type: 'text',
-              text: `Suggestion proposed successfully by "${authorTag}". Target: "${target_text}" -> "${replacement_text}"`,
+              text: `Suggestion proposed successfully. Target: "${target_text}" -> "${replacement_text}"`,
             },
           ],
         }

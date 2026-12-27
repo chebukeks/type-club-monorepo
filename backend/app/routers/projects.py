@@ -11,6 +11,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.article_cover import cover_url
 from app.database import get_session
 from app.config import settings as config
 from app.reader import attribute_local_notes
@@ -18,7 +19,7 @@ from app.publication import capture, reader_title_sql, update_readers
 from app.collab_reload import notify_collab_server_reload
 from app.replies import previews, reply_target
 from app.models import Notification, Article, CollaborationMember, Project, ProjectArticle, ProjectChatRead, ProjectLink, ProjectMember, ProjectMessage, User
-from app.routers.auth import check_scope, get_account_user, get_verified_user, get_optional_user
+from app.routers.auth import has_scope, check_scope, get_account_user, get_verified_user, get_optional_user
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 DB = Annotated[AsyncSession, Depends(get_session)]
@@ -40,6 +41,7 @@ def scoped(*scopes: str):
 
 
 ProjectReader = Annotated[User, Depends(scoped("projects:read"))]
+BoardMover = Annotated[User, Depends(scoped("projects:read", "board:read", "board:move"))]
 ProjectWriter = Annotated[User, Depends(scoped("projects:write"))]
 ProjectContributor = Annotated[User, Depends(scoped("projects:write", "articles:manage"))]
 ProjectInviter = Annotated[User, Depends(scoped("projects:invite"))]
@@ -67,7 +69,14 @@ class Draft(BaseModel):
 
 
 Role = Literal["co_author", "editor"]
-Permission = Literal["create_articles", "create_folders", "manage_articles", "manage_folders", "invite", "manage_members"]
+Permission = Literal["create_articles", "create_folders", "manage_articles", "manage_folders", "invite", "manage_members",
+                     "board_read", "board_move"]
+Stage = Literal["idea", "writing", "review", "ready"]
+
+
+class StageChange(Input):
+    expected: Stage
+    stage: Stage
 
 
 class Membership(Input):
@@ -203,7 +212,7 @@ async def available(db: DB, user: Account):
     return rows.mappings().all()
 
 
-async def contents(db, pid, public=False, include_links=False, uid=None):
+async def contents(db, pid, public=False, include_links=False, uid=None, board=False, covers=False):
     title = reader_title_sql() if public else Article.title
     query = select(Article.id, Article.author_id, title.label("title"), Article.slug, User.nickname, ProjectArticle.folder,
                    Article.access_state).join(User, User.id == Article.author_id).join(
@@ -213,8 +222,13 @@ async def contents(db, pid, public=False, include_links=False, uid=None):
         query = query.where(Article.access_state.in_(["public", "link"] if include_links else ["public"]))
     else:
         query = query.add_columns(ProjectArticle.document_name, Article.updated_at)
-    if not public and uid and config.participant_sync_enabled:
-        query = query.add_columns(Article.download_roles)
+        if board:
+            query = query.add_columns(ProjectArticle.board_stage)
+    if not public and uid:
+        if covers:
+            query = query.add_columns(func.substr(Article.published_content, 1, 4096).label("opening"))
+        if config.participant_sync_enabled:
+            query = query.add_columns(Article.download_roles)
         grants = await db.execute(select(CollaborationMember.article_id, CollaborationMember.role)
                                   .join(ProjectArticle, ProjectArticle.article_id == CollaborationMember.article_id)
                                   .where(ProjectArticle.project_id == pid, CollaborationMember.accepted,
@@ -227,8 +241,12 @@ async def contents(db, pid, public=False, include_links=False, uid=None):
         result = []
         for row in rows:
             item = dict(row)
-            allowed = item.pop("download_roles")
+            opening = item.pop("opening", None)
+            if opening and item["access_state"] in ("link", "public"):
+                item["cover_url"] = cover_url(opening)
+            allowed = item.pop("download_roles", [])
             role = roles.get(item["id"])
+            item["my_role"] = "author" if item["author_id"] == uid else role
             if role in ("co_author", "editor") and role in allowed:
                 item["sync_role"] = role
             result.append(item)
@@ -306,8 +324,28 @@ async def detail(pid: int, db: DB, user: ProjectReader):
         links = dict((await db.execute(select(ProjectLink.role, ProjectLink.token).where(ProjectLink.project_id == pid))).all())
     return {"name": project.name, "listed": project.listed, "include_links": project.include_links,
             "owner_nickname": await db.scalar(select(User.nickname).where(User.id == project.owner_id)),
-            "folders": project.folders, "permissions": permissions, "links": links, "articles": await contents(db, pid, uid=user.id),
+            "folders": project.folders, "permissions": permissions, "links": links,
+            "articles": await contents(db, pid, uid=user.id,
+                                       board="board_read" in permissions and has_scope(user, "board:read"),
+                                       covers=getattr(user, "_api_key", None) is None),
             "members": members.mappings().all()}
+
+
+@router.patch("/{pid}/articles/{aid}/stage")
+async def move_card(pid: int, aid: int, data: StageChange, db: DB, user: BoardMover):
+    project = await access(db, pid, user, permission="board_move", lock=True)
+    if "board_read" not in await rights(db, project, user):
+        raise HTTPException(403, "Board access required")
+    item = await db.scalar(select(ProjectArticle).join(Article).where(
+        ProjectArticle.project_id == pid, ProjectArticle.article_id == aid,
+        Article.access_state != "blocked").with_for_update(of=ProjectArticle))
+    if not item:
+        raise HTTPException(404, "Article unavailable")
+    if item.board_stage != data.expected:
+        raise HTTPException(409, "Card moved. Refresh the board.")
+    item.board_stage = data.stage
+    await db.commit()
+    return {"board_stage": data.stage}
 
 
 @router.post("/{pid}/visibility")
@@ -518,6 +556,8 @@ async def manageable(db, pid, uid, user):
 @router.post("/{pid}/members/{uid}")
 async def update_member(pid: int, uid: int, data: Membership, db: DB, user: Account):
     project, member, allowed = await manageable(db, pid, uid, user)
+    if "board_move" in data.permissions and "board_read" not in data.permissions:
+        raise HTTPException(422, "Moving cards requires board access")
     if not data.permissions <= allowed:
         raise HTTPException(403, "Cannot grant higher privileges")
     member.role = data.role

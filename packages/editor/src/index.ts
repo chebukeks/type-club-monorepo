@@ -1,5 +1,6 @@
 export { askConfirmation, showNotice } from './actionDialog'
 export { createSuggestionId } from './editor/suggestionId'
+export type { BoardStage, ProjectMaterialsProps } from './Projects'
 export { Projects, PublicProject, Workspace as ProjectWorkspace } from './Projects'
 export { ContextPopup, clearInlineAction } from './ContextPopup'
 export { EditorCore, injectEditorStyles } from "./EditorCore";

@@ -55,7 +55,9 @@ export function ApiKeySettings() {
   const handleScopeToggle = (scope: string) => {
     setSelectedScopes((prev) => {
       if (!prev.includes(scope)) return [...prev, scope];
-      return prev.filter(s => s !== scope && !(scope === "notifications:read" && s === "notifications:write"));
+      return prev.filter(s => s !== scope &&
+        !(scope === "projects:read" && s.startsWith("board:")) &&
+        !(scope === "board:read" && s === "board:move") && !(scope === "notifications:read" && s === "notifications:write"));
     });
   };
 
@@ -146,6 +148,12 @@ export function ApiKeySettings() {
           tag: "read",
           desc: t("settings.mcp.scopeReadDesc"),
         };
+      case "articles:suggest":
+        return {
+          title: t("settings.mcp.scopeSuggestTitle"),
+          tag: "suggest",
+          desc: t("settings.mcp.scopeSuggestDesc"),
+        };
       case "articles:write":
         return {
           title: t("settings.mcp.scopeWriteTitle"),
@@ -170,6 +178,10 @@ export function ApiKeySettings() {
           tag: "projects:read",
           desc: t("settings.mcp.scopeProjectsDesc"),
         };
+      case "board:read":
+        return { title: t("project.board_read"), tag: id, desc: t("project.boardReadDesc") };
+      case "board:move":
+        return { title: t("project.board_move"), tag: id, desc: t("project.boardMoveDesc") };
       case "projects:write":
         return {
           title: t("settings.mcp.scopeProjectWriteTitle"),
@@ -476,10 +488,13 @@ export function ApiKeySettings() {
                 <div className="space-y-2">
                   {[
                     "articles:read",
+                    "articles:suggest",
                     "articles:write",
                     "articles:manage",
                     "articles:delete",
                     "projects:read",
+                    "board:read",
+                    "board:move",
                     "projects:write",
                     "projects:invite",
                     "chat:read",
@@ -490,7 +505,9 @@ export function ApiKeySettings() {
                   ].map((scopeId) => {
                     const meta = getScopeMeta(scopeId);
                     const isChecked = selectedScopes.includes(scopeId);
-                    const disabled = scopeId === "notifications:write" && !selectedScopes.includes("notifications:read");
+                    const disabled = scopeId === "board:read" && !selectedScopes.includes("projects:read") ||
+                      scopeId === "board:move" && !selectedScopes.includes("board:read") ||
+                      scopeId === "notifications:write" && !selectedScopes.includes("notifications:read");
                     return (
                       <label
                         key={scopeId}

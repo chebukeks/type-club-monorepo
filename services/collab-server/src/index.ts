@@ -12,7 +12,7 @@ import {
   messageYjsUpdate,
 } from "y-protocols/sync"
 import { Awareness, encodeAwarenessUpdate, applyAwarenessUpdate, removeAwarenessStates } from "y-protocols/awareness"
-import { seedYFragmentFromMarkdown, setTaskState, yFragmentToMarkdown } from "@type-club/editor/src/editor/collabSync"
+import { seedYFragmentFromMarkdown, setTaskState, suggestText, yFragmentToMarkdown } from "@type-club/editor/src/editor/collabSync"
 import { visitTasks } from "@type-club/editor/src/editor/taskIdentity"
 import { parseMarkdown } from "@type-club/editor/src/editor/markdownConfig"
 
@@ -598,6 +598,43 @@ const server = http.createServer((req, res) => {
     void applyFile(Number(file[1]), req, res).catch(() => res.writeHead(503).end())
     return
   }
+  if (req.method === 'POST' && req.url === '/internal/suggestion') {
+    if (req.headers.authorization !== 'Bearer ' + SERVICE_TOKEN) {
+      res.writeHead(403).end()
+      return
+    }
+    void (async () => {
+      const parts: Buffer[] = []
+      let size = 0
+      for await (const chunk of req) {
+        size += chunk.length
+        if (size > 65536) return void res.writeHead(413).end()
+        parts.push(chunk)
+      }
+      const input = JSON.parse(Buffer.concat(parts).toString('utf8'))
+      const { articleId } = input
+      if (!Number.isSafeInteger(articleId) || articleId < 1) return void res.writeHead(400).end()
+      const state = getOrCreateDoc(articleId)
+      try {
+        if (!state.seeded) await seedFromBackend(state)
+        if (!state.seeded || applyingFile.has(articleId)) return void res.writeHead(409).end()
+        const fragment = state.doc.getXmlFragment(FRAGMENT_KEY)
+        // A dormant room can still hold an older disk snapshot after a REST edit.
+        if (!fragment.length || (!state.clients.size && !state.dirty && !state.saving &&
+          createHash('sha256').update(yFragmentToMarkdown(fragment)).digest('hex') !== input.baseHash)) {
+          return void res.writeHead(409).end()
+        }
+        const changed = state.doc.transact(() => suggestText(fragment, input, randomUUID()), 'suggestion')
+        if (!changed) return void res.writeHead(409).end()
+        state.dirty = true
+        res.writeHead(await flush(state) ? 204 : 503).end()
+      } finally {
+        scheduleIdleDestroy(state)
+      }
+    })().catch(() => res.writeHead(503).end())
+    return
+  }
+
   if (req.method === 'POST' && req.url === '/internal/restore-publication') {
     if (req.headers.authorization !== 'Bearer ' + SERVICE_TOKEN) {
       res.writeHead(403).end()

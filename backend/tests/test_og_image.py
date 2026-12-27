@@ -1,3 +1,4 @@
+import asyncio
 import io
 import os
 import unittest
@@ -5,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, Mock, patch
 
+import httpx
 from PIL import Image
 
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://localhost/test")
@@ -45,8 +47,29 @@ class PreviewBackground(unittest.IsolatedAsyncioTestCase):
         response = await og.og_article("author", "story", Mock(), session)
         head = response.body.decode().split("</head>")[0]
         for tag in ("og:image", "twitter:image"):
-            self.assertIn(f'"{tag}" content="https://images.example.com/cover.jpeg?x=1&amp;y=2"', head)
-        self.assertNotIn("og:image:width", head)
+            self.assertRegex(head, rf'"{tag}" content="[^"]+/api/og-image/author/story"')
+        self.assertIn('property="og:image:width" content="1200"', head)
+
+        source = io.BytesIO()
+        Image.new("RGB", (800, 600), "white").save(source, format="PNG")
+        session.execute.side_effect = [
+            Mock(scalar_one_or_none=Mock(return_value=User(id=1, nickname="author"))),
+            Mock(scalar_one_or_none=Mock(return_value=article)),
+        ]
+        with (
+            patch.object(og_image, "_download_cover", return_value=source.getvalue()) as download,
+            patch.object(og_image, "_get_cached", return_value=None),
+            patch.object(og_image, "_set_cached") as cache,
+        ):
+            response = await og_image.og_image_article("author", "story", session)
+        download.assert_awaited_once_with(url)
+        cache.assert_called_once()
+        with Image.open(io.BytesIO(response.body)) as card:
+            self.assertEqual(card.size, (1200, 630))
+            self.assertEqual(card.getpixel((0, 0)), og_image.BG_OUTER)
+            self.assertEqual(card.getpixel((80, 260)), (89, 89, 89))
+            for text_area in ((84, 84, 300, 184), (172, 478, 350, 540)):
+                self.assertEqual(card.crop(text_area).getextrema(), ((89, 255),) * 3)
 
     def test_cover_parser_skips_article_body_and_reuses_opening(self):
         url = "/uploads/articles/8/cover.webp"
@@ -66,7 +89,8 @@ class PreviewBackground(unittest.IsolatedAsyncioTestCase):
 
             for opening in ("", "## Heading\n\n", "Heading\n=======\n\n"):
                 with self.subTest(opening=opening):
-                    background = og_image._load_article_background(opening + image_md)
+                    background = await og_image._load_article_background(published_cover_url(
+                        Article(access_state='public', published_content=opening + image_md)))
                     self.assertIsNotNone(background)
                     data = await og_image._render_article_card("Title", "author", background=background)
                     with Image.open(io.BytesIO(data)) as card:
@@ -88,10 +112,29 @@ class PreviewBackground(unittest.IsolatedAsyncioTestCase):
             with self.subTest(opening=opening):
                 self.assertIsNone(opening_image(opening + image_md))
 
-    def test_missing_and_external_images_fall_back(self):
-        for url in ("/uploads/articles/1/missing.png", "https://example.com/uploads/articles/1/cover.png"):
-            with self.subTest(url=url):
-                self.assertIsNone(og_image._load_article_background(f"![Cover]({url})"))
+    async def test_unavailable_cover_falls_back(self):
+        self.assertIsNone(await og_image._load_article_background("/uploads/articles/1/missing.png"))
+        with patch.object(og_image, "_download_cover", side_effect=httpx.ConnectError("unavailable")):
+            self.assertIsNone(await og_image._load_article_background("https://example.com/cover.png"))
+
+    async def test_cover_connection_uses_validated_address_and_blocks_private_dns(self):
+        loop = asyncio.get_running_loop()
+        with patch.object(loop, "getaddrinfo", return_value=[(0, 0, 0, "", ("127.0.0.1", 443))]):
+            with self.assertRaises(ValueError):
+                await og_image._public_cover_address(httpx.URL("https://images.example.com/a.png"))
+
+        def serve(request):
+            self.assertEqual(request.url.host, "93.184.215.14")
+            self.assertEqual(request.headers["Host"], "images.example.com")
+            self.assertEqual(request.extensions["sni_hostname"], "images.example.com")
+            return httpx.Response(200, stream=httpx.ByteStream(b"image"))
+
+        with (
+            patch.object(loop, "getaddrinfo", return_value=[(0, 0, 0, "", ("93.184.215.14", 443))]),
+            patch.object(og_image.httpx, "AsyncClient", return_value=httpx.AsyncClient(
+                transport=httpx.MockTransport(serve))),
+        ):
+            self.assertEqual(await og_image._download_cover("https://images.example.com/a.png"), b"image")
 
     def test_published_cover_from_configured_web_origin(self):
         path = "/uploads/articles/26/cover.png"

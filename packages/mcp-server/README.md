@@ -15,7 +15,7 @@ Allows AI assistants (Claude Desktop, Cursor, Antigravity, etc.) to securely rea
 - 💡 **Advisor Mode (Suggestions)**: High-level `propose_suggestion` tool automatically generates Type Club suggestion marks (`<span class="suggestion-delete">`, `<span class="suggestion-insert">`, `<span class="suggestion-note">`) attributed to the AI assistant.
 - ✅ **Review Suggestions**: Inspect pending suggestions and accept or reject them via `review_suggestion`.
 - ⚡ **Real-Time Collaboration Sync**: Transparently syncs edits with active collaborators over WebSocket via Yjs CRDT.
-- 🛡️ **Strict Security & Scopes**: Personal Access Tokens (PAT, `tc_pat_...`) hashed with SHA-256 in PostgreSQL, with granular scopes (`articles:read`, `articles:write`, `articles:manage`, `articles:delete`) and guardrails (`confirm: true` for destructive operations).
+- 🛡️ **Strict Security & Scopes**: Personal Access Tokens (PAT, `tc_pat_...`) hashed with SHA-256 in PostgreSQL, with granular scopes (`articles:read`, `articles:suggest`, `articles:write`, `articles:manage`, `articles:delete`) and guardrails (`confirm: true` for destructive operations).
 
 ---
 
@@ -41,7 +41,7 @@ Existing client configurations and article scopes remain valid. Create a key wit
 | `update_article` | `articles:manage` | Update title, slug, or visibility (`confirm: true` required when publishing) |
 | `delete_article` | `articles:delete` | Permanently delete an article (`confirm: true` required) |
 | `edit_content` | `articles:write` | Direct content rewrite or targeted patch (collaborative articles sync via Yjs) |
-| `propose_suggestion` | `articles:write` | Propose an advisor suggestion with diff and note |
+| `propose_suggestion` | `articles:suggest` | Propose an advisor suggestion with diff and note |
 | `list_suggestions` | `articles:read` | List all pending advisor suggestions on an article |
 | `review_suggestion` | `articles:write` | Accept or reject a suggestion by its `odId` |
 | `list_collaborators` | `articles:read` | List co-authors and advisors |
@@ -51,6 +51,8 @@ Existing client configurations and article scopes remain valid. Create a key wit
 | `add_comment` | `articles:write` | Add a comment to an article |
 | `delete_comment` | `articles:delete` | Delete a comment |
 | `list_projects`, `get_project` | `projects:read` | Projects, pending invitations, members and materials |
+| `get_project` with stages | `projects:read` + `board:read` | Read each article's `board_stage` when the member can view the board |
+| `move_project_card` | Same + `board:move` | Requires permission to move cards. Pass current `expected` and target `stage` (idea, writing, review, ready). Refresh after a conflict. Does not publish. |
 | `create_project`, `create_project_folder` | `projects:write` | Create projects and folders |
 | `create_project_draft`, `place_project_article` | `projects:write` + `articles:manage` | Share a draft or existing article with the team, or move an article |
 | `invite_project_member` | `projects:invite` | Invite by nickname |

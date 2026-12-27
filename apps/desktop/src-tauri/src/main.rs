@@ -77,8 +77,15 @@ async fn open_file(state: Session<'_>) -> Response<Option<Document>> {
 }
 
 #[tauri::command]
-async fn open_folder(state: Session<'_>) -> Response<Option<PathBuf>> {
-    let Some(folder) = rfd::AsyncFileDialog::new().pick_folder().await else {
+async fn open_folder(
+    state: Session<'_>,
+    initial_directory: Option<PathBuf>,
+) -> Response<Option<PathBuf>> {
+    let mut picker = rfd::AsyncFileDialog::new();
+    if let Some(path) = initial_directory {
+        picker = picker.set_directory(access(&state, |ws| ws.scoped(&path))?);
+    }
+    let Some(folder) = picker.pick_folder().await else {
         return Ok(None);
     };
     access(&state, |ws| {

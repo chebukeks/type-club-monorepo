@@ -1,6 +1,9 @@
 # Dependencies
 node_modules/
 
+# Local Type Club sync rules
+/.typeclubignore
+
 # Build output
 dist/
 dist-ssr/

@@ -213,7 +213,7 @@ function buildQuery(params: ArticlesQuery): string {
   if (params.q) sp.set("q", params.q);
   if (params.author) sp.set("author", params.author);
   if (params.roles) sp.set("roles", params.roles.join(","));
-  if (params.inProject) sp.set("in_project", "true");
+  if (params.inProject !== undefined) sp.set("in_project", String(params.inProject));
   if (params.access) sp.set("access", params.access.join(","));
   return sp.toString();
 }

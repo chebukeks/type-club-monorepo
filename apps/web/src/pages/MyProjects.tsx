@@ -1,3 +1,4 @@
+import ProjectMaterials from "../components/ProjectMaterials";
 import { Projects } from "@type-club/editor";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api";
@@ -14,13 +15,14 @@ export default function MyProjects() {
   return (
     <div className="max-w-6xl mx-auto px-3 sm:px-4 py-4 sm:py-8">
       <Projects
+        Materials={ProjectMaterials}
         pageNavigation={id => setParams(id ? { project: String(id) } : {})}
         initialProject={Number(params.get("project")) || undefined}
         chat={Number(params.get("chat")) || undefined}
         message={Number(params.get("message")) || undefined}
         siteUrl={window.location.origin}
         api={api} t={t} userId={user.id}
-        open={(id, project) => navigate("/editor/" + id, { state: { project } })}
+        open={(id, project, suggest) => navigate("/editor/" + id + (suggest ? "?mode=suggest" : ""), { state: { project } })}
       />
     </div>
   );

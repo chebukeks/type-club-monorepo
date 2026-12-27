@@ -48,6 +48,26 @@ class Projects(unittest.IsolatedAsyncioTestCase):
             self.db.add(Article(author_id=self.owner.id, title=state, slug=state, access_state=state))
         self.pid = (await p.create(p.Name(name="Wiki"), self.db, self.owner))["id"]
 
+    async def test_suggestion_key_cannot_replace_content(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from app.schemas import ArticleSuggestionRequest, ApiKeyCreateRequest
+
+        key = ApiKeyCreateRequest(name="Advisor", scopes=["articles:read", "articles:suggest"])
+        self.owner._api_key = SimpleNamespace(scopes=",".join(key.scopes))
+        data = ArticleSuggestionRequest(target_text="old", replacement_text="new")
+        with patch.object(articles.httpx.AsyncClient, "post", new_callable=AsyncMock) as post:
+            post.return_value.status_code = 204
+            await articles.propose_suggestion(1, data, self.owner, self.db)
+            self.assertEqual(post.await_args.kwargs["json"]["authorId"], self.owner.id)
+        with self.assertRaises(HTTPException) as denied:
+            await update_article(1, ArticleUpdateRequest(content="new"), self.owner, self.db)
+        self.assertEqual(denied.exception.status_code, 403)
+        self.owner._api_key.scopes = "articles:read"
+        with self.assertRaises(HTTPException) as denied:
+            await articles.propose_suggestion(1, data, self.owner, self.db)
+        self.assertEqual(denied.exception.status_code, 403)
+
     async def test_my_articles_project_filter(self):
         from types import SimpleNamespace
 
@@ -61,6 +81,8 @@ class Projects(unittest.IsolatedAsyncioTestCase):
         await p.place(self.pid, 1, p.Placement(), self.db, self.owner)
         await p.place(self.pid, 2, p.Placement(), self.db, self.owner)
         self.assertEqual((await listing(self.owner))[0], 3)
+        count, rows = await listing(self.owner, in_project=False)
+        self.assertEqual((count, rows[0].id), (1, 3))
         count, rows = await listing(self.owner, in_project=True)
         self.assertEqual(count, 2)
         self.assertEqual(len(rows), 1)
@@ -69,10 +91,53 @@ class Projects(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await listing(self.member, in_project=True))[0], 0)
         await p.accept(self.pid, self.db, self.member)
         self.assertEqual((await listing(self.member, in_project=True))[0], 2)
+        self.assertEqual((await listing(self.member, in_project=False))[0], 0)
+        # Article access alone does not grant access to project metadata.
+        other = User(nickname="guest", email="support@example.com", password_hash="unused")
+        self.db.add(other)
+        await self.db.flush()
+        self.db.add(CollaborationMember(article_id=1, user_id=other.id, role="editor", accepted=True))
+        await self.db.flush()
+        self.assertEqual((await listing(other, in_project=False))[0], 0)
+        count, rows = await listing(other, in_project=True)
+        self.assertEqual((count, rows[0].id, rows[0].project_name), (1, 1, None))
         self.owner._api_key = SimpleNamespace(scopes="articles:read")
         self.assertIsNone((await listing(self.owner))[1][0].project_name)
         with self.assertRaises(HTTPException):
             await listing(self.owner, in_project=True)
+
+    def test_board_scope_dependencies(self):
+        from app.schemas import ApiKeyCreateRequest
+        for scopes in (["board:read"], ["projects:read", "board:move"]):
+            with self.assertRaises(ValueError):
+                ApiKeyCreateRequest(name="Board", scopes=scopes)
+        ApiKeyCreateRequest(name="Board", scopes=["projects:read", "board:read", "board:move"])
+
+    async def test_board_rights_and_publication(self):
+        pid, db = self.pid, self.db
+        await p.place(pid, 1, p.Placement(), db, self.owner)
+        await p.invite(pid, p.Invitation(nickname="member", role="editor"), db, self.owner)
+        await p.accept(pid, db, self.member)
+        change = p.StageChange(expected="idea", stage="ready")
+        with self.assertRaises(HTTPException) as invalid:
+            await p.update_member(pid, self.member.id, p.Membership(role="editor", permissions=["board_move"]), db, self.owner)
+        self.assertEqual(invalid.exception.status_code, 422)
+        await p.place(pid, 3, p.Placement(), db, self.owner)
+        self.assertNotIn("board_stage", (await p.contents(db, pid, public=True))[0])
+        self.assertNotIn("board_stage", (await p.detail(pid, db, self.member))["articles"][0])
+        for permissions in (["board_read"], ["board_read", "board_move"]):
+            await p.update_member(pid, self.member.id, p.Membership(role="editor", permissions=permissions), db, self.owner)
+            card = (await p.detail(pid, db, self.member))["articles"][0]
+            self.assertEqual((card["board_stage"], card["my_role"]), ("idea", "editor"))
+            if "board_move" not in permissions:
+                with self.assertRaises(HTTPException) as denied:
+                    await p.move_card(pid, 1, change, db, self.member)
+                self.assertEqual(denied.exception.status_code, 403)
+        await p.move_card(pid, 1, change, db, self.member)
+        self.assertEqual((await db.get(Article, 1)).access_state, "private")
+        with self.assertRaises(HTTPException) as stale:
+            await p.move_card(pid, 1, change, db, self.owner)
+        self.assertEqual(stale.exception.status_code, 409)
 
     async def test_project_key_scopes_and_invite_privacy(self):
         from types import SimpleNamespace
@@ -80,6 +145,7 @@ class Projects(unittest.IsolatedAsyncioTestCase):
         from httpx import ASGITransport, AsyncClient
         from app.routers.auth import get_current_user
 
+        await p.place(self.pid, 1, p.Placement(), self.db, self.owner)
         await p.generate_link(self.pid, "editor", self.db, self.owner)
         self.owner.email_verified = True
         key = SimpleNamespace(scopes="articles:read,articles:write,articles:manage")
@@ -95,6 +161,14 @@ class Projects(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await client.get(path)).json()["links"], {})
             self.assertEqual((await client.get(path + "/messages")).status_code, 403)
             self.assertEqual((await client.post(path + "/folders", json={"folder": "A"})).status_code, 403)
+            self.assertNotIn("board_stage", (await client.get(path)).json()["articles"][0])
+            route = path + "/articles/1/stage"
+            body = {"expected": "idea", "stage": "review"}
+            key.scopes = "projects:read,board:read"
+            self.assertEqual((await client.get(path)).json()["articles"][0]["board_stage"], "idea")
+            self.assertEqual((await client.patch(route, json=body)).status_code, 403)
+            key.scopes += ",board:move"
+            self.assertEqual((await client.patch(route, json=body)).status_code, 200)
             key.scopes = "projects:write"
             self.assertEqual((await client.post(path + "/folders", json={"folder": "A"})).status_code, 200)
             self.assertEqual((await client.post(path + "/articles/1", json={})).status_code, 403)

@@ -2,6 +2,7 @@
 const { build, Platform, Arch } = require('electron-builder')
 const { copyFileSync, readFileSync, readdirSync, mkdirSync, writeFileSync } = require('node:fs')
 const path = require('node:path')
+const { execFileSync } = require('node:child_process')
 const JSON5 = require('json5')
 const [version, tag, fixture] = process.argv.slice(2)
 if (!/^\d+\.\d+\.\d+$/.test(version) || (tag && !/^[a-f0-9]{12}$/.test(tag))) throw Error('Invalid version or tag')
@@ -28,6 +29,13 @@ if (!old) {
   const files = readdirSync(stage).filter(name => tag || name !== 'resources').sort()
   if (files.join('|') !== productName + '.exe|WebView2Loader.dll' ||
       readFileSync(path.join(tag && fixture === 'upgrade' ? out : dir, 'version.txt'), 'utf8') !== version) throw Error('Unexpected Rust payload')
+  // The helper lives only in the NSIS payload, never in the app directory.
+  const compiler = path.join(process.env.SystemRoot, 'Microsoft.NET/Framework64/v4.0.30319/csc.exe')
+  execFileSync(compiler, [
+    '/nologo', '/target:winexe', '/optimize+', '/codepage:65001',
+    '/win32icon:' + path.resolve('build/icon.ico'), '/resource:' + path.resolve('build/icons/icon.png') + ',logo.png',
+    '/out:' + path.join(out, 'UpdateWindow.exe'), path.resolve('rust/UpdateWindow.cs'),
+  ], { stdio: 'inherit', windowsHide: true })
   const mockRestart = tag && fixture !== 'upgrade'
   const associations = tag ? '' : readFileSync('rust/markdown-release.nsh', 'utf8')
   writeFileSync(include, (mockRestart ? '!define TRANSITION_TEST\n' : '') +

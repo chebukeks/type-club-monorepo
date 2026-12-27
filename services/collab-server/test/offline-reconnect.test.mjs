@@ -179,5 +179,16 @@ test('check offline changes against a fresh room before replay, including after 
   assert.equal((await restore('Online')).status, 204)
   await until(() => fresh.content() === 'Original')
   assert.equal(saved.at(-1), 'Original')
+  const suggest = token => fetch('http://127.0.0.1:' + secondPort + '/internal/suggestion', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token },
+    body: JSON.stringify({ articleId: 1, target_text: 'Original', replacement_text: 'Proposed',
+      authorName: 'Advisor', authorId: 1 }),
+  })
+  assert.equal((await suggest(randomUUID())).status, 403)
+  assert.equal((await suggest(serviceToken)).status, 204)
+  await until(() => fresh.content().includes('Proposed'))
+  assert.match(saved.at(-1), /suggestion-delete.*Original.*suggestion-insert.*Proposed/)
+  assert.equal(authors.at(-1), undefined)
+  assert.equal((await suggest(serviceToken)).status, 409)
   await fresh.close()
 })

@@ -44,6 +44,7 @@ from app.schemas import (
     RestorePublication,
     ShareLinkResponse,
     SyncStateRequest,
+    ArticleSuggestionRequest,
     TaskStateRequest,
 )
 
@@ -166,7 +167,7 @@ async def list_my_articles(
     q: str | None = Query(None, max_length=500),
     roles: str | None = Query(None, max_length=100),
     access: str | None = Query(None, max_length=100),
-    in_project: bool = False,
+    in_project: bool | None = None,
     current_user: User = Depends(get_verified_user),
     session: AsyncSession = Depends(get_session),
 ):
@@ -218,7 +219,7 @@ async def list_my_articles(
     # One placement per article. Never expose a private project through
     # an invitation or a separate article collaboration.
     can_read_projects = has_scope(current_user, "projects:read")
-    if in_project:
+    if in_project is not None:
         check_scope(current_user, "projects:read")
     placements = (
         select(ProjectArticle.article_id, Project.id, Project.name)
@@ -231,8 +232,16 @@ async def list_my_articles(
         ))
         .subquery()
     )
-    if in_project:
-        filters.append(Article.id.in_(select(placements.c.article_id)))
+    # Omission keeps the complete list for pickers, sync and MCP clients.
+    if in_project is not None:
+        # Classify the article even for a direct collaborator who cannot
+        # open its project. Only the scoped join below may reveal its name.
+        placed = Article.id.in_(
+            select(ProjectArticle.article_id)
+            .join(Project, Project.id == ProjectArticle.project_id)
+            .where(Project.deleted_at.is_(None))
+        )
+        filters.append(placed if in_project else ~placed)
 
     total = (
         await session.execute(select(func.count(Article.id)).where(*filters))
@@ -456,6 +465,39 @@ async def restore_publication(
         raise HTTPException(409, "Working text changed. Compare again")
     if response.status_code != 204:
         raise HTTPException(503, "Unable to confirm restoration")
+    return Response(status_code=204)
+
+
+@router.post("/{article_id}/suggestions", status_code=204)
+async def propose_suggestion(
+    article_id: int,
+    data: ArticleSuggestionRequest,
+    current_user: User = Depends(get_verified_user),
+    session: AsyncSession = Depends(get_session),
+):
+    check_scope(current_user, "articles:suggest")
+    article = await session.get(Article, article_id)
+    if not article or article.access_state == "blocked":
+        raise HTTPException(404, "Article not found")
+    if not _user_can_access(article, current_user):
+        raise HTTPException(403, "Article access required")
+    if not data.target_text and not data.replacement_text:
+        raise HTTPException(422, "Empty suggestion")
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            result = await client.post(
+                settings.collab_internal_url.rstrip("/") + "/internal/suggestion",
+                headers={"Authorization": f"Bearer {settings.service_token}"},
+                json={**data.model_dump(), "articleId": article_id, "authorId": current_user.id,
+                      "baseHash": hashlib.sha256((article.content or "").encode()).hexdigest(),
+                      "authorName": f"{current_user.nickname} (AI)"},
+            )
+    except httpx.RequestError:
+        raise HTTPException(503, "Unable to save suggestion") from None
+    if result.status_code == 409:
+        raise HTTPException(409, "Choose plain text within one text run outside existing suggestions")
+    if result.status_code != 204:
+        raise HTTPException(503, "Unable to save suggestion")
     return Response(status_code=204)
 
 
