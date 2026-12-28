@@ -5,3 +5,8 @@
 *.md
 .env
 .env.local
+**/.env*
+**/__pycache__
+backend/uploads
+backend/downloads
+apps/desktop/src-tauri/target

@@ -864,6 +864,10 @@ async def generate_share_link(
 
     article.share_token = secrets.token_urlsafe(32)
     article.share_role = data.role
+    if not data.authenticated_only:
+        from app.instance import instance_config
+        if (await instance_config(session)).private:
+            raise HTTPException(403, "Guests disabled")
     article.share_authenticated_only = data.authenticated_only
     await session.commit()
     return _share_link(article)
@@ -935,7 +939,7 @@ async def get_shared_article(
     member = next(
         (
             member for member in article.collaborators
-            if current_user and current_user.email_verified and member.user_id == current_user.id
+            if current_user and current_user.can_participate and member.user_id == current_user.id
         ),
         None,
     )

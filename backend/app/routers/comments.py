@@ -4,6 +4,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
+from app.instance import require_feature
 from app.replies import previews, reply_target
 from app.models import Article, Comment, Notification, User
 from app.publication import reader_title
@@ -90,6 +91,7 @@ async def comment_response(session, comment, author):
 @router.post(
     "/api/articles/{article_id}/comments",
     response_model=CommentResponse,
+    dependencies=[require_feature("comments_open")],
     status_code=201,
 )
 async def create_comment(

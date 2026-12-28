@@ -1,3 +1,4 @@
+import { useInstance } from "../context/InstanceContext"
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { articlesApi, ArticleListItem } from "../api";
@@ -23,6 +24,7 @@ declare const __DESKTOP_VERSION__: string;
 export default function Landing() {
   const { user } = useAuth();
   const { t } = useLanguage();
+  const instance = useInstance()
   const [articles, setArticles] = useState<ArticleListItem[]>([]);
   const [desktopVersion, setDesktopVersion] = useState<string>(
     typeof __DESKTOP_VERSION__ !== "undefined" ? __DESKTOP_VERSION__ : "0.9.9"
@@ -105,7 +107,7 @@ export default function Landing() {
           {/* CTA Buttons */}
           <div className="flex flex-wrap items-center justify-center gap-3 mb-14">
             <Link
-              to={user ? "/editor" : "/register"}
+              to={user ? "/editor" : instance.registration_open ? "/register" : "/login"}
               className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-blue-600 text-white font-medium text-sm hover:bg-blue-700 transition-colors shadow-sm"
             >
               <PenTool size={16} />

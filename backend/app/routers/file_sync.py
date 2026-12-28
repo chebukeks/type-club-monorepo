@@ -184,6 +184,7 @@ async def create(data: CreateDraft, db: DB, user: Account):
     if project:
         folder = await projects.destination(db, project, user, data.placement.folder)
         db.add(ProjectArticle(project_id=project.id, article_id=article.id, folder=folder,
+                              board_stage=projects.columns(project)[0]["id"],
                               document_name=data.placement.document_name))
         await db.flush()
         await projects.reconcile(db, project, article_id=article.id)

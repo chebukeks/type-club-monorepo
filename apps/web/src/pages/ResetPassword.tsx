@@ -6,7 +6,8 @@ import { useLanguage } from "../context/LanguageContext";
 export default function ResetPassword() {
   const { t } = useLanguage();
   const [searchParams] = useSearchParams();
-  const token = searchParams.get("token");
+  const activation = new URLSearchParams(location.hash.slice(1)).get("activate");
+  const token = activation || searchParams.get("token");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
@@ -42,7 +43,7 @@ export default function ResetPassword() {
       setError(t('auth.passwordsDoNotMatch'));
       return;
     }
-    if (password.length < 6) {
+    if (password.length < 8) {
       setError(t('auth.passwordMinLength'));
       return;
     }
@@ -59,14 +60,15 @@ export default function ResetPassword() {
 
   return (
     <div className="max-w-md mx-auto px-4 py-20">
-      <h1 className="text-3xl font-bold mb-8 text-center">{t('auth.resetPasswordTitle')}</h1>
+      <h1 className="text-3xl font-bold mb-8 text-center">{activation ? t('instance.setPassword') : t('auth.resetPasswordTitle')}</h1>
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950 text-red-600 text-sm">{error}</div>}
         <div>
           <label className="block text-sm font-medium mb-1">{t('auth.newPassword')}</label>
-          <input type="password" required minLength={6} value={password} onChange={(e) => setPassword(e.target.value)}
+          <input type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)}
             className="w-full px-4 py-2.5 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500" />
         </div>
+        <small>{t("instance.passwordHint")}</small>
         <div>
           <label className="block text-sm font-medium mb-1">{t('auth.confirmNewPassword')}</label>
           <input type="password" required value={confirm} onChange={(e) => setConfirm(e.target.value)}
@@ -74,7 +76,7 @@ export default function ResetPassword() {
         </div>
         <button type="submit" disabled={loading}
           className="w-full py-2.5 rounded-xl bg-blue-600 text-white font-semibold hover:bg-blue-700 disabled:opacity-50 transition-colors">
-          {loading ? t('auth.resetting') : t('auth.resetPasswordBtn')}
+          {loading ? t('auth.resetting') : activation ? t('instance.savePassword') : t('auth.resetPasswordBtn')}
         </button>
       </form>
       <p className="text-center mt-6 text-sm text-gray-500">

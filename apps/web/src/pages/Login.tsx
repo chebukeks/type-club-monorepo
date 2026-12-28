@@ -1,3 +1,4 @@
+import { useInstance } from "../context/InstanceContext"
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
@@ -7,6 +8,7 @@ import { QRCodeSection } from "../components/QRCodeSection";
 export default function Login() {
   const { login } = useAuth();
   const { t } = useLanguage();
+  const instance = useInstance()
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const redirect = searchParams.get("redirect") || "/";
@@ -35,6 +37,7 @@ export default function Login() {
       <h1 className="text-3xl font-bold mb-8 text-center">{t('auth.login')}</h1>
       <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-3xl shadow-sm overflow-hidden flex flex-col md:flex-row">
         <div className="flex-1 p-6 sm:p-8">
+          {instance.name !== "Type Club" && <p className="mb-4 text-center">{instance.name}</p>}
           <form onSubmit={handleSubmit} className="space-y-4">
             {error && <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950 text-red-600 text-sm">{error}</div>}
             <div>
@@ -69,9 +72,9 @@ export default function Login() {
                 <span className="text-xs sm:text-sm">{t('auth.rememberMe')}</span>
               </label>
 
-              <Link to="/forgot-password" className="text-xs sm:text-sm text-blue-600 hover:underline">
+              {instance.mail && <Link to="/forgot-password" className="text-xs sm:text-sm text-blue-600 hover:underline">
                 {t('auth.forgotPassword')}
-              </Link>
+              </Link>}
             </div>
 
             <button
@@ -83,7 +86,7 @@ export default function Login() {
             </button>
           </form>
 
-          <p className="text-center mt-6 text-sm text-gray-500">
+          {instance.registration_open && <p className="text-center mt-6 text-sm text-gray-500">
             {t('auth.noAccount')}{" "}
             <Link
               to={redirect && redirect !== "/" ? `/register?redirect=${encodeURIComponent(redirect)}` : "/register"}
@@ -91,7 +94,7 @@ export default function Login() {
             >
               {t('auth.register')}
             </Link>
-          </p>
+          </p>}
         </div>
 
         <QRCodeSection onApproved={() => navigate(redirect)} />

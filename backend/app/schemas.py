@@ -98,6 +98,8 @@ class UserResponse(BaseModel):
     nickname: str
     email: str
     email_verified: bool
+    can_participate: bool
+    instance_owner: bool = False
     role: str
     avatar_url: Optional[str] = None
     bio: Optional[str] = None

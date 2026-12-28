@@ -91,6 +91,8 @@ export interface User {
   nickname: string;
   email: string;
   email_verified: boolean;
+  can_participate?: boolean;
+  instance_owner?: boolean;
   role: string;
   avatar_url?: string | null;
   bio?: string | null;

@@ -11,6 +11,19 @@ class Base(DeclarativeBase):
     pass
 
 
+class Instance(Base):
+    __tablename__ = "typeclub_instance"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    name: Mapped[str] = mapped_column(String(80), default="Type Club")
+    owner_id: Mapped[Optional[int]] = mapped_column(ForeignKey("typeclub_users.id"))
+    private: Mapped[bool] = mapped_column(default=False)
+    registration_open: Mapped[bool] = mapped_column(default=True)
+    comments_open: Mapped[bool] = mapped_column(default=True)
+    api_keys_enabled: Mapped[bool] = mapped_column(default=True)
+    remote_images: Mapped[bool] = mapped_column(default=True)
+
+
 class User(Base):
     __tablename__ = "typeclub_users"
 
@@ -18,6 +31,13 @@ class User(Base):
     nickname: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    suspended: Mapped[bool] = mapped_column(default=False, server_default="false")
+    locally_approved: Mapped[bool] = mapped_column(default=False, server_default="false")
+
+    @property
+    def can_participate(self) -> bool:
+        return bool(self.email_verified or self.locally_approved)
+
     email_verified: Mapped[bool] = mapped_column(default=False)
     role: Mapped[str] = mapped_column(String(20), nullable=False, default="user", server_default="user")
     avatar_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
@@ -300,6 +320,7 @@ class QRSession(Base):
 
 
 class Project(Base):
+    board_columns: Mapped[list[dict]] = mapped_column(JSON, default=list, server_default="[]")
     __tablename__ = "typeclub_projects"
     deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
 
@@ -307,6 +328,7 @@ class Project(Base):
     owner_id: Mapped[int] = mapped_column(ForeignKey("typeclub_users.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(120))
     listed: Mapped[bool] = mapped_column(default=False)
+    reader_token: Mapped[Optional[str]] = mapped_column(String(32), unique=True, index=True)
     include_links: Mapped[bool] = mapped_column(default=False)
     folders: Mapped[list[str]] = mapped_column(JSON, default=list)
 
@@ -321,6 +343,7 @@ class ProjectLink(Base):
 
 class ProjectArticle(Base):
     __tablename__ = "typeclub_project_articles"
+    board_archived: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     board_stage: Mapped[str] = mapped_column(String(16), default="idea", server_default="idea")
     document_name: Mapped[Optional[str]] = mapped_column(String(255))
 

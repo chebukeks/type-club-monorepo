@@ -1,3 +1,4 @@
+import { useInstance } from "../context/InstanceContext"
 import { useEffect, useState } from "react"
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom"
 import { api, collaborationApi, type CollaborationInvitation } from "../api"
@@ -17,6 +18,7 @@ export default function JoinPage() {
   const navigate = useNavigate()
   const { user, loading: authLoading } = useAuth()
   const { language, t } = useLanguage()
+  const instance = useInstance()
   const [result, setResult] = useState<{ path: string; userId?: number; invitation: CollaborationInvitation | ProjectInvitation | null }>()
   const [actionError, setActionError] = useState(false)
   const [joining, setJoining] = useState(false)
@@ -92,14 +94,14 @@ export default function JoinPage() {
                 {"project_id" in invitation ? "@" + invitation.nickname + " · " + t(invitation.role === "editor" ? "role.editor" : "role.co_author") : t(invitation.role === "co_author" ? "join.coAuthor" : "join.advisor", { author: invitation.author_nickname })}
               </p>
             </div>
-            {user && !user.email_verified && (
+            {user && !(user.can_participate ?? user.email_verified) && (
               <p className="text-sm">
                 {t("join.verifyEmail")}{" "}
                 <Link to="/settings" className="text-blue-600 dark:text-blue-400 underline">{t("settings.title")}</Link>
               </p>
             )}
             <div className="flex flex-wrap gap-2">
-              {user?.email_verified && (
+              {(user?.can_participate ?? user?.email_verified) && (
                 invitation.already_joined ? (
                   <Link to={destination} className={actionClass}>{t(projectId || projectToken ? "project.open" : "join.openEditor")}</Link>
                 ) : (
@@ -108,11 +110,11 @@ export default function JoinPage() {
               )}
               {!user && (
                 <>
-                  <Link className={linkClass} to={register}>{t("join.register")}</Link>
+                  {instance.registration_open && <Link className={linkClass} to={register}>{t("join.register")}</Link>}
                   <Link className={linkClass} to={login}>{t("join.signIn")}</Link>
                 </>
               )}
-              {token && "authenticated_only" in invitation && !invitation.authenticated_only && !user?.email_verified && (
+              {token && "authenticated_only" in invitation && !invitation.authenticated_only && !(user?.can_participate ?? user?.email_verified) && (
                 <button className={actionClass} disabled={joining} onClick={() => void join(true)}>{t("join.asGuest")}</button>
               )}
               {joining && <span role="status" className="self-center text-sm">{t("join.joining")}</span>}

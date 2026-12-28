@@ -54,6 +54,7 @@ async def remove_project(pid: int, user=Depends(get_account_user), db: AsyncSess
     project = await access(db, pid, user, owner=True, lock=True)
     project.deleted_at = datetime.now(timezone.utc)
     project.listed = False
+    project.reader_token = None
     ids = select(ProjectArticle.article_id).where(ProjectArticle.project_id == pid)
     await db.execute(delete(CollaborationMember).where(
         CollaborationMember.source == "project", CollaborationMember.article_id.in_(ids)))

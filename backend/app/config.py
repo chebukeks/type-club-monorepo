@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     api_host: str = "0.0.0.0"
     api_port: int = 8000
 
+    setup_token: str = ""
+
     # SMTP
     smtp_host: str = ""
     smtp_port: int = 587

@@ -7,6 +7,7 @@ import { useAuth } from "./context/AuthContext";
 import Layout from "./components/Layout";
 import Landing from "./pages/Landing";
 import Home from "./pages/Home";
+import InstanceSettings from "./pages/Instance";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
 import Settings from "./pages/Settings";
@@ -23,9 +24,9 @@ import JoinPage from "./pages/JoinPage";
 import QrLogin from "./pages/QrLogin";
 
 function ProjectPage() {
-  const { id } = useParams()
+  const { token = "" } = useParams()
   const { t } = useLanguage()
-  return <PublicProject key={id} id={Number(id)} api={api} t={t} />
+  return <PublicProject key={token} token={token} api={api} t={t} />
 }
 
 function Protected({ children }: { children: React.ReactNode }) {
@@ -60,11 +61,12 @@ export default function App() {
         <Route path="/landing" element={<Landing />} />
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
+        <Route path="/settings/instance/manage" element={<Protected><InstanceSettings /></Protected>} />
         <Route path="/settings" element={<Protected><Settings /></Protected>} />
         <Route path="/projects/invite/:projectId" element={<JoinPage />} />
         <Route path="/projects/join/:projectToken" element={<JoinPage />} />
         <Route path="/projects" element={<Protected><MyProjects /></Protected>} />
-        <Route path="/projects/:id" element={<ProjectPage />} />
+        <Route path="/projects/:token" element={<ProjectPage />} />
         <Route path="/articles" element={<Articles />} />
         <Route path="/my-articles" element={<Protected><MyArticles /></Protected>} />
         <Route path="/editor" element={<Protected><Editor /></Protected>} />

@@ -1,0 +1,119 @@
+name: typeclub-private
+services:
+  init:
+    image: postgres:16-alpine
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for file in /database/password /backend/jwt /backend/setup /shared/service; do
+          if [ ! -s "$$file" ]; then
+            head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$$file.tmp"
+            test "$$(wc -c < "$$file.tmp")" -eq 64
+            chmod 444 "$$file.tmp"
+            mv "$$file.tmp" "$$file"
+          fi
+        done
+    volumes:
+      - database_keys:/database
+      - backend_keys:/backend
+      - shared_keys:/shared
+
+  postgres:
+    image: postgres:16-alpine
+    depends_on:
+      init: { condition: service_completed_successfully }
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: typeclub
+      POSTGRES_USER: typeclub
+      POSTGRES_PASSWORD_FILE: /database/password
+    volumes:
+      - database_keys:/database:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "typeclub"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  backend:
+    build: .
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        export DATABASE_URL="postgresql+asyncpg://typeclub:$$(cat /database/password)@postgres:5432/typeclub"
+        export JWT_SECRET_KEY="$$(cat /backend/jwt)"
+        export SETUP_TOKEN="$$(cat /backend/setup)"
+        export SERVICE_TOKEN="$$(cat /shared/service)"
+        test -n "$$SETUP_TOKEN"
+        exec uvicorn app.main:app --host 0.0.0.0 --port 8000
+    environment:
+      SITE_URL: ${TYPECLUB_URL:-http://localhost:8080}
+      FRONTEND_URL: ${TYPECLUB_URL:-http://localhost:8080}
+      CORS_ORIGINS: ${TYPECLUB_URL:-http://localhost:8080}
+      COLLAB_INTERNAL_URL: http://collab-server:8001
+      FORWARDED_ALLOW_IPS: "*"
+      FILE_SYNC_ENABLED: "true"
+      PROJECT_SYNC_ENABLED: "true"
+      PARTICIPANT_SYNC_ENABLED: "true"
+    volumes:
+      - database_keys:/database:ro
+      - backend_keys:/backend:ro
+      - shared_keys:/shared:ro
+      - uploads:/app/uploads
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+
+  collab-server:
+    build:
+      context: .
+      dockerfile: services/collab-server/Dockerfile
+    depends_on:
+      backend: { condition: service_healthy }
+    restart: unless-stopped
+    command: ["/bin/sh", "-ec", "export SERVICE_TOKEN=$$(cat /shared/service); exec node dist/index.cjs"]
+    environment:
+      PORT: 8001
+      BACKEND_URL: http://backend:8000
+    volumes:
+      - shared_keys:/shared:ro
+      - collabdata:/app/storage
+
+  web:
+    build:
+      context: .
+      dockerfile: selfhost/Dockerfile
+    depends_on:
+      backend: { condition: service_healthy }
+      collab-server: { condition: service_started }
+    restart: unless-stopped
+    ports:
+      - "${TYPECLUB_BIND:-127.0.0.1:8080}:80"
+
+  archive:
+    profiles: [maintenance]
+    image: postgres:16-alpine
+    network_mode: none
+    entrypoint: ["/bin/sh", "-ec"]
+    volumes:
+      - pgdata:/data/pgdata
+      - database_keys:/data/database_keys
+      - backend_keys:/data/backend_keys
+      - shared_keys:/data/shared_keys
+      - uploads:/data/uploads
+      - collabdata:/data/collabdata
+
+volumes:
+  database_keys:
+  backend_keys:
+  shared_keys:
+  pgdata:
+  uploads:
+  collabdata:

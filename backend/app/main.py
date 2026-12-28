@@ -1,8 +1,11 @@
 import logging
 import os
+from secrets import token_urlsafe
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
+from app.instance import InstanceUploads, existing_installation, initialize_instance
+from app.routers import instance
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from slowapi import _rate_limit_exceeded_handler
@@ -59,24 +62,27 @@ app.add_middleware(
     expose_headers=["X-Total-Count"],
 )
 
+app.include_router(instance.router)
+content_policy = [Depends(instance.content_access)]
+metadata_policy = [Depends(instance.public_metadata)]
 app.include_router(trash.router)
 app.include_router(file_sync.router)
 app.include_router(auth.router)
-app.include_router(projects.router)
-app.include_router(articles.router)
-app.include_router(users.router)
-app.include_router(comments.router)
-app.include_router(stats.router)
-app.include_router(og.router)
-app.include_router(og_image.router)
-app.include_router(sitemap.router)
-app.include_router(notifications.router)
-app.include_router(images.router)
+app.include_router(projects.router, dependencies=content_policy)
+app.include_router(articles.router, dependencies=content_policy)
+app.include_router(users.router, dependencies=content_policy)
+app.include_router(comments.router, dependencies=content_policy)
+app.include_router(stats.router, dependencies=content_policy)
+app.include_router(og.router, dependencies=metadata_policy)
+app.include_router(og_image.router, dependencies=metadata_policy)
+app.include_router(sitemap.router, dependencies=metadata_policy)
+app.include_router(notifications.router, dependencies=content_policy)
+app.include_router(images.router, dependencies=content_policy)
 app.include_router(api_keys.router)
 
 uploads_dir = settings.uploads_dir
 os.makedirs(uploads_dir, exist_ok=True)
-app.mount("/uploads", StaticFiles(directory=uploads_dir), name="uploads")
+app.mount("/uploads", InstanceUploads(directory=uploads_dir), name="uploads")
 
 downloads_dir = getattr(settings, 'downloads_dir', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'downloads'))
 os.makedirs(downloads_dir, exist_ok=True)
@@ -111,13 +117,34 @@ async def startup():
             raise RuntimeError("SERVICE_TOKEN is not production-safe. Generate with: openssl rand -hex 32")
 
     async with engine.begin() as conn:
+        await conn.execute(text("SELECT pg_advisory_xact_lock(748935172)"))
+        existing = await existing_installation(conn)
         await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(text("ALTER TABLE typeclub_users ADD COLUMN IF NOT EXISTS locally_approved BOOLEAN NOT NULL DEFAULT FALSE"))
+        await conn.execute(text("ALTER TABLE typeclub_users ADD COLUMN IF NOT EXISTS suspended BOOLEAN NOT NULL DEFAULT FALSE"))
+        await conn.execute(text("""ALTER TABLE typeclub_instance
+            ADD COLUMN IF NOT EXISTS comments_open BOOLEAN NOT NULL DEFAULT TRUE,
+            ADD COLUMN IF NOT EXISTS api_keys_enabled BOOLEAN,
+            ADD COLUMN IF NOT EXISTS remote_images BOOLEAN"""))
+        await conn.execute(text("UPDATE typeclub_instance SET api_keys_enabled = NOT private WHERE api_keys_enabled IS NULL"))
+        await conn.execute(text("ALTER TABLE typeclub_instance ALTER COLUMN api_keys_enabled SET NOT NULL"))
+        await conn.execute(text("UPDATE typeclub_instance SET remote_images = NOT private WHERE remote_images IS NULL"))
+        await conn.execute(text("ALTER TABLE typeclub_instance ALTER COLUMN remote_images SET NOT NULL"))
+        app.state.private = await initialize_instance(conn, existing)
         await conn.execute(text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS reply_to_id INTEGER REFERENCES comments(id) ON DELETE SET NULL"))
         await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_comments_reply_to_id ON comments(reply_to_id)"))
+        await conn.execute(text("ALTER TABLE typeclub_projects ADD COLUMN IF NOT EXISTS board_columns JSON NOT NULL DEFAULT '[]'"))
+        await conn.execute(text("ALTER TABLE typeclub_project_articles ADD COLUMN IF NOT EXISTS board_archived BOOLEAN NOT NULL DEFAULT FALSE"))
         await conn.execute(text("ALTER TABLE typeclub_project_articles ADD COLUMN IF NOT EXISTS board_stage VARCHAR(16) NOT NULL DEFAULT 'idea'"))
         await conn.execute(text("ALTER TABLE typeclub_project_articles ADD COLUMN IF NOT EXISTS document_name VARCHAR(255)"))
         await conn.execute(text("ALTER TABLE typeclub_projects ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ"))
         await conn.execute(text("ALTER TABLE typeclub_projects ADD COLUMN IF NOT EXISTS include_links BOOLEAN NOT NULL DEFAULT FALSE"))
+        await conn.execute(text("ALTER TABLE typeclub_projects ADD COLUMN IF NOT EXISTS reader_token VARCHAR(32)"))
+        await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_typeclub_projects_reader_token ON typeclub_projects(reader_token)"))
+        legacy = await conn.scalars(text("SELECT id FROM typeclub_projects WHERE listed AND deleted_at IS NULL AND reader_token IS NULL"))
+        links = [{"pid": pid, "token": token_urlsafe(24)} for pid in legacy]
+        if links:
+            await conn.execute(text("UPDATE typeclub_projects SET reader_token = :token WHERE id = :pid"), links)
         await conn.execute(text("ALTER TABLE typeclub_projects ADD COLUMN IF NOT EXISTS folders JSON NOT NULL DEFAULT '[]'"))
         await conn.execute(text("ALTER TABLE typeclub_project_members ADD COLUMN IF NOT EXISTS permissions JSON NOT NULL DEFAULT '[]'"))
         await conn.execute(text("ALTER TABLE typeclub_project_members ADD COLUMN IF NOT EXISTS invited_by VARCHAR(255)"))

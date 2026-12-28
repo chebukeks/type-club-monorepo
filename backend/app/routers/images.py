@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
+from app.instance import require_feature
 from app.models import User, Article, ArticleImage, CollaborationMember
 from app.routers.auth import get_current_user
 from app.schemas import ArticleImageResponse, UploadImageFromUrlRequest
@@ -223,7 +224,8 @@ async def upload_image(
     )
 
 
-@router.post("/articles/{article_id}/images/from-url", response_model=ArticleImageResponse)
+@router.post("/articles/{article_id}/images/from-url", response_model=ArticleImageResponse,
+             dependencies=[require_feature("remote_images")])
 async def upload_image_from_url(
     article_id: int,
     data: UploadImageFromUrlRequest,

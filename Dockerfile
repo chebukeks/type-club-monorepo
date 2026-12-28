@@ -6,7 +6,7 @@ COPY backend/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 # SECURITY: Run as non-root user
 RUN adduser --disabled-password --no-create-home --gecos "" appuser
-RUN mkdir -p /app/uploads && chown -R appuser:appuser /app/uploads
+RUN mkdir -p /app/uploads /app/downloads && chown -R appuser:appuser /app/uploads /app/downloads
 
 COPY --chown=appuser:appuser backend/ .
 USER appuser

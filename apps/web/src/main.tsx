@@ -4,8 +4,10 @@ import { AuthProvider } from "./context/AuthContext";
 import { ThemeProvider } from "./context/ThemeContext";
 import { LanguageProvider } from "./context/LanguageContext";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { InstanceProvider } from "./context/InstanceContext";
 import App from "./App";
 import "./index.css";
+import "./motion.css";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <ErrorBoundary>
@@ -13,7 +15,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
       <LanguageProvider>
         <ThemeProvider>
           <AuthProvider>
-            <App />
+            <InstanceProvider><App /></InstanceProvider>
           </AuthProvider>
         </ThemeProvider>
       </LanguageProvider>

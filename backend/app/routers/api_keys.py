@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
+from app.instance import require_feature
 from app.models import ApiKey, User
 from app.routers.auth import get_account_user, get_verified_user
 from app.schemas import ApiKeyCreatedResponse, ApiKeyCreateRequest, ApiKeyResponse
@@ -32,7 +33,7 @@ def _api_key_to_response(key: ApiKey) -> ApiKeyResponse:
     )
 
 
-@router.post("", response_model=ApiKeyCreatedResponse, status_code=status.HTTP_201_CREATED)
+@router.post("", dependencies=[require_feature("api_keys_enabled")], response_model=ApiKeyCreatedResponse, status_code=status.HTTP_201_CREATED)
 async def create_api_key(
     data: ApiKeyCreateRequest,
     current_user: User = Depends(get_key_owner),
