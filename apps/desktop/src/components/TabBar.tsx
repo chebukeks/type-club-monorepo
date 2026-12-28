@@ -4,6 +4,7 @@
  */
 import { useState, useRef, useLayoutEffect } from 'react'
 import { SyncIndicator } from './SyncIndicator'
+import { FolderKanban } from 'lucide-react'
 import { useEditor } from '../context/EditorContext'
 
 export function TabBar() {
@@ -96,7 +97,7 @@ export function TabBar() {
               borderLeftStyle: 'solid',
             }}
           >
-            {tab.articleId ? (
+            {tab.projectId ? <FolderKanban size={15} className="shrink-0 text-[var(--accent)]"/> : tab.articleId ? (
               <span
                 className={`inline-flex items-center justify-center flex-shrink-0 transition-colors ${
                   isActive
@@ -140,7 +141,7 @@ export function TabBar() {
                 <polyline points="14 2 14 8 20 8" />
               </svg>
             )}
-            {!tab.articleId && import.meta.env.VITE_FILE_SYNC === 'true' && <SyncIndicator path={tab.filePath} tab/>}
+            {!tab.projectId && !tab.articleId && import.meta.env.VITE_FILE_SYNC === 'true' && <SyncIndicator path={tab.filePath} tab/>}
             <span className="text-[13px] truncate">{tab.fileName}</span>
             {((!state.autosave && tab.isModified) || (tab.filePath === '__draft__' && tab.isModified)) && (
               <span className="w-2 h-2 rounded-full bg-[var(--accent)] flex-shrink-0" />

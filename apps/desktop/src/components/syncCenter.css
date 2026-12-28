@@ -152,6 +152,18 @@
 .tc-publish-sync input { accent-color: var(--accent); }
 .tc-project-row { display: flex; align-items: center; gap: 4px; padding-right: 4px; border-radius: 4px; font-size: 13px; }
 .tc-project-row:hover, .tc-project-row:focus-within { background: var(--bg-hover); }
+.tc-online-source [data-article-open] { touch-action: none; user-select: none; }
+.tc-online-source[data-dragging=true] { opacity: .45; }
+[data-online-tree] [data-drop=true] {
+  outline: 1px solid var(--accent); outline-offset: -1px; border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+}
+.tc-project-create small { color: var(--text-muted); line-height: 1.4; }
+.tc-folder-menu small { padding: 5px 15px; color: var(--text-muted); font-size: 11px; max-width: 230px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tc-folder-menu .menu-item { justify-content: flex-start; gap: 9px; }
+.tc-folder-menu .tc-folder-remove { color: var(--text-danger); }
+.tc-folder-menu svg { width: 15px; height: 15px; }
+.tc-folder-menu hr { margin: 4px 8px; border-color: var(--border-default); }
 .tc-project-row .tc-project-label {
   display: flex;
   align-items: center;
@@ -174,6 +186,28 @@
 .tc-project-create button:enabled:hover { background: var(--bg-hover); }
 
 .tc-project-sync-actions:not(:empty) { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.tc-project-tab { height: 100%; min-height: 0; overflow: hidden; }
+.tc-project-tab > .tc-project.tc-project-page:not(.tc-project-index) {
+  height: 100%; min-height: 0; border: 0; border-radius: 0;
+}
+.tc-project-tab .tc-board-bar { flex-wrap: wrap; }
+.tc-project-tab .desktop-board-actions { flex: 1 1 auto; flex-wrap: wrap; }
+.tc-project-tab .desktop-board-actions :is(select, input, button) { min-height: 36px; }
+.tc-project-tab .desktop-board-actions label.tc-search { flex: 1 1 180px; }
+.tc-project-tab .desktop-board-actions select { flex: 1 1 140px; max-width: 260px; }
+.tc-project-tab .tc-lanes { min-height: 260px; grid-auto-columns: minmax(min(212px, 90%), 1fr); }
+.tc-project-tab .tc-board-card { grid-template-columns: minmax(0, 1fr); }
+.tc-project-tab .desktop-card-actions { justify-content: flex-end; gap: 2px; }
+.tc-project-tab .desktop-card-actions button { color: var(--text-muted); }
+.tc-project-tab [data-pointer-drag=true],
+.tc-project-tab [data-pointer-drag=true] .tc-board-title { cursor: grab; user-select: none; touch-action: none; }
+.tc-project-tab [data-dragging=true] { opacity: .45; cursor: grabbing; }
+.tc-drag-preview {
+  position: fixed; top: 0; left: 0; z-index: 9999; pointer-events: none;
+  padding: 10px 14px; max-width: 260px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  color: var(--text-primary); background: var(--bg-elevated); border: 1px solid var(--accent);
+  box-shadow: 0 6px 24px #0003; border-radius: 10px; font-size: 13px;
+}
 .tc-project .tc-project-sync-actions button.menu-item { width: auto; margin: 0; white-space: normal; overflow-wrap: anywhere; }
 
 .tc-existing-article { font-size: 12px; color: var(--text-secondary); text-decoration: underline; text-underline-offset: 3px; }

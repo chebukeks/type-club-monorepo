@@ -8,6 +8,8 @@ import { EditorProvider, useEditor } from './context/EditorContext'
 import { ShortcutProvider } from './context/ShortcutContext'
 import { SyncProvider } from './components/SyncCenter'
 import { TitleBar } from './components/TitleBar'
+import { useAuth } from './context/AuthContext'
+import { useOnlineProjects } from './components/OnlineProjects'
 import { Sidebar } from './components/Sidebar'
 import { TabBar } from './components/TabBar'
 import { MarkdownEditor } from './components/MarkdownEditor'
@@ -19,6 +21,9 @@ const MAX_SIDEBAR_WIDTH = 500
 /** Внутренний компонент — макет приложения */
 function AppLayout() {
   const { state } = useEditor()
+  const { user } = useAuth()
+  const activeProject = state.tabs.find(tab => tab.id === state.activeTabId)?.projectId
+  const projects = useOnlineProjects(user && (state.sidebarMode === 'online' || state.tabs.some(tab => tab.projectId)) ? user.id : undefined)
   const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR_WIDTH)
   const isResizing = useRef(false)
   const startX = useRef(0)
@@ -88,7 +93,7 @@ function AppLayout() {
       {/* Основная область: сайдбар + ручка ресайза + редактор */}
       <div className="flex flex-1 overflow-hidden relative">
         {/* Левая панель — файловый проводник */}
-        {state.sidebarOpen && <Sidebar width={sidebarWidth} />}
+        {state.sidebarOpen && <Sidebar width={sidebarWidth} projects={projects} />}
 
         {/* Ручка ресайза */}
         {state.sidebarOpen && (
@@ -103,7 +108,8 @@ function AppLayout() {
         <div className="relative flex flex-col flex-1 overflow-hidden p-2 pt-0">
           {state.tabBarOpen && <TabBar />}
           <div className="editor-frame flex-1 overflow-hidden rounded-xl border border-[var(--border-default)] shadow-xs bg-[var(--bg-base)] flex flex-col relative isolate" style={{ backgroundClip: 'padding-box' }}>
-            <MarkdownEditor />
+            {!activeProject && <MarkdownEditor />}
+            {projects.workspaces}
           </div>
         </div>
       </div>

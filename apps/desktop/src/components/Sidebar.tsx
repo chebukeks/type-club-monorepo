@@ -6,7 +6,7 @@ import { SidebarRows } from './SidebarRows'
 import { folderOpen, sidebarRows } from '../utils/sidebarRows'
 import { memo, useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useEditor } from '../context/EditorContext'
-import { useOnlineProjects } from './OnlineProjects'
+import type { useOnlineProjects } from './OnlineProjects'
 import { useDesktopSync, SyncMenu, SyncDelete } from './SyncCenter'
 import { config } from '../config'
 import { useAuth } from '../context/AuthContext'
@@ -65,7 +65,7 @@ function getSidebarDropPath(data: DataTransfer): string | null {
   return data.getData(SIDEBAR_MOVE_TYPE) || getSidebarFileDropPath(data)
 }
 
-export function Sidebar({ width }: { width: number }) {
+export function Sidebar({ width, projects }: { width: number; projects: ReturnType<typeof useOnlineProjects> }) {
   const { user } = useAuth()
   const {
     state,
@@ -95,7 +95,6 @@ export function Sidebar({ width }: { width: number }) {
     reorderPinnedLocalPaths,
     pinOnlineArticle,
     unpinOnlineArticle,
-    reorderPinnedOnlineArticles,
     createOnlineArticle,
     t,
   } = useEditor()
@@ -178,7 +177,6 @@ export function Sidebar({ width }: { width: number }) {
   ), [state.fileTree, expandedFolders, state.showEmptyFolders, searchQuery])
 
   const controller = useDesktopSync()
-  const projects = useOnlineProjects(isOnline ? user?.id : undefined)
   const searching = isOnline && !!searchQuery.trim()
   const lookup = useArticleSearch(searching, searchQuery, user?.id)
   const visible = (article: ArticleListItem) => {
@@ -198,8 +196,9 @@ export function Sidebar({ width }: { width: number }) {
   }
   const filteredOnlineArticles = (searching ? lookup.results : state.onlineArticles).filter(visible)
   const renderArticle = (article: ArticleListItem) => (
+    <div key={article.id} className="tc-online-source"
+      onPointerDown={event => projects.pointerDown(event, article, () => setSearchQuery(''))}>
     <OnlineArticleItem
-      key={article.id}
       article={article}
       activeTabArticleId={activeTab?.articleId}
       activeToc={activeTab?.articleId === article.id ? state.activeToc : []}
@@ -211,6 +210,7 @@ export function Sidebar({ width }: { width: number }) {
       }}
       onRename={(title) => renameOnlineArticle(article.id, title)}
     />
+    </div>
   )
 
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null)
@@ -516,7 +516,7 @@ export function Sidebar({ width }: { width: number }) {
       </div>
 
       {/* Content */}
-      <div ref={viewport} className="min-h-0 flex-1 overflow-y-auto py-2"
+      <div ref={viewport} data-online-tree={isOnline || undefined} className="min-h-0 flex-1 overflow-y-auto py-2"
         data-sidebar-root={isOnline ? undefined : state.folderPath}
         onClick={(e) => { if (e.target === e.currentTarget) setActiveExplorerPath(null) }}
         onContextMenu={(e) => {
@@ -609,46 +609,9 @@ export function Sidebar({ width }: { width: number }) {
                       if (!article) return null
                       return (
                         <div
-                          key={`pinned-online-${article.id}`}
-                          draggable
-                          onDragStart={(e) => {
-                            e.stopPropagation()
-                            e.dataTransfer.setData('application/x-type-club-pinned-online', String(idx))
-                            e.dataTransfer.effectAllowed = 'move'
-                          }}
-                          onDragOver={(e) => {
-                            if (e.dataTransfer.types.includes('application/x-type-club-pinned-online')) {
-                              e.preventDefault()
-                              e.stopPropagation()
-                              e.dataTransfer.dropEffect = 'move'
-                            }
-                          }}
-                          onDrop={(e) => {
-                            if (e.dataTransfer.types.includes('application/x-type-club-pinned-online')) {
-                              e.preventDefault()
-                              e.stopPropagation()
-                              const fromIdx = Number(e.dataTransfer.getData('application/x-type-club-pinned-online'))
-                              if (!isNaN(fromIdx) && fromIdx !== idx) {
-                                const next = [...state.pinnedOnlineArticleIds]
-                                const [item] = next.splice(fromIdx, 1)
-                                next.splice(idx, 0, item)
-                                reorderPinnedOnlineArticles(next)
-                              }
-                            }
-                          }}
+                          key={article.id} data-pin={idx} data-drop={projects.target === 'pin:' + idx}
                         >
-                          <OnlineArticleItem
-                            article={article}
-                            activeTabArticleId={activeTab?.articleId}
-                            activeToc={activeTab?.articleId === article.id ? state.activeToc : []}
-                            onOpen={() => openOnlineArticle(article.id)}
-                            onContextMenu={(e) => {
-                              e.preventDefault()
-                              e.stopPropagation()
-                              setOnlineMenu({ x: e.clientX, y: e.clientY, article })
-                            }}
-                            onRename={(title) => renameOnlineArticle(article.id, title)}
-                          />
+                          {renderArticle(article)}
                         </div>
                       )
                     })}
@@ -1038,6 +1001,7 @@ export function Sidebar({ width }: { width: number }) {
       {/* Context menu — online articles */}
       {isOnline && onlineMenuMounted && (onlineMenu || savedOnlineMenu) && (() => {
         const menu = onlineMenu || savedOnlineMenu!
+        const createHere = projects.createBeside(menu.article.id)
         const link = controller?.sync.links.find(item => item.article === menu.article.id)
         const isAuthor = !menu.article.my_roles || menu.article.my_roles.includes('author')
         const isPinned = state.pinnedOnlineArticleIds.includes(menu.article.id)
@@ -1062,6 +1026,11 @@ export function Sidebar({ width }: { width: number }) {
             }}>
               {isPinned ? t('sidebar.unpin') : t('sidebar.pin')}
             </button>
+            {createHere && <button className="menu-item enabled" onClick={() => {
+              setSearchQuery('')
+              createHere()
+              setOnlineMenu(null)
+            }}>{t('sidebar.newArticleHere')}</button>}
             <button className="menu-item enabled" onClick={() => {
               startCreating('file')
               setOnlineMenu(null)
@@ -1245,6 +1214,7 @@ function OnlineArticleItem({ article, activeTabArticleId, activeToc, onOpen, onC
           </button>
         )}
         <button
+          data-article-open=""
           onContextMenu={onContextMenu}
           onClick={onOpen}
           className="flex-1 flex items-center gap-1.5 overflow-hidden"

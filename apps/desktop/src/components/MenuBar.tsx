@@ -114,6 +114,8 @@ export function MenuBar() {
 
   const activeTab = activeTabId ? tabs.find((t: Tab) => t.id === activeTabId) : null
 
+  const documentOpen = !!activeTab && !activeTab.projectId
+
   // Закрытие меню при клике вне
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -151,7 +153,7 @@ export function MenuBar() {
         },
         newFolder: () => { if (folderPath) startCreating('folder') },
         refresh: () => { if (activeTabId) refreshTab(activeTabId) },
-        rename: () => { if (activeTab) startRenaming(activeTab.filePath, 'file') },
+        rename: () => { if (activeTab && !activeTab.projectId) startRenaming(activeTab.filePath, 'file') },
         nextTab: () => switchTab(1),
         previousTab: () => switchTab(-1),
       })
@@ -360,14 +362,14 @@ export function MenuBar() {
             </AnimatedMenu>
           </div>
           {sep}
-          <button disabled={!activeTabId} className={itemCls(!!activeTabId)} onClick={activeTabId ? handleSave : undefined}>
+          <button disabled={!documentOpen} className={itemCls(documentOpen)} onClick={documentOpen ? handleSave : undefined}>
             <span>{t('menu.file.save')}</span><span className="text-[11px] text-[var(--text-dim)]">{formatBinding(getBinding(overrides, 'save'))}</span>
           </button>
-          <button disabled={!activeTabId} className={itemCls(!!activeTabId)} onClick={activeTabId ? handleSaveAs : undefined}>
+          <button disabled={!documentOpen} className={itemCls(documentOpen)} onClick={documentOpen ? handleSaveAs : undefined}>
             <span>{t('menu.file.saveAs')}</span><span className="text-[11px] text-[var(--text-dim)]">{formatBinding(getBinding(overrides, 'saveAs'))}</span>
           </button>
           {sep}
-          <button disabled={!activeTabId} className={itemCls(!!activeTabId)} onClick={activeTabId ? handleOpenExportModal : undefined}>
+          <button disabled={!documentOpen} className={itemCls(documentOpen)} onClick={documentOpen ? handleOpenExportModal : undefined}>
             <span>{t('menu.file.export')}</span>
           </button>
         </AnimatedMenu>
@@ -386,7 +388,7 @@ export function MenuBar() {
         <button onClick={() => toggleMenu('view')} className={menuBtnCls('view')} style={{ padding: '2px 12px' }}>{t('menu.view')}</button>
         <AnimatedMenu isOpen={openMenu === 'view'} className="absolute top-full left-0 mt-1 min-w-[240px] w-max py-1 bg-[var(--bg-elevated)] backdrop-blur-xl border border-[var(--border-strong)] rounded-xl shadow-2xl z-50">
           {/* Обновить */}
-          <button disabled={!activeTabId} className={itemCls(!!activeTabId)} onClick={activeTabId ? handleRefresh : undefined}>
+          <button disabled={!documentOpen} className={itemCls(documentOpen)} onClick={documentOpen ? handleRefresh : undefined}>
             <span>{t('menu.view.refresh')}</span><span className="text-[11px] text-[var(--text-dim)]">{formatBinding(getBinding(overrides, 'refresh'))}</span>
           </button>
           {/* Боковая панель */}

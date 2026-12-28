@@ -74,6 +74,16 @@ function applyLanguageToDOM(language: Locale) {
 // ============================================================
 function appReducer(state: AppState, action: AppAction): AppState {
   switch (action.type) {
+    case 'OPEN_PROJECT': {
+      const { projectId, name } = action.payload
+      const existing = state.tabs.find(tab => tab.projectId === projectId)
+      if (existing) return { ...state, activeTabId: existing.id }
+      const tab: Tab = {
+        id: crypto.randomUUID(), projectId, fileName: name, filePath: `__online__/projects/${projectId}`,
+        content: '', isModified: false, scrollTop: 0,
+      }
+      return { ...state, tabs: [...state.tabs, tab], activeTabId: tab.id }
+    }
     case 'OPEN_FILE': {
       const { filePath, fileName, content, articleId } = action.payload
       const sep = filePath.includes('/') ? '/' : '\\'
@@ -122,7 +132,7 @@ function appReducer(state: AppState, action: AppAction): AppState {
     case 'SET_ACTIVE_TAB': {
       const targetTab = state.tabs.find(t => t.id === action.payload.tabId)
       let dirPath = state.activeExplorerPath
-      if (targetTab) {
+      if (targetTab && !targetTab.projectId) {
         const sep = targetTab.filePath.includes('/') ? '/' : '\\'
         dirPath = targetTab.filePath.substring(0, targetTab.filePath.lastIndexOf(sep))
       }
@@ -133,7 +143,7 @@ function appReducer(state: AppState, action: AppAction): AppState {
       return {
         ...state,
         tabs: state.tabs.map((t) =>
-          t.id === tabId ? { ...t, content, isModified: !t.articleId && content !== t.diskContent } : t
+          t.id === tabId && !t.projectId ? { ...t, content, isModified: !t.articleId && content !== t.diskContent } : t
         ),
       }
     }
@@ -786,6 +796,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
   const saveTabAs = useCallback(async (tabId: string | null) => {
     const current = flushEditor()
     const activeTab = current.tabs.find((t) => t.id === (tabId ?? current.activeTabId))
+    if (activeTab?.projectId) return false
     const contentToSave = activeTab?.content || ''
     try {
       if (activeTab?.articleId && !(await articlesApi.get(activeTab.articleId)).can_download) {
@@ -865,6 +876,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
   const saveCurrentTab = useCallback(async (automatic: boolean) => {
     const current = flushEditor()
     const activeTab = current.tabs.find((t) => t.id === current.activeTabId)
+    if (activeTab?.projectId) return
     if (!activeTab || activeTab.filePath === '__draft__') {
       if (!automatic) await saveActiveFileAs()
       return

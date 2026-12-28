@@ -137,6 +137,7 @@ export type FocusMode = 'none' | 'paragraph' | 'sentence' | 'lines';
 
 /** Вкладка открытого файла в редакторе */
 export interface Tab {
+  projectId?: number;
   edition?: import('@type-club/editor').PublicationInfo
   id: string;
   filePath: string;
@@ -240,6 +241,7 @@ export interface AppState {
 
 /** Действия для редьюсера состояния */
 export type AppAction =
+  | { type: 'OPEN_PROJECT'; payload: { projectId: number; name: string } }
   | { type: 'OPEN_FILE'; payload: { filePath: string; fileName: string; content: string; articleId?: number; edition?: import('@type-club/editor').PublicationInfo } }
   | { type: 'SET_PUBLICATION'; payload: { articleId: number; title: string; edition: import('@type-club/editor').PublicationInfo } }
   | { type: 'CLOSE_TAB'; payload: { tabId: string } }
