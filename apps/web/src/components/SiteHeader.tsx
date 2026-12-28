@@ -1,4 +1,5 @@
 import { Link, useNavigate, useLocation } from "react-router-dom";
+import { useInstance } from "../context/InstanceContext"
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { PenTool, BookOpen, User, LogOut, LogIn, Menu, X, Download } from "lucide-react";
@@ -17,10 +18,11 @@ export default function SiteHeader({ onLogoClick }: SiteHeaderProps) {
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
 
+  const instance = useInstance()
   const home = location.pathname === "/" || location.pathname === "/home";
   const navLinks = [
     { to: "/articles", label: t('nav.articles'), icon: BookOpen },
-    { to: "/download", label: t('nav.download'), icon: Download },
+    ...(!instance.private ? [{ to: "/download", label: t('nav.download'), icon: Download }] : []),
   ];
 
   if (user) {
@@ -30,7 +32,7 @@ export default function SiteHeader({ onLogoClick }: SiteHeaderProps) {
   const LogoContent = (
     <span className="flex items-center gap-2 text-xl font-bold tracking-tight">
       <img src="/icons/icon_48x48.png" alt="Type Club" className="h-8 w-8" />
-      <span className="hidden min-[380px]:inline">Type Club</span>
+      <span className="hidden min-[480px]:inline-block max-w-36 truncate">{instance.name}</span>
     </span>
   );
 

@@ -139,6 +139,65 @@ class Projects(unittest.IsolatedAsyncioTestCase):
             await p.move_card(pid, 1, change, db, self.owner)
         self.assertEqual(stale.exception.status_code, 409)
 
+    async def test_columns_and_archive_keep_article_and_reject_stale_changes(self):
+        pid, db, owner = self.pid, self.db, self.owner
+        await p.place(pid, 3, p.Placement(), db, owner)
+        key = (await p.add_column(pid, p.ColumnName(name="Next"), db, owner))["id"]
+        with self.assertRaises(HTTPException):
+            await p.add_column(pid, p.ColumnName(name=" next "), db, owner)
+        await p.move_card(pid, 3, p.StageChange(expected="idea", stage=key), db, owner)
+        rename = p.RenameColumn(name="Later", expected="Next")
+        await p.rename_column(pid, key, rename, db, owner)
+        with self.assertRaises(HTTPException):
+            await p.rename_column(pid, key, rename, db, owner)
+        await p.archive_card(pid, 3, p.ArchiveChange(expected=key, archived=True), db, owner)
+        with self.assertRaises(HTTPException):
+            await p.move_card(pid, 3, p.StageChange(expected=key, stage="review"), db, owner)
+        with self.assertRaises(HTTPException):
+            await p.remove_column(pid, key, p.RemoveColumn(expected="Later"), db, owner)
+        await p.remove_column(pid, key, p.RemoveColumn(expected="Later", destination="ready"), db, owner)
+        card = (await p.detail(pid, db, owner))["articles"][0]
+        self.assertTrue(card["board_archived"])
+        self.assertEqual(card["board_stage"], "ready")
+        public = (await p.contents(db, pid, public=True))[0]
+        self.assertEqual(public["id"], 3)
+        self.assertNotIn("board_archived", public)
+        await p.archive_card(pid, 3, p.ArchiveChange(expected="ready", archived=False), db, owner)
+        for stage in ("idea", "writing", "review"):
+            await p.remove_column(pid, stage, p.RemoveColumn(expected=None), db, owner)
+        with self.assertRaises(HTTPException):
+            await p.remove_column(pid, "ready", p.RemoveColumn(expected=None), db, owner)
+        await p.place(pid, 1, p.Placement(), db, owner)
+        await p.draft(pid, p.Draft(title="New"), db, owner)
+        cards = (await p.detail(pid, db, owner))["articles"]
+        self.assertEqual(len(cards), 3)
+        self.assertTrue(all(c["board_stage"] == "ready" and not c["board_archived"] for c in cards))
+
+    async def test_board_controls_are_independent(self):
+        pid, db, owner, member = self.pid, self.db, self.owner, self.member
+        await p.place(pid, 1, p.Placement(), db, owner)
+        await p.invite(pid, p.Invitation(nickname="member", role="editor"), db, owner)
+        await p.accept(pid, db, member)
+        self.assertNotIn("board_columns", await p.detail(pid, db, member))
+        async def grant(*permissions):
+            await p.update_member(pid, member.id, p.Membership(role="editor", permissions=set(permissions)), db, owner)
+        with self.assertRaises(HTTPException):
+            await grant("board_archive")
+        await grant("board_read", "board_archive", "board_add_column")
+        await p.archive_card(pid, 1, p.ArchiveChange(expected="idea", archived=True), db, member)
+        key = (await p.add_column(pid, p.ColumnName(name="Later"), db, member))["id"]
+        with self.assertRaises(HTTPException):
+            await p.archive_card(pid, 1, p.ArchiveChange(expected="idea", archived=False), db, member)
+        with self.assertRaises(HTTPException):
+            await p.rename_column(pid, key, p.RenameColumn(expected="Later", name="Next"), db, member)
+        with self.assertRaises(HTTPException):
+            await p.remove_column(pid, key, p.RemoveColumn(expected="Later"), db, member)
+        await grant("board_read", "board_restore", "board_delete_column")
+        await p.archive_card(pid, 1, p.ArchiveChange(expected="idea", archived=False), db, member)
+        await p.remove_column(pid, key, p.RemoveColumn(expected="Later"), db, member)
+        with self.assertRaises(HTTPException):
+            await p.remove_column(pid, "idea", p.RemoveColumn(expected=None, destination="ready"), db, member)
+
     async def test_project_key_scopes_and_invite_privacy(self):
         from types import SimpleNamespace
         from fastapi import FastAPI
@@ -284,6 +343,27 @@ class Projects(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(invite.sender_id, owner.id)
         self.assertEqual(_to_response(notifications[1]).link, f"/my-articles?chat={pid}&message={mid + 1}")
 
+    async def test_sidebar_placement_and_folder_permissions(self):
+        db, pid, owner, member = self.db, self.pid, self.owner, self.member
+        self.assertIn("manage_folders", (await p.projects(db, owner, tree=True))[0]["permissions"])
+        await p.invite(pid, p.Invitation(nickname="member", role="editor"), db, owner)
+        self.assertNotIn("permissions", (await p.projects(db, member, tree=True))[0])
+        await p.accept(pid, db, member)
+        await p.update_member(pid, member.id, p.Membership(role="editor", permissions=["create_articles"]), db, owner)
+        await p.create_folder(pid, p.Placement(folder="A/B"), db, owner)
+        await p.place(pid, 1, p.Placement(folder="A"), db, owner)
+        aid = (await p.draft(pid, p.Draft(title="Note", folder="A/B"), db, member))["id"]
+        row = (await p.projects(db, member, tree=True))[0]
+        self.assertEqual(row["permissions"], ["create_articles"])
+        self.assertEqual(next(a["folder"] for a in row["articles"] if a["id"] == aid), "A/B")
+        with self.assertRaises(HTTPException):
+            await p.place(pid, aid, p.Placement(folder="A"), db, member)
+        await p.place(pid, aid, p.Placement(folder="A"), db, owner)
+        await p.change_folder(pid, p.Folder(path="A", name="Docs"), db, owner)
+        self.assertEqual({a["folder"] for a in await p.contents(db, pid)}, {"Docs"})
+        await p.change_folder(pid, p.Folder(path="Docs"), db, owner)
+        self.assertEqual({a["folder"] for a in await p.contents(db, pid)}, {""})
+
     async def test_access_and_visibility(self):
         db, pid, owner, member = self.db, self.pid, self.owner, self.member
         await p.place(pid, 1, p.Placement(folder="World / Cities"), db, owner)
@@ -292,7 +372,7 @@ class Projects(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(HTTPException):
             await p.detail(pid, db, member)
         with self.assertRaises(HTTPException):
-            await p.public_project(pid, db)
+            await p.public_project(str(pid), db)
         await p.accept(pid, db, member)
         await p.place(pid, 2, p.Placement(), db, owner)
         await p.place(pid, 3, p.Placement(), db, owner)
@@ -301,7 +381,25 @@ class Projects(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(HTTPException):
             await p.visibility(pid, True, db, member)
         await p.visibility(pid, True, db, owner)
-        self.assertEqual([a["id"] for a in (await p.public_project(pid, db))["articles"]], [3])
+        token = (await p.detail(pid, db, owner))["reader_token"]
+        self.assertRegex(token, r"^[A-Za-z0-9_-]{32}$")
+        self.assertEqual([a["id"] for a in (await p.public_project(token, db))["articles"]], [3])
+        with self.assertRaises(HTTPException):
+            await p.public_project(str(pid), db)
+        with self.assertRaises(HTTPException):
+            await p.rotate_reader_link(pid, db, member)
+        await p.visibility(pid, True, db, owner, include_links=True)
+        self.assertEqual(sorted(a["id"] for a in (await p.public_project(token, db))["articles"]), [2, 3])
+        new = (await p.rotate_reader_link(pid, db, owner))["reader_token"]
+        self.assertNotEqual(token, new)
+        with self.assertRaises(HTTPException):
+            await p.public_project(token, db)
+        self.assertEqual((await p.public_project(new, db))["name"], "Wiki")
+        await p.visibility(pid, False, db, owner)
+        with self.assertRaises(HTTPException):
+            await p.public_project(new, db)
+        await p.visibility(pid, True, db, owner)
+        self.assertNotEqual((await p.detail(pid, db, owner))["reader_token"], new)
         await p.send(pid, p.Message(body="hello"), db, member)
         self.assertEqual((await p.messages(pid, db, owner))[0]["body"], "hello")
         await p.remove(pid, 2, db, owner)

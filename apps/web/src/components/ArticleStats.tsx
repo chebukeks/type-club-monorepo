@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import { statsApi } from "../api";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
-import { Heart, Eye, Link, Download } from "lucide-react";
+import { Check, Heart, Eye, Link, Download } from "lucide-react";
 
 interface Props {
   articleId: number;
@@ -84,13 +84,15 @@ export default function ArticleStats({ articleId, initialViews, initialLikes, in
           </span>
           <button
             onClick={handleLike}
+            aria-pressed={liked}
+            aria-label={t('readArticle.like')}
             disabled={!user || likePending}
             title={user ? (liked ? t('readArticle.unlike') : t('readArticle.like')) : t('readArticle.signInToLike')}
-            className={`flex items-center gap-1.5 transition-colors ${
+            className={`tc-like flex items-center gap-1.5 transition-colors ${
               liked ? "text-red-500" : "text-gray-500"
             } ${user ? "hover:text-red-500 cursor-pointer" : "cursor-default"}`}
           >
-            <Heart size={16} fill={liked ? "currentColor" : "none"} />
+            <Heart size={16} fill={liked ? "currentColor" : "transparent"} />
             {likes}
           </button>
           <button
@@ -98,8 +100,11 @@ export default function ArticleStats({ articleId, initialViews, initialLikes, in
             className={linkActionClass}
             title={t('readArticle.copyLink')}
           >
-            <Link size={16} />
-            {copied ? t('readArticle.copied') : t('readArticle.copyLink')}
+            {copied ? <Check size={16} className="animate-in zoom-in-75 text-green-600 dark:text-green-400" /> : <Link size={16} />}
+            <span className="grid" aria-live="polite">
+              <span className={`col-start-1 row-start-1 ${copied ? "invisible" : ""}`}>{t('readArticle.copyLink')}</span>
+              <span className={`col-start-1 row-start-1 ${copied ? "" : "invisible"}`}>{t('readArticle.copied')}</span>
+            </span>
           </button>
           {onDownload && (
             <button type="button" onClick={onDownload} className={linkActionClass} title={t('publish.downloadArticle')}>

@@ -1,0 +1,97 @@
+/* Keep press feedback independent of transforms used for positioning. */
+:root {
+  --tc-ease: cubic-bezier(.2, .75, .25, 1);
+  --tc-quick: 140ms;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(button, a.btn, a.rounded-lg, a.rounded-xl):where(:not(.ProseMirror *, .transition-all, .transition-transform, .transition-none)) {
+    transition-property: color, background-color, border-color, box-shadow, opacity, scale;
+    transition-duration: var(--tc-quick);
+    transition-timing-function: var(--tc-ease);
+  }
+
+  :is(button:enabled, a.btn, a.rounded-lg, a.rounded-xl):active:not(
+    [aria-disabled="true"], [draggable="true"], .ProseMirror *, .tc-row, .w-full, .transition-none
+  ) {
+    scale: .98;
+    transition-duration: 65ms;
+  }
+
+  button:enabled:active:is(.p-1, .p-1\.5, .p-2, .p-3\.5, .tc-lane-title button):has(> svg:only-child):not(.ProseMirror *, [aria-disabled="true"]) {
+    scale: .95;
+  }
+
+  .article-card {
+    transition: border-color var(--tc-quick), box-shadow var(--tc-quick), translate var(--tc-quick) var(--tc-ease);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    article.article-card:hover:not(.tc-card-wrap *) {
+      translate: 0 -2px;
+      box-shadow: 0 4px 14px rgb(0 0 0 / 8%);
+    }
+
+    article.article-card:has(a:active):not(.tc-card-wrap *) {
+      translate: 0 0;
+      transition-duration: 65ms;
+    }
+  }
+
+  .tc-lanes section {
+    transition: border-color 100ms, background-color 100ms;
+  }
+
+  .tc-roster button[aria-expanded] > svg:last-child {
+    transition: transform var(--tc-quick) var(--tc-ease);
+  }
+
+  .tc-member, .tc-row-actions {
+    --tc-offset: -3px;
+    --tc-scale: 1;
+    animation: tc-reveal var(--tc-quick) var(--tc-ease);
+  }
+
+  .tc-like svg {
+    transition: scale 180ms var(--tc-ease), fill var(--tc-quick);
+  }
+
+  .tc-like[aria-pressed="true"] svg { scale: 1.12; }
+
+  /* Use the same short entrance for popovers, sheets and native dialogs.
+     Reset the offsets for nested panels inside a fading backdrop. */
+  .animate-in, .animate-out, dialog[open], dialog[open]::backdrop {
+    --tc-offset: 0px;
+    --tc-scale: 1;
+    animation: tc-reveal var(--tc-quick) var(--tc-ease);
+  }
+
+  .animate-in.zoom-in-95, .animate-out.zoom-out-95, dialog[open] { --tc-scale: .98; }
+  .animate-in.zoom-in-75 { --tc-scale: .85; }
+  .animate-in.slide-in-from-top-2 { --tc-offset: -5px; }
+  .animate-in.slide-in-from-bottom-2 { --tc-offset: 6px; }
+  .animate-in.slide-in-from-bottom-3, .animate-out.slide-out-to-bottom-3 { --tc-offset: 10px; }
+  .animate-out {
+    animation-direction: reverse;
+    animation-fill-mode: both;
+    animation-timing-function: ease-out;
+    pointer-events: none;
+  }
+}
+
+@keyframes tc-reveal {
+  from {
+    opacity: 0;
+    translate: 0 var(--tc-offset);
+    scale: var(--tc-scale);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(button, a, input, select, textarea, .transition, .transition-all, .transition-transform, .transition-opacity) {
+    transition-duration: 0s !important;
+  }
+
+  /* The contents panel stays mounted briefly while closing. */
+  .animate-out { visibility: hidden; }
+}

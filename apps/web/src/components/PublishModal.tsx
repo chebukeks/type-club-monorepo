@@ -125,7 +125,7 @@ export default function PublishModal({
             <div className="mb-6">
               <label htmlFor="publication-slug" className="block text-sm font-medium mb-1">{t('publish.slug')}</label>
               <div className="flex flex-col sm:flex-row sm:items-center gap-1 text-sm text-gray-600 dark:text-gray-300">
-                <span className="sm:max-w-1/2">type-club.ru/{username}/</span>
+                <span className="sm:max-w-1/2">{window.location.host}/{username}/</span>
                 <input
                   id="publication-slug"
                   type="text"

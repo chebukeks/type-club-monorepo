@@ -168,9 +168,9 @@ export default function EditorHeader({
       {/* Mobile: floating toggle button when header is collapsed */}
       <button
         type="button"
-        className={`sm:hidden fixed top-2 right-3 z-30 p-1.5 rounded-lg bg-white/90 dark:bg-gray-900/90 backdrop-blur-md shadow-md border border-gray-200/80 dark:border-gray-800/80 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 active:scale-90 transition-all duration-250 ease-out flex items-center justify-center cursor-pointer ${
+        className={`sm:hidden fixed top-2 right-3 z-30 p-1.5 rounded-lg bg-white/90 dark:bg-gray-900/90 backdrop-blur-md shadow-md border border-gray-200/80 dark:border-gray-800/80 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-all duration-150 ease-out flex items-center justify-center cursor-pointer ${
           menuOpen
-            ? "opacity-0 scale-75 rotate-90 pointer-events-none"
+            ? "opacity-0 scale-95 rotate-12 pointer-events-none"
             : "opacity-100 scale-100 rotate-0 pointer-events-auto"
         }`}
         onClick={() => setMenuOpen(true)}
@@ -184,7 +184,7 @@ export default function EditorHeader({
 
       {/* Mobile: backdrop overlay when header is expanded */}
       <div
-        className={`sm:hidden fixed inset-0 z-40 bg-black/25 dark:bg-black/50 backdrop-blur-[2px] transition-opacity duration-250 ease-out ${
+        className={`sm:hidden fixed inset-0 z-40 bg-black/25 dark:bg-black/50 backdrop-blur-[2px] transition-opacity duration-150 ease-out ${
           menuOpen
             ? "opacity-100 pointer-events-auto"
             : "opacity-0 pointer-events-none"
@@ -205,7 +205,7 @@ export default function EditorHeader({
         }}
         className={`bg-white/95 dark:bg-gray-950/95 backdrop-blur-xl border-b border-gray-200/90 dark:border-gray-800/90
           fixed top-0 inset-x-0 z-50 rounded-b-2xl shadow-2xl
-          transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]
+          transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]
           sm:relative sm:top-auto sm:inset-x-auto sm:z-auto sm:shrink-0 sm:rounded-none sm:shadow-none sm:translate-y-0 sm:opacity-100 sm:pointer-events-auto sm:transition-none sm:bg-white dark:sm:bg-gray-950
           ${
             menuOpen
@@ -263,14 +263,14 @@ export default function EditorHeader({
           {/* Mobile: close button when expanded */}
           <button
             type="button"
-            className="sm:hidden p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-600 dark:text-gray-300 active:scale-90 transition-all duration-150 shrink-0 cursor-pointer"
+            className="sm:hidden p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-600 dark:text-gray-300 transition-all duration-150 shrink-0 cursor-pointer"
             onClick={() => setMenuOpen(false)}
             aria-label={t('editor.closeMenu')}
           >
             <X
               size={20}
-              className={`transition-transform duration-300 ease-out ${
-                menuOpen ? "rotate-0 scale-100" : "-rotate-90 scale-75"
+              className={`transition-transform duration-200 ease-out ${
+                menuOpen ? "rotate-0 scale-100" : "-rotate-12 scale-95"
               }`}
             />
           </button>

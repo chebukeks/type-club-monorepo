@@ -125,7 +125,7 @@ export default function ReadArticle() {
   const canEdit = userRole === "author" || userRole === "co_author";
   const canSuggest = userRole === "author" || userRole === "co_author" || userRole === "editor";
   const checkboxMode = article.publication?.checkbox_mode ?? "disabled";
-  const canSaveTasks = checkboxMode === "document" && !!user?.email_verified;
+  const canSaveTasks = checkboxMode === "document" && !!(user?.can_participate ?? user?.email_verified);
 
   const handleDownload = async () => {
     setDownloadError("");

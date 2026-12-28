@@ -1,3 +1,4 @@
+import { useInstance } from "../context/InstanceContext"
 import React, { useState, useRef } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ChevronLeft, User, Bot, Camera, Shield, CheckCircle2, AlertCircle, ExternalLink, KeyRound, Monitor } from "lucide-react";
@@ -25,6 +26,7 @@ function passError(p: string, t: (k: any) => string): string | null {
 export default function Settings() {
   const { user, refresh } = useAuth();
   const { t } = useLanguage();
+  const instance = useInstance()
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const currentTab = searchParams.get("tab") || "profile";
@@ -133,6 +135,9 @@ export default function Settings() {
               {t('settings.subtitle')}
             </p>
           </div>
+          {user.instance_owner && <Link className="text-sm text-blue-600 dark:text-blue-400" to="/settings/instance/manage">
+            {t("instance.manage")}
+          </Link>}
           <Link
             to={`/${user.nickname}?view=public`}
             className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-600 dark:text-gray-300 hover:text-blue-600 dark:hover:text-blue-400 transition-colors self-start sm:self-auto py-1.5 px-3 rounded-lg border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 hover:border-gray-300 dark:hover:border-gray-700"
@@ -185,7 +190,12 @@ export default function Settings() {
 
       {/* Tab Contents */}
       {currentTab === "mcp" ? (
-        <ApiKeySettings />
+        <div>
+          {!instance.api_keys_enabled && <p className="mb-5 text-sm">
+            {t("instance.disabledKeys")}
+          </p>}
+          <ApiKeySettings />
+        </div>
       ) : currentTab === "devices" ? (
         <DeviceSettings />
       ) : (
@@ -266,7 +276,7 @@ export default function Settings() {
                       </span>
                     )}
                   </div>
-                  {!user.email_verified && (
+                  {instance.mail && !user.email_verified && (
                     <button
                       type="button"
                       onClick={handleResend}

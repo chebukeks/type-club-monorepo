@@ -52,7 +52,7 @@ Existing client configurations and article scopes remain valid. Create a key wit
 | `delete_comment` | `articles:delete` | Delete a comment |
 | `list_projects`, `get_project` | `projects:read` | Projects, pending invitations, members and materials |
 | `get_project` with stages | `projects:read` + `board:read` | Read each article's `board_stage` when the member can view the board |
-| `move_project_card` | Same + `board:move` | Requires permission to move cards. Pass current `expected` and target `stage` (idea, writing, review, ready). Refresh after a conflict. Does not publish. |
+| `move_project_card` | Same + `board:move` | Requires permission to move cards. Pass current `expected` and target `stage` from `board_columns[].id`. Archived cards must be restored in the app first. Refresh after a conflict. Does not publish. |
 | `create_project`, `create_project_folder` | `projects:write` | Create projects and folders |
 | `create_project_draft`, `place_project_article` | `projects:write` + `articles:manage` | Share a draft or existing article with the team, or move an article |
 | `invite_project_member` | `projects:invite` | Invite by nickname |

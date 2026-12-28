@@ -1,3 +1,4 @@
+import { scrollBehavior } from "../motion";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useDebounce } from "./useDebounce";
@@ -37,7 +38,7 @@ export function useListQuery() {
       else next.delete("page");
       return next;
     });
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo({ top: 0, behavior: scrollBehavior() });
   };
 
   const setParam = (key: string, value: string | null) => {

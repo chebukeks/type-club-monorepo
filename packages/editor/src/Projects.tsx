@@ -1,9 +1,10 @@
+import { ProjectBoard } from './ProjectBoard'
 import { askConfirmation } from './actionDialog'
 import { useState, useLayoutEffect, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import type { TranslationKey } from './i18n'
 import {
-  Ellipsis, ArrowLeft, ChevronRight, FolderPlus, Settings2, Pencil, Copy, FilePlus, Files, FileText, Folder, FolderInput, Folders, Globe, Trash2,
+  Check, Ellipsis, FolderKanban, ArrowLeft, ChevronRight, FolderPlus, Settings2, Pencil, Copy, FilePlus, Files, FileText, Folder, FolderInput, Folders, Globe, Trash2,
   Link2, Lock, MessageCircle, Plus, RefreshCw, Reply as ReplyIcon, Search, Send, Upload, User, UserPlus, Users, X,
 } from 'lucide-react'
 import { PublicationReview } from './PublicationReview'
@@ -23,14 +24,23 @@ type Api = {
 type Props = { api: Api; t: T }
 type Role = 'editor' | 'co_author'
 type Project = { id: number; name: string; nickname: string; owner: boolean; accepted: boolean; role: Role }
-export type BoardStage = 'idea' | 'writing' | 'review' | 'ready'
+export type BoardStage = string
+export type BoardColumn = { id: BoardStage; name: string | null }
+type ColumnAction = (name: string) => Promise<boolean>
 type Article = { id: number; author_id: number; title: string; slug: string; nickname: string; folder: string; access_state: string
-  my_role?: Role | 'author'; updated_at?: string; cover_url?: string; board_stage?: BoardStage }
-const permissions = ['create_articles', 'create_folders', 'manage_articles', 'manage_folders', 'invite', 'manage_members', 'board_read', 'board_move'] as const
-type Permission = typeof permissions[number]
+  reader_title?: string; my_role?: Role | 'author'; updated_at?: string; cover_url?: string; board_stage?: BoardStage; board_archived?: boolean }
+const permissionGroups = [
+  ['articles', ['create_articles', 'create_folders', 'manage_articles', 'manage_folders']],
+  ['people', ['invite', 'manage_members']],
+  ['board', ['board_read', 'board_move', 'board_archive', 'board_restore',
+    'board_add_column', 'board_rename_column', 'board_delete_column']],
+] as const
+type Permission = typeof permissionGroups[number][1][number]
 type Member = { user_id: number; nickname: string; role: Role; accepted: boolean; permissions: Permission[] }
 type Detail = {
+  reader_token?: string
   name: string; listed: boolean; include_links: boolean; articles: Article[]; members: Member[]
+  board_columns?: BoardColumn[]
   folders: string[]; permissions: Permission[]; links: Partial<Record<Role, string>>
 }
 type Message = { reply_to?: Reply; id: number; nickname: string; body: string; sent_at: string }
@@ -44,7 +54,28 @@ export type ProjectMaterialsProps = {
   initialQuery?: string; articles: Article[]; t: T; open?: (id: number, query: string, suggest?: boolean) => void; move?: (a: Article) => void; remove?: (a: Article) => void
   paths?: string[]; createFolder?: () => void; editFolder?: (path: string) => void; edit?: (a: Article) => void
   folder?: string; navigate?: (path: string) => void; add?: () => void
+  columns?: BoardColumn[]
+  addColumn?: ColumnAction
+  renameColumn?: (column: BoardColumn, name: string) => Promise<boolean>
+  deleteColumn?: (column: BoardColumn, destination?: string) => Promise<boolean>
+  archiveCard?: (a: Article) => void
+  restoreCard?: (a: Article) => void
   board?: boolean; moveCard?: (a: Article, stage: BoardStage) => void
+}
+
+function DefaultMaterials(props: ProjectMaterialsProps) {
+  const [board, setBoard] = useState(false)
+  const [query, search] = useState(props.initialQuery ?? '')
+  if (!props.board) return <Tree {...props}/>
+  return <>
+    <div className="tc-board-switch">
+      <button aria-pressed={!board} onClick={() => setBoard(false)}><Folders/>{props.t('project.explorer')}</button>
+      <button aria-pressed={board} onClick={() => setBoard(true)}><Files/>{props.t('project.board')}</button>
+    </div>
+    {board ? <ProjectBoard {...props} folder="" query={query} filter={<label className="tc-search"><Search/>
+      <input type="search" value={query} placeholder={props.t('project.find')} onChange={e => search(e.target.value)}/>
+    </label>}/> : <Tree {...props}/>}
+  </>
 }
 
 function Tree({ initialQuery = '', articles, t, open, move, remove, folder = '', navigate, add, paths, createFolder, editFolder, edit }: ProjectMaterialsProps) {
@@ -108,21 +139,22 @@ function Tree({ initialQuery = '', articles, t, open, move, remove, folder = '',
   </>
 }
 
-export function PublicProject({ api, t, id }: Props & { id: number }) {
+export function PublicProject({ api, t, token }: Props & { token: string }) {
   const [data, set] = useState<Pick<Detail, 'name' | 'articles'>>()
   const [error, fail] = useState(false)
   useEffect(() => {
     let current = true
     set(undefined); fail(false)
-    api.get<Detail>('/projects/' + id + '/public').then(d => { if (current) set(d) }).catch(() => { if (current) fail(true) })
+    if (!/^[A-Za-z0-9_-]{32}$/.test(token)) { fail(true); return }
+    api.get<Detail>('/projects/' + token + '/public').then(d => { if (current) set(d) }).catch(() => { if (current) fail(true) })
     return () => { current = false }
-  }, [api, id])
+  }, [api, token])
   return <section className="tc-project tc-public">{data ? <>
-    <h2>{data.name}</h2><Tree key={id} articles={data.articles} t={t} />
-  </> : t(error ? 'project.error' : 'common.loading')}</section>
+    <h2>{data.name}</h2><Tree key={token} articles={data.articles} t={t} />
+  </> : t(error ? 'project.readerUnavailable' : 'common.loading')}</section>
 }
 
-function Chat({ api, t, path, focus, onRead }: Props & { path: string; focus?: number; onRead?: (id: number) => void }) {
+function Chat({ active, api, t, path, focus, onRead }: Props & { active: boolean; path: string; focus?: number; onRead?: (id: number) => void }) {
   const [reply, setReply] = useState<Reply>()
   const input = useRef<HTMLTextAreaElement>(null)
   const [messages, set] = useState<Message[]>([])
@@ -131,13 +163,14 @@ function Chat({ api, t, path, focus, onRead }: Props & { path: string; focus?: n
   const [error, fail] = useState(false)
   const [version, refresh] = useState(0)
   useEffect(() => {
+    if (!active) return
     let current = true
     const load = () => api.get<Message[]>(path + '/messages' + (before ? '?before=' + before : ''))
       .then(rows => { if (current) { set(rows); fail(false) } }).catch(() => { if (current) fail(true) })
     void load()
     const timer = window.setInterval(() => { if (!before && !document.hidden) void load() }, 5000)
     return () => { current = false; clearInterval(timer) }
-  }, [api, path, before, version])
+  }, [active, api, path, before, version])
   const log = useRef<HTMLDivElement>(null)
   const [sending, send] = useState(false)
   const [sendError, setSendError] = useState(false)
@@ -234,8 +267,8 @@ function MemberRow({ member, t, allowed, save, remove }: {
   const [role, change] = useState(member.role)
   const [grants, grant] = useState(member.permissions)
   const editable = allowed.includes('manage_members') && member.permissions.every(p => allowed.includes(p))
-  const label = <><User/><strong>{member.nickname}{!member.accepted && <small>{t('project.pending')}</small>}</strong>
-    <small>{t(member.role === 'editor' ? 'role.editor' : 'role.co_author')}</small></>
+  const label = <><span className="tc-initial">{member.nickname.slice(0, 1).toUpperCase()}</span><strong>{member.nickname}{!member.accepted && <small>{t('project.pending')}</small>}</strong>
+    <small className="tc-role">{t(member.role === 'editor' ? 'role.editor' : 'role.co_author')}</small></>
   if (!editable) return <div className="tc-row">{label}</div>
   return <>
     <button className="tc-row" aria-expanded={expanded} onClick={() => toggle(!expanded)}>
@@ -245,11 +278,18 @@ function MemberRow({ member, t, allowed, save, remove }: {
       <label>{t('project.role')}<select value={role} onChange={e => change(e.target.value as Role)}>
         <option value="editor">{t('role.editor')}</option><option value="co_author">{t('role.co_author')}</option>
       </select></label>
-      <div className="tc-grants">{permissions.map(key => <label key={key} className="tc-check">
-        <input type="checkbox" checked={grants.includes(key)} disabled={!allowed.includes(key) || (key === 'board_move' && !grants.includes('board_read'))}
-          onChange={e => grant(e.target.checked ? [...grants, key] : grants.filter(p => p !== key && !(key === 'board_read' && p === 'board_move')))}/>
-        {t(key === 'invite' ? 'project.invitePermission' : ('project.' + key) as TranslationKey)}
-      </label>)}</div>
+      {permissionGroups.map(([group, keys]) => <section key={group} className="tc-permissions">
+        <h3>{t(`project.${group}`)}</h3>
+        <div className="tc-grants">
+          {keys.map(key => <label key={key} className="tc-check">
+            <input type="checkbox" checked={grants.includes(key)}
+              disabled={!allowed.includes(key) || (group === 'board' && key !== 'board_read' && !grants.includes('board_read'))}
+              onChange={event => grant(event.target.checked ? [...grants, key] :
+                grants.filter(p => key === 'board_read' ? !p.startsWith('board_') : p !== key))}/>
+            {t(key === 'invite' ? 'project.invitePermission' : `project.${key}`)}
+          </label>)}
+        </div>
+      </section>)}
       <div className="tc-actions">
         <button className="tc-leave" onClick={remove}>{t('project.remove')}</button>
         <button onClick={() => { toggle(false); change(member.role); grant(member.permissions) }}>{t('common.cancel')}</button>
@@ -260,24 +300,26 @@ function MemberRow({ member, t, allowed, save, remove }: {
 }
 
 type BatchEntry = Article & Edition & PublicationInfo & { selected: boolean; result?: 'ok' | 'failed' }
-function BatchPublish({ api, t, userId, articles, project }: Props & { userId: number; articles: Article[]; project: number }) {
+function BatchPublish({ api, t, userId, articles, project, locked }: Props & { locked: boolean; userId: number; articles: Article[]; project: number }) {
   const [items, setItems] = useState<BatchEntry[]>()
   const [busy, setBusy] = useState(false)
+  const panel = useRef<HTMLDialogElement>(null)
+  const request = useRef(0)
   async function review() {
-    setBusy(true)
+    const token = ++request.current
+    panel.current?.showModal()
     const rows: BatchEntry[] = []
-    try {
-      for (const article of articles) {
-        if (article.author_id !== userId || article.access_state === 'blocked') continue
-        try {
-          const current = await api.get<Article & Edition & PublicationInfo>('/articles/' + article.id)
-          if (current.author_id !== userId || current.publication_status === 'blocked' ||
-              current.publication_status === 'published') continue
-          rows.push({ ...article, ...current, selected: current.publication_status === 'changed' })
-        } catch { rows.push({ ...article, content: '', selected: false, result: 'failed' }) }
-      }
-      setItems(rows)
-    } finally { setBusy(false) }
+    for (const article of articles) {
+      if (!panel.current?.open || token !== request.current) return
+      if (article.author_id !== userId || article.access_state === 'blocked') continue
+      try {
+        const current = await api.get<Article & Edition & PublicationInfo>('/articles/' + article.id)
+        if (current.author_id !== userId || current.publication_status === 'blocked' ||
+            current.publication_status === 'published') continue
+        rows.push({ ...article, ...current, selected: current.publication_status === 'changed' })
+      } catch { rows.push({ ...article, content: '', selected: false, result: 'failed' }) }
+    }
+    if (panel.current?.open && token === request.current) setItems(rows)
   }
   async function publish() {
     if (!items || !await askConfirmation(t, t('projectSync.batchConfirm'))) return
@@ -297,28 +339,48 @@ function BatchPublish({ api, t, userId, articles, project }: Props & { userId: n
       }
     } finally { setBusy(false) }
   }
-  if (!items) return <button className="tc-soft tc-batch" disabled={busy} onClick={review}>{t(busy ? 'common.loading' : 'projectSync.reviewBatch')}</button>
-  const count = items.filter(item => item.selected).length
-  return <section className="tc-stack">
-    <p>{t('projectSync.batchHint')}</p>
-    {!items.length && <p>{t('publish.same')}</p>}
-    {items.map(item => <section key={item.id}>
-      <label><input type="checkbox" checked={item.selected} disabled={busy || !!item.result}
-        onChange={() => setItems(items.map(row => row.id === item.id ? { ...row, selected: !row.selected } : row))}/>
-        {[item.folder, item.title].filter(Boolean).join(' / ')} · {t(item.access_state === 'public' ? 'publish.public' : 'publish.link')}</label>
-      {item.result ? <p role="status">{t(item.result === 'ok' ? 'publish.active' : 'publish.publishFailed')}</p> :
-        <PublicationReview draft={item} previous={item.published_snapshot} t={t} date={item.publication_updated_at}
-          interactive={false} tasks={item.shared_tasks}/>}
-    </section>)}
-    <div className="tc-actions">
-      <button disabled={busy} onClick={() => setItems(undefined)}>{t('common.close')}</button>
-      <button className="tc-primary" disabled={busy || !count} onClick={publish}>{t('projectSync.batch')} · {count}</button>
-    </div>
-  </section>
+  const count = items?.filter(item => item.selected).length ?? 0
+  return <>
+    <button className="tc-soft tc-batch" disabled={locked} onClick={review} aria-haspopup="dialog"
+      title={t('projectSync.reviewBatch')} aria-label={t('projectSync.reviewBatch')}>
+      <Upload/><span>{t('projectSync.publications')}</span>
+    </button>
+    <dialog ref={panel} className="tc-review" aria-label={t('projectSync.reviewBatch')}
+      onCancel={e => { if (busy) e.preventDefault() }} onClose={() => setItems(undefined)}>
+      <div className="tc-review-head">
+        <strong>{t('projectSync.reviewBatch')}</strong>
+        <button disabled={busy} onClick={() => panel.current?.close()} aria-label={t('common.close')}><X/></button>
+      </div>
+      <div className="tc-review-list">
+        {!items ? <p role="status">{t('common.loading')}</p> : !items.length ? <p>{t('publish.same')}</p> : <>
+          <p>{t('projectSync.batchHint')}</p>
+          {items.map(item => <section key={item.id} className="tc-review-row" data-selected={item.selected}>
+            <label className="tc-check">
+              <input type="checkbox" checked={item.selected} disabled={busy || !!item.result}
+                onChange={() => setItems(items.map(row => row.id === item.id ? { ...row, selected: !row.selected } : row))}/>
+              <strong>{item.title || item.slug}{item.folder && <small>{item.folder}</small>}</strong>
+              <small className="tc-role">
+                {item.access_state === 'private' && item.result !== 'ok'
+                  ? t('publish.private') + (item.selected ? ' → ' + t('publish.link') : '')
+                  : t(item.access_state === 'public' ? 'publish.public' : 'publish.link')}
+              </small>
+            </label>
+            {item.result ? <p role="status">{t(item.result === 'ok' ? 'publish.active' : 'publish.publishFailed')}</p> :
+              <PublicationReview draft={item} previous={item.published_snapshot} t={t} date={item.publication_updated_at}
+                interactive={false} tasks={item.shared_tasks}/>}
+          </section>)}
+        </>}
+      </div>
+      <div className="tc-actions">
+        <button disabled={busy} onClick={() => panel.current?.close()}>{t('common.close')}</button>
+        <button className="tc-primary" disabled={busy || !count} onClick={publish}>{t('projectSync.batch')} · {count}</button>
+      </div>
+    </dialog>
+  </>
 }
 
-type ReturnPoint = { id: number; folder: string; query: string; scroll: number }
-type WorkspaceProps = Props & { Materials?: React.ComponentType<ProjectMaterialsProps>; pageNavigation?: (id?: number) => void; desktop?: boolean; projectActions?: React.ReactNode; connectFolder?: (id: number) => void; initialProject?: number; chat?: number; message?: number; dismissChat?: () => void; siteUrl: string; userId: number; open: (id: number, project: number, suggest?: boolean) => void; chatUnread?: boolean; onChatRead?: (id: number) => void }
+type ReturnPoint = { readers?: boolean; id: number; folder: string; query: string; scroll: number }
+type WorkspaceProps = Props & { revision?: number; active?: boolean; showClose?: boolean; onChanged?: () => void; privateInstance?: boolean; Materials?: React.ComponentType<ProjectMaterialsProps>; pageNavigation?: (id?: number) => void; desktop?: boolean; projectActions?: React.ReactNode; connectFolder?: (id: number) => void; initialProject?: number; chat?: number; message?: number; dismissChat?: () => void; siteUrl: string; userId: number; open: (id: number, project: number, suggest?: boolean) => void; chatUnread?: boolean; onChatRead?: (id: number) => void }
 export function Projects(props: WorkspaceProps & { sidebar?: boolean; triggerClassName?: string }) {
   const [shown, show] = useState(false)
   const [resume, setResume] = useState<ReturnPoint>()
@@ -347,7 +409,7 @@ export function Projects(props: WorkspaceProps & { sidebar?: boolean; triggerCla
   </>
 }
 
-export function Workspace({ Materials = Tree, api, t, pageNavigation, desktop, projectActions, connectFolder, open, close, resume, remember, userId, siteUrl, chat, message, initialProject, chatUnread, onChatRead }: WorkspaceProps & { close: () => void; resume?: ReturnPoint; remember: (point: ReturnPoint) => void }) {
+export function Workspace({ active = true, revision, showClose, onChanged, privateInstance, Materials = DefaultMaterials, api, t, pageNavigation, desktop, projectActions, connectFolder, open, close, resume, remember, userId, siteUrl, chat, message, initialProject, chatUnread, onChatRead }: WorkspaceProps & { close: () => void; resume?: ReturnPoint; remember?: (point: ReturnPoint) => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [list, setList] = useState<Project[]>([])
   const [removed, setRemoved] = useState<{id: number; name: string}[]>()
@@ -355,7 +417,7 @@ export function Workspace({ Materials = Tree, api, t, pageNavigation, desktop, p
   const [data, setData] = useState<Detail>()
   const [optionsList, setAvailable] = useState<Pick<Article, 'id' | 'title'>[]>()
   const available = optionsList ?? []
-  const [tab, switchTab] = useState<'articles' | 'people' | 'chat' | 'share'>(chat ? 'chat' : 'articles')
+  const [tab, switchTab] = useState<'articles' | 'people' | 'chat' | 'share'>(chat ? 'chat' : resume?.readers ? 'share' : 'articles')
   const [error, fail] = useState(false)
   const [busy, working] = useState(false)
   const [version, refresh] = useState(0)
@@ -381,9 +443,10 @@ export function Workspace({ Materials = Tree, api, t, pageNavigation, desktop, p
   }, [data])
   function openDocument(article: number, query: string, folder = currentFolder, suggest = false) {
     if (!id) return
-    const point = { id, folder, query, scroll: body.current?.scrollTop ?? 0 }
-    close()
-    remember(point)
+    const point = { id, folder, query, readers: tab === 'share', scroll: body.current?.scrollTop ?? 0 }
+    if (!desktop) close()
+    else start()
+    remember?.(point)
     open(article, id, suggest)
   }
   const [subfolder, setSubfolder] = useState('')
@@ -403,14 +466,27 @@ export function Workspace({ Materials = Tree, api, t, pageNavigation, desktop, p
   const pick = (items: FileList | null) => { markPicked(true); choose(Array.from(items ?? []).filter(file =>
     isProjectDocument(file.webkitRelativePath || file.name))) }
   const [copied, copy] = useState(false)
+  const [copiedArticle, markCopied] = useState<number>()
+  const copyTimer = useRef<number>()
+  useEffect(() => () => window.clearTimeout(copyTimer.current), [])
+  async function copyArticle(a: Article) {
+    try {
+      await navigator.clipboard.writeText(siteUrl + '/' + encodeURIComponent(a.nickname) + '/' + encodeURIComponent(a.slug))
+      copy(false)
+      markCopied(a.id)
+      window.clearTimeout(copyTimer.current)
+      copyTimer.current = window.setTimeout(() => markCopied(undefined), 1800)
+    } catch { fail(true) }
+  }
   const can = (key: Permission) => !!data?.permissions.includes(key)
   const project = list.find(p => p.id === id)
   const link = data?.links[inviteRole]
   const inviteUrl = siteUrl + '/projects/join/' + link
   const path = '/projects/' + id
-  const url = siteUrl + '/projects/' + id
+  const url = data?.reader_token ? siteUrl + '/projects/' + data.reader_token : ''
   useEffect(() => { dialog.current?.showModal() }, [])
   useEffect(() => {
+    if (!active) return
     let current = true
     async function load() {
       const rows = await api.get<Project[]>('/projects')
@@ -448,12 +524,21 @@ export function Workspace({ Materials = Tree, api, t, pageNavigation, desktop, p
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', sync)
     }
-  }, [api, id, path, version, pickingArticles])
+  }, [active, revision, api, id, path, version, pickingArticles])
   async function run(action: () => Promise<unknown>) {
     if (busy) return
     working(true); fail(false)
-    try { await action() } catch { fail(true) }
+    try { await action(); onChanged?.() } catch { fail(true) }
     finally { working(false); refresh(v => v + 1) }
+  }
+  async function changeColumns(action: () => Promise<unknown>) {
+    let saved = false
+    await run(async () => { await action(); saved = true })
+    return saved
+  }
+  function archiveCard(a: Article) {
+    void run(() => api.patch(path + '/articles/' + a.id + '/archive',
+      { expected: a.board_stage, archived: !a.board_archived }))
   }
   function go(next?: number) {
     if (pageNavigation) { pageNavigation(next); return }
@@ -482,16 +567,49 @@ export function Workspace({ Materials = Tree, api, t, pageNavigation, desktop, p
       <Icon/><strong>{t(title)}<small>{t(hint)}</small></strong><ChevronRight/>
     </button>)}</div>
   const destination = [folder, subfolder].join('/').split('/').map(s => s.trim()).filter(Boolean).join('/')
-  const publicPreview = <div className="tc-preview">
-    <h3>{t('project.preview')} · {visible.length}</h3>
-    {visible.length ? visible.map(a => <div key={a.id}><FileText/>{[a.folder, a.title].filter(Boolean).join(' / ')}</div>) : <p>{t('project.noPublic')}</p>}
-  </div>
+  const publicPreview = <section className="tc-panel tc-reader-preview">
+    <h3><Files/>{t('project.preview')}<span>{visible.length}</span></h3>
+    {visible.length ? visible.map(a => <div key={a.id} className="tc-preview-item">
+      <FileText/><strong>{a.reader_title || a.title || a.slug}<small>{a.folder && a.folder + ' · '}@{a.nickname}</small></strong>
+      <small className="tc-role">{t(a.access_state === 'link' ? 'publish.link' : 'publish.public')}</small>
+      <div className="tc-preview-tools">
+        <button type="button" onClick={() => copyArticle(a)} title={t(copiedArticle === a.id ? 'common.copied' : 'publish.copyLink')}
+          aria-label={t(copiedArticle === a.id ? 'common.copied' : 'publish.copyLink') + ' · ' + (a.reader_title || a.title || a.slug)}>
+          {copiedArticle === a.id ? <Check/> : <Copy/>}
+        </button>
+        {(a.my_role === 'author' || a.my_role === 'co_author') &&
+          <button type="button" onClick={() => openDocument(a.id, '')} title={t('myArticles.edit')}
+            aria-label={t('myArticles.edit') + ' · ' + (a.reader_title || a.title || a.slug)}><Pencil/></button>}
+      </div>
+    </div>) : <div className="tc-preview-empty"><Files/><p>{t('project.noPublic')}</p></div>}
+  </section>
   const content = <>
     <header className="tc-line">
       {id && !desktop ? <button disabled={busy} onClick={() => go()} aria-label={t('project.back')} title={t('project.back')}><ArrowLeft/></button> : <Folders className="tc-folder"/>}
-      {pageNavigation ? <h1>{project?.name ?? t('project.projects')}</h1> : <h2>{project?.name ?? t('project.projects')}</h2>}
+      {pageNavigation || desktop ? <h1>{project?.name ?? t('project.projects')}</h1> : <h2>{project?.name ?? t('project.projects')}</h2>}
+      {project && data && !action && data.articles.some(a => a.author_id === userId && a.access_state !== 'blocked') &&
+        <BatchPublish key={project.id} locked={busy} api={api} t={t} userId={userId} project={project.id} articles={data.articles}/>}
+      {project?.owner && !action && !busy && <details className="tc-management"
+        onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false }}
+        onKeyDown={e => {
+          if (e.key === 'Escape' && e.currentTarget.open) {
+            e.preventDefault()
+            e.currentTarget.open = false
+            e.currentTarget.querySelector('summary')?.focus()
+          }
+        }}>
+        <summary aria-label={t('project.actions')} title={t('project.actions')}><Ellipsis/></summary>
+        <button className="tc-leave" onPointerDown={e => e.preventDefault()} onClick={async e => {
+          e.currentTarget.closest('details')?.removeAttribute('open')
+          if (await askConfirmation(t, t('projectSync.trashConfirm'))) void run(async () => {
+            await api.post('/trash/projects/' + project.id)
+            setRemoved(undefined)
+            go()
+          })
+        }}><Trash2/>{t('projectSync.trashAction')}</button>
+      </details>}
       <button disabled={busy} onClick={() => { fail(false); refresh(v => v + 1) }} title={t('project.again')} aria-label={t('project.again')}><RefreshCw/></button>
-      {!pageNavigation && <button disabled={busy} onClick={close} aria-label={t('project.close')}><X/></button>}
+      {!pageNavigation && (!desktop || showClose) && <button disabled={busy} onClick={close} aria-label={t('project.close')}><X/></button>}
     </header>
     {error && <p role="alert">{t('project.error')}</p>}
     <fieldset disabled={busy}>
@@ -539,9 +657,9 @@ export function Workspace({ Materials = Tree, api, t, pageNavigation, desktop, p
           })}>{t('trash.restore')}</button>
         </div>)}
       </div> : data && project ? <>
-        <nav>{([['articles', Files], ['people', Users], ['chat', MessageCircle], ['share', Globe]] as const).map(([key, Icon]) =>
+        <nav>{([['articles', desktop ? FolderKanban : Files], ['people', Users], ['chat', MessageCircle], ['share', Globe]] as const).map(([key, Icon]) =>
           <button key={key} aria-pressed={tab === key} onClick={() => { if (tab !== key) { start(); copy(false); switchTab(key) } }}>
-            <Icon/>{t(('project.' + key) as TranslationKey)}
+            <Icon/>{t(desktop && key === 'articles' && can('board_read') ? 'project.board' : ('project.' + key) as TranslationKey)}
             {key === 'chat' && chatUnread && <span className="tc-project-unread" role="img" aria-label={t('project.chatUnread')}/>}
           </button>)}</nav>
         <div ref={body} className="tc-body" key={tab + action}>
@@ -650,7 +768,7 @@ export function Workspace({ Materials = Tree, api, t, pageNavigation, desktop, p
                 <input hidden ref={fileInput} type="file" multiple accept=".md,.markdown" onChange={event => { pick(event.target.files); event.target.value = '' }}/>
                 <input hidden ref={dirInput} type="file" multiple {...{ webkitdirectory: '' }} onChange={event => { pick(event.target.files); event.target.value = '' }}/>
                 {picked && !files.length && !busy && <p>{t('project.noFiles')}</p>}
-                {!!files.length && <ul>{files.map((file, i) => <li key={i}>{file.webkitRelativePath || file.name}</li>)}</ul>}
+                {!!files.length && <ul className="tc-import-files">{files.map((file, i) => <li key={i}>{file.webkitRelativePath || file.name}</li>)}</ul>}
               </>}
               <label>{t(moving ? 'project.moveTo' : 'project.destination')}
                 <select value={folder} onChange={e => setFolder(e.target.value)}>
@@ -669,12 +787,20 @@ export function Workspace({ Materials = Tree, api, t, pageNavigation, desktop, p
                 </button>
               </div>
             </form>}
-          </div> : !data.articles.length && !folders.length && can('create_articles') ? <>
+          </div> : !data.articles.length && !folders.length && can('create_articles') && !can('board_read') ? <>
             <h3>{t('project.first')}</h3>{choices}
             {can('create_folders') && <button className="tc-soft" onClick={() => start('newFolder')}><FolderPlus/>{t('project.newFolder')}</button>}
           </> : <Materials t={t} articles={data.articles} initialQuery={restore.current?.query}
             open={(aid, query, suggest) => openDocument(aid, query, currentFolder, suggest)}
             board={can('board_read')}
+            columns={data.board_columns}
+            addColumn={can('board_add_column') ? name => changeColumns(() => api.post(path + '/columns', { name })) : undefined}
+            renameColumn={can('board_rename_column') ? (col, name) => changeColumns(() =>
+              api.patch(path + '/columns/' + col.id, { name, expected: col.name })) : undefined}
+            deleteColumn={can('board_delete_column') ? (col, destination) => changeColumns(() =>
+              api.post(path + '/columns/' + col.id + '/remove', { expected: col.name, destination })) : undefined}
+            archiveCard={can('board_archive') ? archiveCard : undefined}
+            restoreCard={can('board_restore') ? archiveCard : undefined}
             moveCard={can('board_read') && can('board_move') ? (a, stage) => {
               if (a.board_stage && stage !== a.board_stage) void run(() =>
                 api.patch(path + '/articles/' + a.id + '/stage', { expected: a.board_stage, stage }))
@@ -686,22 +812,23 @@ export function Workspace({ Materials = Tree, api, t, pageNavigation, desktop, p
             add={can('create_articles') ? () => start('choose') : undefined}
             move={can('manage_articles') ? a => start('move', a) : undefined}
             remove={can('manage_articles') ? async a => { if (await askConfirmation(t, a.title + '\n' + t('project.confirm'))) void run(() => api.delete(path + '/articles/' + a.id)) } : undefined} />}
-          {!action && data.articles.some(article => article.author_id === userId) &&
-            <BatchPublish key={project.id} api={api} t={t} userId={userId} project={project.id} articles={data.articles}/>}
-          {!action && project.owner && <details className="tc-management">
-            <summary>{t('project.actions')} · {project.name}</summary>
-            <button className="tc-leave" onClick={async () => {
-              if (await askConfirmation(t, t('projectSync.trashConfirm'))) void run(async () => {
-                await api.post('/trash/projects/' + project.id)
-                setRemoved(undefined)
-                go()
-              })
-            }}>{t('projectSync.trashAction')}</button>
-          </details>}
+
         </>}
-        {tab === 'people' && <>
-          <p className="tc-hint">{t('project.access')}</p>
-          {can('invite') && <form className="tc-stack" onSubmit={event => {
+        {tab === 'people' && <div className={'tc-tab-grid tc-team' + (can('invite') ? '' : ' tc-alone')}>
+          <section className="tc-panel tc-roster">
+            <h3><Users/>{t('project.people')}<span>{data.members.length + 1}</span></h3>
+            <p className="tc-info">{t('project.access')}</p>
+            <div className="tc-row">
+              <span className="tc-initial">{project.nickname.slice(0, 1).toUpperCase()}</span>
+              <strong>{project.nickname}</strong><small className="tc-role tc-owner">{t('project.owner')}</small>
+            </div>
+            {data.members.map(m => <MemberRow key={[m.user_id, m.role, ...m.permissions].join('-')}
+              t={t} member={m} allowed={m.user_id === userId ? [] : data.permissions}
+              remove={() => leave(m.user_id)} save={(role, permissions) =>
+                run(() => api.post(path + '/members/' + m.user_id, {role, permissions}))}/>)}
+            {!project.owner && <button className="tc-leave" onClick={() => leave(userId)}>{t('project.leave')}</button>}
+          </section>
+          {can('invite') && <form className="tc-panel tc-stack tc-invite-panel" onSubmit={event => {
             event.preventDefault()
             const form = event.currentTarget
             const values = new FormData(form)
@@ -711,16 +838,18 @@ export function Workspace({ Materials = Tree, api, t, pageNavigation, desktop, p
               setInviteRole('editor')
             })
           }}>
-            <div className="tc-actions">
+            <h3><UserPlus/>{t('project.invite')}</h3>
+            <div className="tc-invite-fields">
               <Nickname key={invited} api={api} t={t} members={data.members} owner={project.nickname}/>
               <select aria-label={t('project.role')} value={inviteRole} onChange={e => { setInviteRole(e.target.value as Role); copy(false) }}>
                 <option value="editor">{t('role.editor')}</option><option value="co_author">{t('role.co_author')}</option>
               </select>
-              <button className="tc-primary"><UserPlus/>{t('project.invite')}</button>
             </div>
             <small>{t(inviteRole === 'editor' ? 'project.suggest' : 'project.edit')}</small>
+            <button className="tc-primary">{t('project.invite')}</button>
+            <h3><Link2/>{t('project.link')}</h3>
+            <small>{t('project.role')} · {t(inviteRole === 'editor' ? 'role.editor' : 'role.co_author')}</small>
             <div className="tc-actions">
-              <strong>{t('project.link')} · {t(inviteRole === 'editor' ? 'role.editor' : 'role.co_author')}</strong>
               {link ? <>
                 <button type="button" onClick={async () => {
                   if (await askConfirmation(t, t('project.revoke') + '?')) void run(() => api.delete(path + '/links/' + inviteRole))
@@ -733,39 +862,44 @@ export function Workspace({ Materials = Tree, api, t, pageNavigation, desktop, p
             </div>
             {link && <input readOnly value={inviteUrl} onFocus={e => e.target.select()} aria-label={t('project.link')}/>}
           </form>}
-          <h3>{t('project.people')}</h3>
-          <div className="tc-row"><User/><strong>{project.nickname}</strong>{t('project.owner')}</div>
-          {data.members.map(m => <MemberRow key={[m.user_id, m.role, ...m.permissions].join('-')}
-            t={t} member={m} allowed={m.user_id === userId ? [] : data.permissions}
-            remove={() => leave(m.user_id)} save={(role, permissions) =>
-              run(() => api.post(path + '/members/' + m.user_id, {role, permissions}))}/>)}
-          {!project.owner && <button className="tc-leave" onClick={() => leave(userId)}>{t('project.leave')}</button>}
-        </>}
-        {tab === 'chat' && <Chat api={api} path={path} t={t} focus={chat === id ? message : undefined} onRead={onChatRead} />}
-        {tab === 'share' && <div className="tc-stack">
-          <div className="tc-actions">
-            <strong>{t(data.listed ? 'project.online' : 'project.hidden')}</strong>
+        </div>}
+        {tab === 'chat' && <Chat active={active} api={api} path={path} t={t} focus={chat === id ? message : undefined} onRead={onChatRead} />}
+        {tab === 'share' && <div className="tc-tab-grid tc-readers">
+          {publicPreview}
+          <section className="tc-stack tc-panel tc-visibility">
+            <h3><Globe/>{t('project.share')}</h3>
+            <strong className="tc-reader-status" data-listed={data.listed}>
+              {data.listed ? <Globe/> : <Lock/>}
+              {t(data.listed ? privateInstance ? 'project.internalOnline' : 'project.online' : 'project.hidden')}
+            </strong>
+            <p>{t('project.notice')}</p>
+            <label className="tc-check"><input type="checkbox" checked={data.include_links} disabled={!project.owner}
+              onChange={() => run(() => api.post(path + '/visibility?listed=' + data.listed + '&include_links=' + !data.include_links))}/>
+              {t('project.include_links')}</label>
+            {data.listed && url && <div className="tc-address">
+              <input readOnly value={url} onFocus={e => e.target.select()} aria-label={t('project.share')}/>
+              <button className="tc-soft" title={t('project.copy')} onClick={() => navigator.clipboard.writeText(url).then(() => copy(true)).catch(() => fail(true))}>
+                <Copy/>{t(copied ? 'common.copied' : 'project.copy')}
+              </button>
+            </div>}
+            {project.owner && data.listed && url && <button onClick={async () => {
+              if (!await askConfirmation(t, t('project.rotateConfirm'), t('project.rotateLink'))) return
+              await run(async () => {
+                const { reader_token } = await api.post<{ reader_token: string }>(path + '/reader-link')
+                setData(current => current && { ...current, reader_token })
+                copy(false)
+              })
+            }}><RefreshCw/>{t('project.rotateLink')}</button>}
             {project.owner && <button className={data.listed ? 'tc-soft' : 'tc-primary'} onClick={() => run(async () => {
               await api.post(path + '/visibility?listed=' + !data.listed); copy(false)
-            })}>{t(data.listed ? 'project.unlist' : 'project.list')}</button>}
-          </div>
-          <p>{t('project.notice')}</p>
-          <label className="tc-check"><input type="checkbox" checked={data.include_links} disabled={!project.owner}
-            onChange={() => run(() => api.post(path + '/visibility?listed=' + data.listed + '&include_links=' + !data.include_links))}/>
-            {t('project.include_links')}</label>
-          {data.listed && <div className="tc-actions">
-            <input readOnly value={url} onFocus={e => e.target.select()} aria-label={t('project.share')}/>
-            <button className="tc-soft" onClick={() => navigator.clipboard.writeText(url).then(() => copy(true)).catch(() => fail(true))}>
-              <Copy/>{t(copied ? 'common.copied' : 'project.copy')}
-            </button>
-          </div>}
-          {publicPreview}
+            })}>{t(data.listed ? 'project.unlist' : privateInstance ? 'project.internalList' : 'project.list')}</button>}
+          </section>
         </div>}
         </div>
       </> : !error && t('common.loading')}
     </fieldset>
   </>
-  if (pageNavigation) return <section className={`tc-project tc-project-page${id ? "" : " tc-project-index"}`} aria-label={t('project.projects')}>{content}</section>
+  if (pageNavigation || desktop) return <section className={`tc-project tc-project-page${id ? "" : " tc-project-index"}`} aria-label={t('project.projects')}>{content}</section>
   return <dialog className="tc-project" ref={dialog} onCancel={e => {
     if (busy || action || creating) e.preventDefault()
     if (!busy) { start(); setCreating(false) }

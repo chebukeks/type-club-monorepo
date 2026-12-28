@@ -30,6 +30,9 @@ test('workspace tools validate sharing and use stable checkbox IDs', async t => 
   const moved = await client.callTool({ name: 'move_project_card', arguments: card })
   assert.ok(!moved.isError)
   assert.deepEqual(calls.splice(0), ['PATCH /api/projects/1/articles/2/stage'])
+  const custom = await client.callTool({ name: 'move_project_card', arguments: { ...card, stage: 'abcd1234abcd1234' } })
+  assert.ok(!custom.isError)
+  assert.deepEqual(calls.splice(0), ['PATCH /api/projects/1/articles/2/stage'])
   const args = { project_id: 1, article_id: 2, confirm: false }
   const rejected = await client.callTool({ name: 'place_project_article', arguments: args })
   assert.ok(rejected.isError)

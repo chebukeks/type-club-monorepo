@@ -1,3 +1,4 @@
+import { scrollBehavior } from "../motion";
 import { showNotice } from "@type-club/editor";
 import { createEmptyTable, listAndQuoteActions, ContextPopup, clearInlineAction, createSuggestionId } from '@type-club/editor'
 import { useState, useRef, useMemo, useEffect, useLayoutEffect } from "react";
@@ -208,7 +209,7 @@ export function MarkdownEditor({
         const target = el?.closest("h1, h2, h3, h4, h5, h6, [data-heading-slug], .suggestion-note-node") as HTMLElement | null;
         if (target) el = target;
         if (el) {
-          el.scrollIntoView({ behavior: "smooth", block: "start" });
+          el.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
         }
       } catch (err) {
         console.error("Scroll to TOC position failed:", err);
@@ -251,7 +252,7 @@ export function MarkdownEditor({
         const target = el?.closest("h1, h2, h3, h4, h5, h6, [data-heading-slug], .suggestion-note-node") as HTMLElement | null;
         if (target) el = target;
         if (el) {
-          el.scrollIntoView({ behavior: "smooth", block: "start" });
+          el.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
         }
       } catch (err) {
         console.error("Scroll to suggestion failed:", err);
@@ -300,7 +301,7 @@ export function MarkdownEditor({
       } else {
         let resolvedSrc = src;
       if (resolvedSrc.startsWith('/uploads/')) {
-        const baseUrl = window.location.origin.includes('localhost') ? 'https://type-club.ru' : window.location.origin;
+        const baseUrl = window.location.origin;
         resolvedSrc = `${baseUrl}${resolvedSrc}`;
       }
       const res = await fetch(resolvedSrc)
@@ -316,7 +317,7 @@ export function MarkdownEditor({
     try {
       let resolvedSrc = src;
       if (resolvedSrc.startsWith('/uploads/')) {
-        const baseUrl = window.location.origin.includes('localhost') ? 'https://type-club.ru' : window.location.origin;
+        const baseUrl = window.location.origin;
         resolvedSrc = `${baseUrl}${resolvedSrc}`;
       }
       const res = await fetch(resolvedSrc)
@@ -365,7 +366,7 @@ export function MarkdownEditor({
       } else {
         let resolvedSrc = src;
         if (resolvedSrc.startsWith('/uploads/')) {
-          const baseUrl = window.location.origin.includes('localhost') ? 'https://type-club.ru' : window.location.origin;
+          const baseUrl = window.location.origin;
           resolvedSrc = `${baseUrl}${resolvedSrc}`;
         }
         try {
@@ -756,7 +757,7 @@ export function MarkdownEditor({
           onClick={() => setShowTableSheet(false)}
         >
           <div
-            className="bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-800 rounded-t-2xl p-4 shadow-2xl flex flex-col gap-3 max-h-[80vh] overflow-y-auto"
+            className="bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-800 animate-in slide-in-from-bottom-3 rounded-t-2xl p-4 shadow-2xl flex flex-col gap-3 max-h-[80vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-gray-100 dark:border-gray-800 pb-2">
@@ -860,7 +861,7 @@ export function MarkdownEditor({
 
       {ctxMenu && ctxTable !== null && (
         <ContextPopup
-          className="fixed bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg shadow-xl z-50 py-1 flex flex-col text-xs"
+          className="fixed bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 animate-in zoom-in-95 rounded-lg shadow-xl z-50 py-1 flex flex-col text-xs"
           style={ctxMenuStyle ?? undefined}
           onContextMenu={(e) => e.preventDefault()}
           onClick={(e) => e.stopPropagation()}
@@ -887,7 +888,7 @@ export function MarkdownEditor({
 
       {ctxMenu && !ctxSubmenu && ctxTable === null && (
         <ContextPopup
-          className="fixed bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg shadow-xl z-50 py-1 flex flex-col text-xs"
+          className="fixed bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 animate-in zoom-in-95 rounded-lg shadow-xl z-50 py-1 flex flex-col text-xs"
           style={ctxMenuStyle ?? undefined}
           onContextMenu={(e) => e.preventDefault()}
           onClick={(e) => e.stopPropagation()}
@@ -961,7 +962,7 @@ export function MarkdownEditor({
 
       {ctxMenu && ctxSubmenu === "lists" && (
         <ContextPopup
-          className="fixed bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg shadow-xl z-50 py-1 flex flex-col text-xs"
+          className="fixed bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 animate-in zoom-in-95 rounded-lg shadow-xl z-50 py-1 flex flex-col text-xs"
           style={ctxMenuStyle ?? undefined}
           onContextMenu={(e) => e.preventDefault()}
           onClick={(e) => e.stopPropagation()}
@@ -992,7 +993,7 @@ export function MarkdownEditor({
 
       {ctxMenu && ctxSubmenu === "table" && (
         <ContextPopup
-          className="fixed bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg shadow-xl z-50 py-1 flex flex-col text-xs"
+          className="fixed bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 animate-in zoom-in-95 rounded-lg shadow-xl z-50 py-1 flex flex-col text-xs"
           style={ctxMenuStyle ?? undefined}
           onContextMenu={(e) => e.preventDefault()}
           onClick={(e) => e.stopPropagation()}
@@ -1022,7 +1023,7 @@ export function MarkdownEditor({
 
       {ctxMenu && ctxSubmenu === "code" && (
         <ContextPopup
-          className="fixed bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg shadow-xl z-50 py-1 flex flex-col text-xs"
+          className="fixed bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 animate-in zoom-in-95 rounded-lg shadow-xl z-50 py-1 flex flex-col text-xs"
           style={ctxMenuStyle ?? undefined}
           onContextMenu={(e) => e.preventDefault()}
           onClick={(e) => e.stopPropagation()}
@@ -1092,7 +1093,7 @@ export function MarkdownEditor({
             onClick={() => setImageContextMenu(null)}
           >
             <div
-              className="bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-800 rounded-t-2xl p-4 shadow-2xl flex flex-col gap-2 max-h-[80vh] overflow-y-auto"
+              className="bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-800 animate-in slide-in-from-bottom-3 rounded-t-2xl p-4 shadow-2xl flex flex-col gap-2 max-h-[80vh] overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between border-b border-gray-100 dark:border-gray-800 pb-2.5">
@@ -1184,7 +1185,7 @@ export function MarkdownEditor({
 
           {/* Desktop Popover Menu */}
           <ContextPopup
-            className="hidden sm:flex fixed z-50 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl flex-col backdrop-blur-xl py-1"
+            className="animate-in zoom-in-95 hidden sm:flex fixed z-50 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl flex-col backdrop-blur-xl py-1"
             style={{
               top: imageContextMenu.y,
               left: Math.min(imageContextMenu.x, window.innerWidth - 220),

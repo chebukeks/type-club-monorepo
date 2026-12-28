@@ -1,3 +1,4 @@
+import { useInstance } from "../context/InstanceContext"
 import { useState, useEffect, useCallback } from "react"
 import { X, Copy, Check, Trash2 } from "lucide-react"
 import { collaborationApi, Collaborator, ShareLink } from "../api"
@@ -16,6 +17,7 @@ export default function CollaborationModal({
   onBack,
 }: CollaborationModalProps) {
   const { t } = useLanguage()
+  const instance = useInstance()
   const [editors, setEditors] = useState<Collaborator[]>([])
   const [coAuthors, setCoAuthors] = useState<Collaborator[]>([])
   const [editorInput, setEditorInput] = useState("")
@@ -178,7 +180,7 @@ export default function CollaborationModal({
         )}
 
         <label className="mb-1 flex items-center gap-2 text-sm font-medium">
-          <input type="checkbox" checked={authenticatedOnly} disabled={linkBusy}
+          <input type="checkbox" checked={authenticatedOnly} disabled={linkBusy || instance.private}
             onChange={(event) => setAuthenticatedOnly(event.target.checked)} />
           {t('collab.authenticatedOnly')}
         </label>

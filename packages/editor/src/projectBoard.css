@@ -1,0 +1,78 @@
+.tc-board { container-type: inline-size; min-width: 0; }
+.tc-board-bar, .tc-board-switch, .tc-board-tools, .tc-lane-title, .tc-card-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tc-board-bar { justify-content: space-between; margin-bottom: 16px; }
+.tc-board-tools { margin-left: auto; }
+.tc-board-switch { margin-bottom: 12px; }
+.tc-project .tc-board-switch [aria-pressed=true] { color: var(--accent); background: var(--tc-tint); }
+.tc-project .tc-board-tools button, .tc-project .tc-board-bar select { min-height: 38px; }
+.tc-project .tc-board-tools button:last-child:not(.tc-soft) { border: var(--tc-line); }
+.tc-lanes {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(min(240px, 90%), 1fr);
+  gap: 12px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding-bottom: 12px;
+}
+.tc-lanes section {
+  min-width: 0;
+  background: var(--bg-base);
+  border: var(--tc-line);
+  border-radius: 14px;
+  padding: 9px;
+  --lane: #9482e9;
+}
+.tc-board-tools [data-target=true] { outline: 2px dashed var(--accent); }
+.tc-lanes section[data-target=true] { border-color: var(--accent); background: var(--tc-tint); }
+.tc-lanes [data-stage=idea] { --lane: #93a2b9; }
+.tc-lanes [data-stage=writing] { --lane: #518ff6; }
+.tc-lanes [data-stage=review] { --lane: #eda432; }
+.tc-lanes [data-stage=ready] { --lane: #27b689; }
+.tc-lane-title { margin: 0 0 9px; gap: 3px; padding-left: 4px; min-height: 32px; }
+.tc-lane-title::before { content: ""; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--lane); margin-right: 5px; }
+.tc-lane-title strong { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.tc-project .tc-lane-title small {
+  padding: 1px 6px;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--lane) 16%, transparent);
+  border-radius: 7px;
+  margin-right: 3px;
+  font-variant-numeric: tabular-nums;
+}
+.tc-project .tc-lane-title button { width: 26px; padding: 3px; color: var(--text-muted); }
+.tc-project .tc-lane-title svg { width: 14px; height: 14px; }
+.tc-project .tc-lane-title button:has(.lucide-trash-2):hover { color: #e15353; }
+.tc-card-wrap { min-width: 0; }
+.tc-lanes .tc-card-wrap + .tc-card-wrap { margin-top: 10px; }
+.tc-card-wrap[draggable=true] { cursor: grab; }
+.tc-project .tc-board-card { display: grid; gap: 6px; background: var(--bg-elevated); border: var(--tc-line); padding: 12px; border-radius: 12px; margin: 0; }
+.tc-project .tc-board-title { justify-content: flex-start; text-align: left; padding: 0; }
+.tc-project .tc-card-controls { position: relative; margin-top: 4px; justify-content: space-between; min-height: 32px; }
+.tc-project .tc-card-controls select { padding: 5px 6px; font-size: 12px; height: 32px; }
+.tc-project .tc-card-controls small { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.tc-project .tc-archive-action { background: var(--bg-base); border: var(--tc-line); padding: 5px 8px; font-size: 12px; }
+.tc-project .tc-archive-action:hover { color: var(--accent); }
+.tc-archive-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill,minmax(min(100%,235px),1fr)); }
+.tc-archive-info { margin: 0 0 14px; }
+.tc-board-empty { text-align: center; padding: 22px 10px; color: var(--text-muted); font-size: 12px; border: 1px dashed var(--border-default); border-radius: 10px; }
+.tc-column-form { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 12px; border-radius: 12px; padding: 16px; margin-bottom: 16px; border: var(--tc-line); background: var(--bg-base); }
+.tc-project .tc-column-form :is(strong,p) { grid-column: 1/-1; }
+.tc-project .tc-column-form :is(select,input) { background: var(--bg-elevated); width: 100%; }
+.tc-project .tc-column-form .tc-actions { grid-column: -2/-1; }
+.tc-project .tc-delete-confirm { background: #c53742; color: white; }
+.tc-project .tc-delete-confirm:enabled:hover { background: #a11b29; color: white; }
+@container (max-width: 590px) {
+  .tc-board-bar { align-items: stretch; flex-direction: column; }
+  .tc-board-tools { margin: 0; flex-wrap: wrap; }
+  .tc-board-tools button { flex: 1 0 auto; font-size: 13px; padding-inline: 6px; gap: 5px; }
+  .tc-board .tc-board-bar .pm-folders { max-width: none; }
+  .tc-column-form { grid-template-columns: minmax(0,1fr); }
+  .tc-board .tc-lanes { grid-auto-columns: 88%; scroll-snap-type: x proximity; }
+  .tc-lanes section { scroll-snap-align: start; }
+  .tc-project .tc-lane-title button { width: 34px; min-height: 36px; }
+}

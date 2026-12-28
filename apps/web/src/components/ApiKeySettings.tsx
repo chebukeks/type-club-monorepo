@@ -9,11 +9,13 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { apiKeysApi, ApiKeyItem, ApiKeyCreatedItem } from "../api";
+import { useInstance } from "../context/InstanceContext"
 import { useLanguage } from "../context/LanguageContext";
 import { getMcpSetup, mcpClients, type McpClient } from "./mcpSetup";
 
 export function ApiKeySettings() {
   const { t } = useLanguage();
+  const { api_keys_enabled } = useInstance()
   const [keys, setKeys] = useState<ApiKeyItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -255,6 +257,7 @@ export function ApiKeySettings() {
           <p className="text-sm text-gray-600 dark:text-gray-300">{t("settings.mcp.step1")}</p>
           <button
             type="button"
+            disabled={!api_keys_enabled}
             onClick={() => {
               setKeyName(mcpClients[client] || "Type Club MCP");
               setError("");
@@ -370,6 +373,7 @@ export function ApiKeySettings() {
               </div>
               <button
                 type="button"
+                disabled={!api_keys_enabled}
                 onClick={() => setShowCreateModal(true)}
                 className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
               >
@@ -445,8 +449,8 @@ export function ApiKeySettings() {
 
       {/* Modal 1: Create Key Modal */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-gray-900 rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-200 dark:border-gray-800 space-y-5 my-auto">
+        <div className="animate-in fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
+          <div className="animate-in zoom-in-95 bg-white dark:bg-gray-900 rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-200 dark:border-gray-800 space-y-5 my-auto">
             <div className="flex items-center justify-between pb-3 border-b border-gray-100 dark:border-gray-800">
               <div className="flex items-center gap-2">
                 <span className="p-1 rounded-md bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400">
@@ -584,8 +588,8 @@ export function ApiKeySettings() {
 
       {/* Modal 2: Success Modal with Key & Injected Config Snippet */}
       {createdKey && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-gray-900 rounded-2xl max-w-xl w-full p-6 sm:p-7 shadow-2xl border border-gray-200 dark:border-gray-800 space-y-5 my-8">
+        <div className="animate-in fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
+          <div className="animate-in zoom-in-95 bg-white dark:bg-gray-900 rounded-2xl max-w-xl w-full p-6 sm:p-7 shadow-2xl border border-gray-200 dark:border-gray-800 space-y-5 my-8">
             <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-bold text-base">
               <ShieldCheck size={20} />
               <span>{t("settings.mcp.createdSuccess")}</span>
@@ -634,8 +638,8 @@ export function ApiKeySettings() {
 
       {/* Modal 3: Custom Revoke Confirmation Modal */}
       {keyToRevoke && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-gray-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-200 dark:border-gray-800 space-y-4 my-8">
+        <div className="animate-in fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
+          <div className="animate-in zoom-in-95 bg-white dark:bg-gray-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-200 dark:border-gray-800 space-y-4 my-8">
             <div className="flex items-center gap-3">
               <span className="p-2 rounded-xl bg-red-100 dark:bg-red-950/60 text-red-600 dark:text-red-400 shrink-0">
                 <Trash2 size={18} />

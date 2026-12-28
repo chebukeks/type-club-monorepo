@@ -7,7 +7,7 @@ from typing import Annotated, Literal, get_args
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -70,8 +70,32 @@ class Draft(BaseModel):
 
 Role = Literal["co_author", "editor"]
 Permission = Literal["create_articles", "create_folders", "manage_articles", "manage_folders", "invite", "manage_members",
-                     "board_read", "board_move"]
-Stage = Literal["idea", "writing", "review", "ready"]
+                     "board_read", "board_move", "board_archive", "board_restore",
+                     "board_add_column", "board_rename_column", "board_delete_column"]
+Stage = Annotated[str, Field(min_length=1, max_length=16, pattern="^[a-z0-9_]+$")]
+
+
+def columns(project: Project):
+    # Unnamed built-ins retain their localized label until explicitly renamed.
+    return project.board_columns or [{"id": key, "name": None} for key in ("idea", "writing", "review", "ready")]
+
+
+class ColumnName(Input):
+    name: str = Field(min_length=1, max_length=48)
+
+
+class RenameColumn(ColumnName):
+    expected: str | None
+
+
+class RemoveColumn(Input):
+    expected: str | None
+    destination: Stage | None = None
+
+
+class ArchiveChange(Input):
+    expected: Stage
+    archived: bool
 
 
 class StageChange(Input):
@@ -154,17 +178,25 @@ async def reconcile(db, project, article_id=None, user_id=None):
 
 @router.get("")
 async def projects(db: DB, user: ProjectReader, tree: bool = False):
-    items = await db.execute(select(Project.id, Project.name, Project.listed,
+    query = (select(Project.id, Project.name, Project.listed,
         (Project.owner_id == user.id).label("owner"), ProjectMember.accepted, ProjectMember.role,
         User.nickname).join(User, User.id == Project.owner_id).outerjoin(ProjectMember,
         (ProjectMember.project_id == Project.id) & (ProjectMember.user_id == user.id))
         .where((Project.owner_id == user.id) | (ProjectMember.user_id == user.id)).order_by(Project.name))
+    if tree:
+        query = query.add_columns(ProjectMember.permissions)
+    items = await db.execute(query)
     rows = items.mappings().all()
     if not tree:
         return rows
     # Invitations expose only the project name and role until acceptance.
     result = [dict(row) for row in rows]
     joined = {row["id"]: row for row in result if row["owner"] or row["accepted"]}
+    for row in result:
+        if row["owner"]:
+            row["permissions"] = list(get_args(Permission))
+        elif not row["accepted"]:
+            row.pop("permissions")
     if joined:
         for pid, folders in await db.execute(select(Project.id, Project.folders).where(Project.id.in_(joined))):
             joined[pid].update(folders=folders or [], articles=[])
@@ -223,10 +255,11 @@ async def contents(db, pid, public=False, include_links=False, uid=None, board=F
     else:
         query = query.add_columns(ProjectArticle.document_name, Article.updated_at)
         if board:
-            query = query.add_columns(ProjectArticle.board_stage)
+            query = query.add_columns(ProjectArticle.board_stage, ProjectArticle.board_archived)
     if not public and uid:
         if covers:
-            query = query.add_columns(func.substr(Article.published_content, 1, 4096).label("opening"))
+            query = query.add_columns(reader_title_sql().label("reader_title"),
+                                      func.substr(Article.published_content, 1, 4096).label("opening"))
         if config.participant_sync_enabled:
             query = query.add_columns(Article.download_roles)
         grants = await db.execute(select(CollaborationMember.article_id, CollaborationMember.role)
@@ -254,12 +287,14 @@ async def contents(db, pid, public=False, include_links=False, uid=None, board=F
     return (await db.execute(query.order_by(ProjectArticle.folder, title))).mappings().all()
 
 
-@router.get("/{pid}/public")
-async def public_project(pid: int, db: DB):
-    project = await db.get(Project, pid)
-    if not project or not project.listed:
+@router.get("/{token}/public")
+async def public_project(token: str, db: DB):
+    project = await db.scalar(select(Project).where(
+        Project.reader_token == token, Project.listed, Project.deleted_at.is_(None)
+    )) if len(token) == 32 else None
+    if not project:
         raise HTTPException(404, "Project unavailable")
-    return {"name": project.name, "articles": await contents(db, pid, True, project.include_links)}
+    return {"name": project.name, "articles": await contents(db, project.id, True, project.include_links)}
 
 
 @router.post("/{pid}/links/{role}")
@@ -322,40 +357,136 @@ async def detail(pid: int, db: DB, user: ProjectReader):
     links = {}
     if "invite" in permissions and getattr(user, "_api_key", None) is None:
         links = dict((await db.execute(select(ProjectLink.role, ProjectLink.token).where(ProjectLink.project_id == pid))).all())
+    board = "board_read" in permissions and has_scope(user, "board:read")
     return {"name": project.name, "listed": project.listed, "include_links": project.include_links,
+            **({"reader_token": project.reader_token} if project.listed and getattr(user, "_api_key", None) is None else {}),
+            **({"board_columns": columns(project)} if board else {}),
             "owner_nickname": await db.scalar(select(User.nickname).where(User.id == project.owner_id)),
             "folders": project.folders, "permissions": permissions, "links": links,
             "articles": await contents(db, pid, uid=user.id,
-                                       board="board_read" in permissions and has_scope(user, "board:read"),
+                                       board=board,
                                        covers=getattr(user, "_api_key", None) is None),
             "members": members.mappings().all()}
 
 
 @router.patch("/{pid}/articles/{aid}/stage")
 async def move_card(pid: int, aid: int, data: StageChange, db: DB, user: BoardMover):
-    project = await access(db, pid, user, permission="board_move", lock=True)
+    project = await board_access(db, pid, user, "board_move")
+    if data.stage not in {c["id"] for c in columns(project)}:
+        raise HTTPException(409, "Unknown board column")
+    item = await board_card(db, pid, aid, data.expected)
+    if item.board_archived:
+        raise HTTPException(409, "Restore this card before moving it")
+    item.board_stage = data.stage
+    await db.commit()
+    return {"board_stage": data.stage}
+
+
+async def board_access(db, pid, user, permission):
+    project = await access(db, pid, user, permission=permission, lock=True)
     if "board_read" not in await rights(db, project, user):
         raise HTTPException(403, "Board access required")
+    return project
+
+
+async def board_card(db, pid, aid, expected):
     item = await db.scalar(select(ProjectArticle).join(Article).where(
         ProjectArticle.project_id == pid, ProjectArticle.article_id == aid,
         Article.access_state != "blocked").with_for_update(of=ProjectArticle))
     if not item:
         raise HTTPException(404, "Article unavailable")
-    if item.board_stage != data.expected:
+    if item.board_stage != expected:
         raise HTTPException(409, "Card moved. Refresh the board.")
-    item.board_stage = data.stage
+    return item
+
+
+@router.patch("/{pid}/articles/{aid}/archive")
+async def archive_card(pid: int, aid: int, data: ArchiveChange, db: DB, user: Account):
+    await board_access(db, pid, user, "board_archive" if data.archived else "board_restore")
+    item = await board_card(db, pid, aid, data.expected)
+    item.board_archived = data.archived
     await db.commit()
-    return {"board_stage": data.stage}
+    return {"board_archived": data.archived}
+
+
+def column_index(items, key, expected):
+    for i, column in enumerate(items):
+        if column["id"] == key and column["name"] == expected:
+            return i
+    raise HTTPException(409, "Board column changed")
+
+
+def unique_name(items, name, exclude=None):
+    if any(c["id"] != exclude and (c["name"] or c["id"]).casefold() == name.casefold() for c in items):
+        raise HTTPException(409, "Column already exists")
+
+
+@router.post("/{pid}/columns", status_code=201)
+async def add_column(pid: int, data: ColumnName, db: DB, user: Account):
+    project = await board_access(db, pid, user, "board_add_column")
+    items = columns(project)
+    unique_name(items, data.name)
+    column = {"id": uuid4().hex[:16], "name": data.name}
+    project.board_columns = [*items, column]
+    await db.commit()
+    return column
+
+
+@router.patch("/{pid}/columns/{key}")
+async def rename_column(pid: int, key: Stage, data: RenameColumn, db: DB, user: Account):
+    project = await board_access(db, pid, user, "board_rename_column")
+    items = columns(project)
+    index = column_index(items, key, data.expected)
+    unique_name(items, data.name, key)
+    column = {"id": key, "name": data.name}
+    project.board_columns = [*items[:index], column, *items[index + 1:]]
+    await db.commit()
+    return column
+
+
+@router.post("/{pid}/columns/{key}/remove")
+async def remove_column(pid: int, key: Stage, data: RemoveColumn, db: DB, user: Account):
+    project = await board_access(db, pid, user, "board_delete_column")
+    items = columns(project)
+    column_index(items, key, data.expected)
+    remaining = [c for c in items if c["id"] != key]
+    if not remaining:
+        raise HTTPException(409, "The board must have at least one column")
+    affected = (ProjectArticle.project_id == pid, ProjectArticle.board_stage == key)
+    if await db.scalar(select(ProjectArticle.article_id).where(*affected).limit(1)):
+        if "board_move" not in await rights(db, project, user):
+            raise HTTPException(403, "Moving cards requires permission")
+        if data.destination not in {c["id"] for c in remaining}:
+            raise HTTPException(409, "Choose a destination for all cards")
+        # Update archived and trashed cards too, so restores always have a valid stage.
+        await db.execute(update(ProjectArticle).where(*affected).values(board_stage=data.destination))
+    project.board_columns = remaining
+    await db.commit()
+    return True
 
 
 @router.post("/{pid}/visibility")
 async def visibility(pid: int, listed: bool, db: DB, user: Account, include_links: bool | None = None):
     project = await access(db, pid, user, owner=True, lock=True)
     project.listed = listed
+    if not listed:
+        project.reader_token = None
+    elif not project.reader_token:
+        project.reader_token = token_urlsafe(24)
     if include_links is not None:
         project.include_links = include_links
     await db.commit()
     return True
+
+
+@router.post("/{pid}/reader-link")
+async def rotate_reader_link(pid: int, db: DB, user: Account):
+    project = await access(db, pid, user, owner=True, lock=True)
+    if not project.listed or project.deleted_at:
+        raise HTTPException(404, "Project unavailable")
+    project.reader_token = token_urlsafe(24)
+    await db.commit()
+    return {"reader_token": project.reader_token}
 
 
 def folder_path(value: str) -> str:
@@ -459,7 +590,8 @@ async def draft(pid: int, data: Draft, db: DB, user: ProjectContributor):
     db.add(article)
     await db.flush()
     aid = article.id
-    db.add(ProjectArticle(project_id=pid, article_id=aid, folder=await destination(db, project, user, data.folder)))
+    db.add(ProjectArticle(project_id=pid, article_id=aid, board_stage=columns(project)[0]["id"],
+                          folder=await destination(db, project, user, data.folder)))
     await db.flush()
     await reconcile(db, project, article_id=aid)
     await db.commit()
@@ -479,7 +611,7 @@ async def place(pid: int, aid: int, data: Placement, db: DB, user: ProjectContri
         raise HTTPException(403, "Missing project permission")
     folder = await destination(db, project, user, data.folder)
     if not item:
-        item = ProjectArticle(project_id=pid, article_id=aid)
+        item = ProjectArticle(project_id=pid, article_id=aid, board_stage=columns(project)[0]["id"])
         db.add(item)
     if item.folder and item.folder != folder:
         project.folders = sorted(set(project.folders) | paths(item.folder))
@@ -556,8 +688,8 @@ async def manageable(db, pid, uid, user):
 @router.post("/{pid}/members/{uid}")
 async def update_member(pid: int, uid: int, data: Membership, db: DB, user: Account):
     project, member, allowed = await manageable(db, pid, uid, user)
-    if "board_move" in data.permissions and "board_read" not in data.permissions:
-        raise HTTPException(422, "Moving cards requires board access")
+    if "board_read" not in data.permissions and any(p.startswith("board_") for p in data.permissions):
+        raise HTTPException(422, "Board access required")
     if not data.permissions <= allowed:
         raise HTTPException(403, "Cannot grant higher privileges")
     member.role = data.role

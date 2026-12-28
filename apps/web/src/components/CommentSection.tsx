@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { handleSendKey, ReplyPreview, type Reply } from '@type-club/editor'
 import { Link, useLocation } from "react-router-dom";
 import { commentsApi, Comment } from "../api";
+import { useInstance } from "../context/InstanceContext"
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { Reply as ReplyIcon, Send, Trash2, Pencil, Check, X } from "lucide-react";
@@ -15,6 +16,7 @@ const PAGE_SIZE = 20;
 
 export default function CommentSection({ articleId }: Props) {
   const { user } = useAuth();
+  const { comments_open } = useInstance()
   const { t, language } = useLanguage();
   const [comments, setComments] = useState<Comment[]>([]);
   const [total, setTotal] = useState(0);
@@ -163,7 +165,9 @@ export default function CommentSection({ articleId }: Props) {
         </div>
       </div>
 
-      {user ? (
+      {!comments_open ? <p className="mb-6 text-sm text-gray-500">
+        {t("instance.disabledComments")}
+      </p> : user ? (
         <form onSubmit={handleSubmit} className="mb-6">
           {reply && <ReplyPreview t={t} reply={reply} cancel={() => { setReply(undefined); composer.current?.focus() }}/>}
           <textarea
@@ -255,13 +259,13 @@ export default function CommentSection({ articleId }: Props) {
                 )}
                 {user && editingId !== comment.id && (
                   <div className="flex items-center gap-2 mt-2">
-                    <button disabled={submitting} onClick={() => {
+                    {comments_open && <button disabled={submitting} onClick={() => {
                       setReply({ id: comment.id, nickname: comment.author_nickname, text: comment.content })
                       composer.current?.focus({ preventScroll: true })
                       composer.current?.scrollIntoView({ block: 'center' })
                     }} className="flex items-center gap-1 text-xs text-gray-500 hover:text-blue-600">
                       <ReplyIcon size={13}/> {t('chat.reply')}
-                    </button>
+                    </button>}
                     {isAuthor && (
                       <button
                         onClick={() => startEdit(comment)}

@@ -1,3 +1,4 @@
+import { useInstance } from "../context/InstanceContext"
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { MarkdownDrop } from "../components/MarkdownDrop";
@@ -17,6 +18,7 @@ import {
 export default function Home() {
   const { user } = useAuth();
   const { t } = useLanguage();
+  const instance = useInstance()
   const navigate = useNavigate();
 
   const [communityArticles, setCommunityArticles] = useState<ArticleListItem[]>([]);
@@ -133,15 +135,16 @@ export default function Home() {
                 <span className="truncate">{user ? t('home.myArticles') : t('auth.login')}</span>
               </Link>
 
-              <Link
+              {!instance.private && <Link
                 to="/download"
                 className="flex-1 h-[38px] px-2 flex items-center justify-center gap-1.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-[13px] font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors shadow-xs"
                 title={t('nav.download')}
               >
                 <Download size={14} className="text-gray-400 shrink-0" />
                 <span className="truncate">{t('nav.download')}</span>
-              </Link>
+              </Link>}
             </div>
+            {user?.instance_owner && <Link className="text-center text-sm text-blue-600 dark:text-blue-400" to="/settings/instance/manage">{t("instance.manage")}</Link>}
             {user && <Link to="/projects" className="w-full h-[38px] flex items-center justify-center gap-1.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-[13px] font-medium text-gray-800 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors shadow-xs [&_svg]:text-gray-400"
             ><Folders size={17}/>{t('project.projects')}</Link>}
           </div>
@@ -205,12 +208,12 @@ export default function Home() {
                 >
                   {t('auth.login')}
                 </Link>
-                <Link
+                {instance.registration_open && <Link
                   to="/register"
                   className="px-3.5 py-1.5 rounded-lg border border-gray-200 dark:border-gray-800 text-xs font-medium hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
                 >
                   {t('auth.register')}
-                </Link>
+                </Link>}
               </div>
             </div>
           ) : loadingMy ? (

@@ -5,7 +5,7 @@ import { visitTasks } from '@type-club/editor/src/editor/taskIdentity.js'
 import type { TypeClubApiClient } from './apiClient.js'
 
 const id = z.number().int().positive()
-const stage = z.enum(['idea', 'writing', 'review', 'ready'])
+const stage = z.string().regex(/^(?:idea|writing|review|ready|[a-f0-9]{16})$/)
 const project = { project_id: id }
 const folder = z.string().max(320).default('')
 const confirm = z.literal(true).describe('Only after the user approves sharing or sending')
@@ -21,9 +21,9 @@ async function result(run: () => Promise<unknown>) {
 export function registerWorkspaceTools(server: McpServer, api: TypeClubApiClient) {
   server.tool('list_projects', 'List projects and pending invitations (projects:read).', {},
     () => result(() => api.listProjects()))
-  server.tool('get_project', 'Read project folders, members, article metadata and permissions (projects:read). Includes board_stage with board:read and project permission.',
+  server.tool('get_project', 'Read project folders, members, article metadata and permissions (projects:read). Includes board_columns, board_archived and board_stage with board:read and project permission.',
     project, ({ project_id }) => result(() => api.getProject(project_id)))
-  server.tool('move_project_card', 'Move a card without publishing or editing text. Requires projects:read, board:read, board:move and project permissions.',
+  server.tool('move_project_card', 'Move a non-archived card using a board_columns ID from get_project, without publishing or editing text. Requires projects:read, board:read, board:move and project permissions.',
     { ...project, article_id: id, expected: stage.describe('Current board_stage from get_project'), stage },
     ({ project_id, article_id, expected, stage }) => result(() => api.moveProjectCard(project_id, article_id, expected, stage)))
   server.tool('create_project', 'Create a project (projects:write).',

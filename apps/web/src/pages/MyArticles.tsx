@@ -170,7 +170,7 @@ function ArticleList() {
             {filterCount > 0 && <span className="max-sm:absolute max-sm:top-0 max-sm:right-0 max-sm:bg-blue-600 max-sm:text-white max-sm:text-[10px] max-sm:size-4 max-sm:rounded-full max-sm:leading-4 sm:text-blue-600 sm:dark:text-blue-400">{filterCount}</span>}
           </button>
           {filtersOpen && (
-            <div id="my-articles-filters" className="absolute right-0 top-full z-20 mt-2 w-64 max-w-[calc(100vw-2rem)] max-h-[60dvh] overflow-y-auto space-y-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-3 shadow-lg">
+            <div id="my-articles-filters" className="animate-in fade-in slide-in-from-top-2 absolute right-0 top-full z-20 mt-2 w-64 max-w-[calc(100vw-2rem)] max-h-[60dvh] overflow-y-auto space-y-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-3 shadow-lg">
               <fieldset>
                 <legend className="mb-1 text-sm font-semibold">{t('myArticles.filterRoles')}</legend>
                 {ALL_ROLES.map((role) => (

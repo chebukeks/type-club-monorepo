@@ -1,3 +1,4 @@
+import { scrollBehavior } from "../motion";
 import { useState, useEffect, useRef } from "react";
 import { List, X, BookOpen, MessageSquare, Plus, Minus, FileText } from "lucide-react";
 import type { TocItem, SuggestionItem } from "@type-club/editor";
@@ -35,7 +36,7 @@ export default function TableOfContents({
     const offset = row.top - list.getBoundingClientRect().top + (row.height - list.clientHeight) / 2;
     list.scrollBy({
       top: offset,
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+      behavior: scrollBehavior(),
     });
   }, [activePos, isEditor, variant]);
 
@@ -221,7 +222,7 @@ export default function TableOfContents({
       >
         <button
           onClick={() => setOpen(!open)}
-          className="relative p-3.5 rounded-full bg-blue-600 hover:bg-blue-700 active:scale-95 text-white shadow-xl shadow-blue-500/25 transition-all duration-200 flex items-center justify-center group"
+          className="relative p-3.5 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-xl shadow-blue-500/25 transition-all duration-200 flex items-center justify-center group"
           title={t('toc.tocAndSuggestions')}
         >
           <List size={20} className="transition-transform group-hover:rotate-6" />

@@ -16,7 +16,7 @@ export function MarkdownDrop() {
   const [saving, setSaving] = useState(false)
   const [problem, setProblem] = useState<Problem>()
   const userId = user?.id
-  const verified = user?.email_verified
+  const verified = (user?.can_participate ?? user?.email_verified)
 
   useEffect(() => {
     let current = true
