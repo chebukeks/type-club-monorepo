@@ -1,0 +1,8 @@
+Projects now have boards: Idea, In progress, In review and Ready columns, card dragging, an archive with restore, and separate permissions to view the board and move cards; Ready does not publish an article.
+Web projects now have an explorer for folders and materials with subfolder search, article and folder management from cards, and article moving.
+On desktop, projects and boards open in tabs, and articles and folders can be created, renamed, deleted and dragged from the sidebar.
+Public project page links are now random; the owner can change or revoke the link, and re-enabling the page creates a new address.
+The desktop app now imports and exports Jupyter Notebook (.ipynb) and LaTeX (.tex): import creates a Markdown draft, export preserves the document structure.
+API keys and MCP now have a Suggestions permission: an agent can propose changes without direct editing access.
+Private team installations and web-based server management are added: link invitations, registration, comments, API keys, account suspension and restoration.
+Web interface animations and responsiveness are improved; es-toolkit is updated with a security fix.
