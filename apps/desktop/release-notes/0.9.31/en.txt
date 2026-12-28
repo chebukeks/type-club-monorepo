@@ -1,0 +1,8 @@
+File sync is now enabled in the desktop app: link local Markdown files to Type Club articles, choose manual or automatic mode, compare versions by fragment, work offline and pause syncing.
+Folders can be linked to projects with tree review, subfolder modes, personal .typeclubignore rules, automatic inclusion of new files and Git branch checks.
+Co-authors can exchange a working version from a file, while advisors can send suggestions; the author sees them in the article and can accept or reject them.
+By default, changes saved by the author immediately update the article for readers; automatic updates can be disabled in publication settings to publish changes manually.
+My Articles now has an "Articles in projects" filter, project links under each article and Shift-click deletion to trash; projects open on a separate page.
+In the formula editor, pressing $ still turns selected text into an inline formula, while a quick double press of $ promotes it to a separate block; the copy button next to OK copies the entire formula.
+External images can now be used as article covers; cover selection is faster, and Mermaid diagrams redraw when the theme changes.
+The installed Windows app preserves Markdown associations and adds New → Markdown to File Explorer; desktop settings are more responsive.
