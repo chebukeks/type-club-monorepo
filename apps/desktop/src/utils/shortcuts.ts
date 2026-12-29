@@ -1,6 +1,7 @@
 import type { TranslationKey } from '@type-club/editor'
 
 export const shortcuts = {
+  newWindow: ['files', 'menu.file.newWindow', 'Mod+Alt+KeyN'],
   newFile: ['files', 'menu.file.newFile', 'Mod+KeyN'],
   newFolder: ['files', 'menu.file.newFolder', 'Mod+Shift+KeyN'],
   openFile: ['files', 'menu.file.openFile', 'Mod+KeyO'],

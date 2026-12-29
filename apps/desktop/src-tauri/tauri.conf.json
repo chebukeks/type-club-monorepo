@@ -15,7 +15,7 @@
     "security": {
       "capabilities": [{
         "identifier": "workspace-events",
-        "windows": ["main"],
+        "windows": ["main", "editor-*"],
         "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
       }]
     },

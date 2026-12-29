@@ -147,7 +147,7 @@ pub async fn check_update(app: AppHandle, state: State<'_, Pending>) -> Response
 
 #[tauri::command]
 pub async fn download_update(
-    app: AppHandle,
+    app: tauri::WebviewWindow,
     state: State<'_, Pending>,
     version: String,
 ) -> Response<String> {
@@ -168,7 +168,7 @@ pub async fn download_update(
                 let percent = (100 * downloaded).checked_div(total).unwrap_or(0).min(100);
                 if last != Some(percent) {
                     let _ = app.emit_to(
-                        "main",
+                        app.label(),
                         "preview-progress",
                         json!({"bytesDownloaded":downloaded,"totalBytes":total,"percent":percent}),
                     );

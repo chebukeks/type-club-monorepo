@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { FileEntry } from '../../types'
-import { sidebarRows } from '../sidebarRows'
+import { isRenameTarget, sidebarRows } from '../sidebarRows'
+
+test('only the row that started renaming mounts an input', () => {
+  const path = 'a/b/file.md'
+  const roots = [undefined, 'a', 'a/b', path]
+  for (const pinnedRoot of roots) {
+    const target = { path, type: 'file' as const, pinnedRoot }
+    assert.deepEqual(roots.filter(root => isRenameTarget(target, path, root)), [pinnedRoot])
+    assert.equal(isRenameTarget(target, 'a/other.md', pinnedRoot), false)
+  }
+  assert.equal(isRenameTarget(null, path), false)
+})
 
 const file = (path: string): FileEntry => ({
   name: path.split('/').pop()!, path, isDirectory: false,

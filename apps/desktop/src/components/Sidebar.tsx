@@ -3,7 +3,7 @@ import { api } from '../api'
 import { SyncIndicator } from './SyncIndicator'
 import { ArticleTrash, ContextPopup } from '@type-club/editor'
 import { SidebarRows } from './SidebarRows'
-import { folderOpen, sidebarRows } from '../utils/sidebarRows'
+import { folderOpen, isRenameTarget, sidebarRows } from '../utils/sidebarRows'
 import { memo, useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useEditor } from '../context/EditorContext'
 import type { useOnlineProjects } from './OnlineProjects'
@@ -222,7 +222,7 @@ export function Sidebar({ width, projects }: { width: number; projects: ReturnTy
       window.alert(t('sidebar.copyFileError'))
     }
   }, [t])
-  const [contextMenu, setContextMenu] = useState<{ x: number, y: number, path: string, type: 'file' | 'folder', name: string } | null>(null)
+  const [contextMenu, setContextMenu] = useState<{ x: number, y: number, path: string, type: 'file' | 'folder', name: string, pinnedRoot?: string } | null>(null)
   const [onlineMenu, setOnlineMenu] = useState<{ x: number, y: number, article: ArticleListItem } | null>(null)
 
   const [savedCtxMenu, setSavedCtxMenu] = useState<typeof contextMenu>(null)
@@ -331,13 +331,13 @@ export function Sidebar({ width, projects }: { width: number; projects: ReturnTy
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [selectedFilePath, copyFile])
 
-  const handleContextMenu = useCallback((e: React.MouseEvent, path: string, type: 'file' | 'folder', name: string) => {
+  const handleContextMenu = useCallback((e: React.MouseEvent, path: string, type: 'file' | 'folder', name: string, pinnedRoot?: string) => {
     e.preventDefault()
     e.stopPropagation()
     if (type === 'file') {
       setSelectedFilePath(path)
     }
-    setContextMenu({ x: e.clientX, y: e.clientY, path, type, name })
+    setContextMenu({ x: e.clientX, y: e.clientY, path, type, name, pinnedRoot })
   }, [])
 
   const normalizePath = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
@@ -369,7 +369,7 @@ export function Sidebar({ width, projects }: { width: number; projects: ReturnTy
     void openFile(filePath, fileName)
   }, [openFile])
   // Keep the editor context out of each row. Only the active file needs its outline.
-  const rowProps = (entry: FileEntry) => ({
+  const rowProps = (entry: FileEntry, pinnedRoot?: string) => ({
     entry, dispatch, createFile, createFolder, setActiveExplorerPath, renameItem, moveItem,
     onFileClick, onContextMenu: handleContextMenu, toggleFolderExpanded, expandedFolders,
     isActiveFile: !entry.isDirectory && entry.path === activeTab?.filePath,
@@ -377,7 +377,7 @@ export function Sidebar({ width, projects }: { width: number; projects: ReturnTy
     activeToc: entry.path === activeTab?.filePath && state.tocLayoutMode === 'separate'
       ? state.activeToc : undefined,
     creating: state.creating?.targetPath === entry.path ? state.creating : null,
-    isRenaming: state.renaming?.path === entry.path,
+    isRenaming: isRenameTarget(state.renaming, entry.path, pinnedRoot),
   })
   const onlineUsername = user?.nickname || 'username'
   return (
@@ -795,7 +795,8 @@ export function Sidebar({ width, projects }: { width: number; projects: ReturnTy
                               }}
                             >
                               {pinnedRows.map(({ entry: item, depth }) => (
-                                <FileTreeItem key={item.path} {...rowProps(item)} depth={depth}
+                                <FileTreeItem key={item.path} {...rowProps(item, pinnedPath)} depth={depth}
+                                  onContextMenu={(e, path, type, name) => handleContextMenu(e, path, type, name, pinnedPath)}
                                   expandedFolders={expanded} toggleFolderExpanded={togglePinned}
                                   isPinned={depth === 0} />
                               ))}
@@ -887,7 +888,7 @@ export function Sidebar({ width, projects }: { width: number; projects: ReturnTy
                   {t('sidebar.newFolderHere')}
                 </button>
                 <div className="border-t border-[var(--border-default)] my-1 mx-1.5 opacity-80" />
-                <button className="menu-item enabled" onClick={() => { startRenaming(menu.path, menu.type); setContextMenu(null) }}>
+                <button className="menu-item enabled" onClick={() => { startRenaming(menu.path, menu.type, menu.pinnedRoot); setContextMenu(null) }}>
                   {t('sidebar.rename')}
                 </button>
                 <button className="menu-item enabled" onClick={() => {
@@ -965,7 +966,7 @@ export function Sidebar({ width, projects }: { width: number; projects: ReturnTy
                   )
                 })()}
                 <div className="border-t border-[var(--border-default)] my-1 mx-1.5 opacity-80" />
-                <button className="menu-item enabled" onClick={() => { startRenaming(menu.path, menu.type); setContextMenu(null) }}>
+                <button className="menu-item enabled" onClick={() => { startRenaming(menu.path, menu.type, menu.pinnedRoot); setContextMenu(null) }}>
                   {t('sidebar.rename')}
                 </button>
                 <button className="menu-item enabled" onClick={() => {

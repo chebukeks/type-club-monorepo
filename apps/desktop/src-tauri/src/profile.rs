@@ -140,7 +140,7 @@ pub async fn import_electron_profile(
     state: Session<'_>,
     include_history: bool,
 ) -> Response<Value> {
-    if window.label() != "main" {
+    if !crate::windows_ui::editor(window.label()) {
         return Err("invalid caller".into());
     }
     let paths = window.app_handle().path();

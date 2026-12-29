@@ -78,10 +78,13 @@ pub fn restore(window: &WebviewWindow) {
 
 #[tauri::command]
 pub fn sync_tray(window: WebviewWindow, open: String, quit: String) -> Response<()> {
-    if window.label() != "main" {
-        return Err("Main window required".into());
+    if !crate::windows_ui::editor(window.label()) {
+        return Err("Editor window required".into());
     }
     let app = window.app_handle();
+    if app.webview_windows().keys().filter(|label| crate::windows_ui::editor(label)).count() > 1 {
+        return crate::window_action(window, "destroy").map_err(|e| e.to_string());
+    }
     let err = |e: tauri::Error| e.to_string();
     let show = MenuItem::with_id(app, "restore", open, true, None::<&str>).map_err(err)?;
     let exit = MenuItem::with_id(app, "quit", quit, true, None::<&str>).map_err(err)?;
@@ -95,7 +98,7 @@ pub fn sync_tray(window: WebviewWindow, open: String, quit: String) -> Response<
         .tooltip("Type Club")
         .menu(&menu)
         .on_menu_event(|app, event| {
-            if let Some(window) = app.get_webview_window("main") {
+            if let Some(window) = crate::windows_ui::file_target(app) {
                 match event.id().as_ref() {
                     "restore" => restore(&window),
                     "quit" => {

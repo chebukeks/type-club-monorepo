@@ -14,6 +14,8 @@ mod shell;
 mod spelling;
 mod updates;
 mod watch;
+mod windows_ui;
+use windows_ui::{build_editor, editor, theme_label};
 use files::{Entry, Workspace};
 use serde::Serialize;
 use std::path::PathBuf;
@@ -193,20 +195,26 @@ async fn rename_item(
 fn watch_workspace(
     window: WebviewWindow,
     state: Session<'_>,
-    active: State<'_, Mutex<Option<watch::Subscription>>>,
+    active: State<'_, Watchers>,
     folder: Option<PathBuf>,
     files: Vec<PathBuf>,
 ) -> Response<()> {
-    let mut current = active.lock().map_err(|e| e.to_string())?;
+    let mut subscriptions = active.lock().map_err(|e| e.to_string())?;
+    let current = subscriptions.entry(window.label().into()).or_default();
     access(&state, |ws| {
-        watch::update(&mut current, ws, folder, files, move |change| {
-            let _ = window.emit_to("main", "workspace-change", change);
+        watch::update(current, ws, folder, files, move |change| {
+            let _ = window.emit_to(window.label(), "workspace-change", change);
         })
     })
 }
 
+type Watchers = Mutex<std::collections::HashMap<String, Option<watch::Subscription>>>;
+
 #[tauri::command]
-fn startup_files(state: Session<'_>) -> Response<Vec<PathBuf>> {
+fn startup_files(window: WebviewWindow, state: Session<'_>) -> Response<Vec<PathBuf>> {
+    if window.label() != "main" {
+        return Ok(Vec::new());
+    }
     access(&state, |ws| {
         ws.started = true;
         Ok(std::mem::take(&mut ws.startup))
@@ -361,7 +369,7 @@ fn set_interface_zoom(window: WebviewWindow, percent: u16) -> tauri::Result<()> 
 #[tauri::command]
 fn window_action(window: WebviewWindow, action: &str) -> tauri::Result<()> {
     match action {
-        "ready" if window.label() == "main" && !window.is_visible()? => {
+        "ready" if editor(window.label()) && !window.is_visible()? => {
             window.show()?;
             window.set_focus()
         }
@@ -371,7 +379,7 @@ fn window_action(window: WebviewWindow, action: &str) -> tauri::Result<()> {
         "maximize" => window.maximize(),
         "close" => window.close(),
         "destroy" => {
-            if let Some(theme) = window.get_webview_window("theme") {
+            if let Some(theme) = window.get_webview_window(&theme_label(window.label())) {
                 let _ = theme.destroy();
             }
             placement::save(&window);
@@ -391,15 +399,13 @@ fn open_documents(app: &tauri::AppHandle, paths: &[PathBuf]) {
             Ok(Vec::new())
         }
     });
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = windows_ui::file_target(app) {
         if let Ok(files) = files
             && !files.is_empty()
         {
-            let _ = window.emit_to("main", "open-markdown", files);
+            let _ = window.emit_to(window.label(), "open-markdown", files);
         }
         background::restore(&window);
-        let _ = window.unminimize();
-        let _ = window.set_focus();
     }
 }
 
@@ -421,50 +427,24 @@ fn main() {
                 .skip(1)
                 .map(|p| PathBuf::from(&cwd).join(p))
                 .collect();
-            open_documents(app, &paths);
+            if paths.is_empty() && app.tray_by_id("sync").is_none() {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if windows_ui::create(&app, None).is_err() {
+                        open_documents(&app, &[]);
+                    }
+                });
+            } else {
+                open_documents(app, &paths);
+            }
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::Pending::default())
         .register_uri_scheme_protocol("typeclub-image", media::protocol)
         .manage(Mutex::new(ws))
         .setup(|app| {
-            use tauri::{WebviewWindowBuilder, webview::NewWindowResponse};
-            let handle = app.handle().clone();
-            let mut builder = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?;
-            let dir = profile::data_dir(&handle).map_err(std::io::Error::other)?;
-            if profile::portable(&handle) {
-                builder = builder.data_directory(dir.join("WebView2"));
-            }
-            if profile::installer_requested_import(&handle) {
-                builder = builder.initialization_script("window.__TYPECLUB_MIGRATE__ = true");
-            }
-            let main = builder
-                .visible(false)
-                .on_new_window(move |url, features| {
-                    if url.as_str() != "about:blank" {
-                        return NewWindowResponse::Deny;
-                    }
-                    // React renders the live theme panel into the opener's blank child.
-                    let child = WebviewWindowBuilder::new(
-                        &handle,
-                        "theme",
-                        tauri::WebviewUrl::External(url),
-                    )
-                    .window_features(features)
-                    .title(&handle.package_info().name)
-                    .inner_size(940.0, 700.0)
-                    .min_inner_size(640.0, 460.0)
-                    .on_navigation(|url| url.as_str() == "about:blank")
-                    .on_document_title_changed(|window, title| {
-                        let _ = window.set_title(&title);
-                    })
-                    .build();
-                    match child {
-                        Ok(window) => NewWindowResponse::Create { window },
-                        Err(_) => NewWindowResponse::Deny,
-                    }
-                })
-                .build()?;
+            let dir = profile::data_dir(app.handle()).map_err(std::io::Error::other)?;
+            let main = build_editor(app.handle(), "main")?;
             {
                 let history = history::History::load(&dir.join("history.json"));
                 access(&app.state(), |ws| {
@@ -473,20 +453,18 @@ fn main() {
                 })?;
                 placement::restore(&main, &dir);
             }
-            // Keep the window accessible even if the renderer fails before React mounts.
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_secs(4));
-                if matches!(main.is_visible(), Ok(false)) && main.app_handle().tray_by_id("sync").is_none() {
-                    let _ = main.show();
-                }
-            });
             Ok(())
         })
         .manage(printing::Jobs::default())
-        .manage(Mutex::new(None::<watch::Subscription>))
+        .manage(Watchers::default())
         .on_window_event(|window, event| {
-            if window.label() != "main" {
+            if !editor(window.label()) {
                 return;
+            }
+            if matches!(event, tauri::WindowEvent::Destroyed)
+                && let Ok(mut watchers) = window.state::<Watchers>().lock()
+            {
+                watchers.remove(window.label());
             }
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position }) =
                 event
@@ -494,7 +472,7 @@ fn main() {
                 && !files.is_empty()
             {
                 let _ = window.emit_to(
-                    "main",
+                    window.label(),
                     "markdown-drop",
                     serde_json::json!({
                         "files":files, "x":position.x, "y":position.y
@@ -502,7 +480,7 @@ fn main() {
                 );
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event
-                && let Some(view) = window.get_webview_window("main")
+                && let Some(view) = window.get_webview_window(window.label())
             {
                 api.prevent_close();
                 let _ = view.eval("window.dispatchEvent(new Event('preview-close'))");
@@ -553,6 +531,7 @@ fn main() {
             create_dir,
             rename_item,
             startup_files,
+            windows_ui::editor_window,
             window_action,
             set_interface_zoom,
             version

@@ -3,6 +3,7 @@
  */
 import React, { createContext, useContext, useReducer, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { closeAfterSync, trayEvents } from '../utils/syncPolicy'
+import { acceptsTab } from '../utils/tabTransfer'
 import { flushSync } from 'react-dom'
 import type { AppState, AppAction, FileEntry, ThemeMode, EditorMode, WordLimit, FocusMode, TocLayoutMode, StatsLayoutMode, AppTheme, Tab } from '../types'
 import { syncStore } from '../utils/syncStore'
@@ -83,6 +84,11 @@ function appReducer(state: AppState, action: AppAction): AppState {
         content: '', isModified: false, scrollTop: 0,
       }
       return { ...state, tabs: [...state.tabs, tab], activeTabId: tab.id }
+    }
+    case 'RECEIVE_TAB': {
+      const tab = action.payload
+      return appReducer({ ...state, tabs: [...state.tabs, tab], tabBarOpen: true },
+        { type: 'SET_ACTIVE_TAB', payload: { tabId: tab.id } })
     }
     case 'OPEN_FILE': {
       const { filePath, fileName, content, articleId } = action.payload
@@ -231,7 +237,7 @@ function appReducer(state: AppState, action: AppAction): AppState {
     case 'STOP_CREATING':
       return { ...state, creating: null }
     case 'START_RENAMING':
-      return { ...state, renaming: { path: action.payload.path, type: action.payload.itemType } }
+      return { ...state, renaming: { path: action.payload.path, type: action.payload.itemType, pinnedRoot: action.payload.pinnedRoot } }
     case 'STOP_RENAMING':
       return { ...state, renaming: null }
     case 'RENAME_TAB_PATHS': {
@@ -459,8 +465,9 @@ interface EditorContextValue {
   renameItem: (oldPath: string, newName: string, type: 'file' | 'folder') => Promise<void>
   deleteItem: (path: string, type: 'file' | 'folder', name: string) => Promise<void>
   showInExplorer: (path: string) => void
-  startRenaming: (path: string, type: 'file' | 'folder') => void
+  startRenaming: (path: string, type: 'file' | 'folder', pinnedRoot?: string) => void
   moveItem: (sourcePath: string, targetDirPath: string) => Promise<void>
+  moveTab: (tabId: string) => Promise<void>
   closeTab: (tabId: string) => Promise<void>
   setLanguage: (language: Locale) => Promise<void>
   t: (key: TranslationKey, params?: Record<string, string | number>) => string
@@ -1293,8 +1300,8 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   // --- Начать переименование ---
-  const startRenaming = useCallback((path: string, type: 'file' | 'folder') => {
-    dispatch({ type: 'START_RENAMING', payload: { path, itemType: type } })
+  const startRenaming = useCallback((path: string, type: 'file' | 'folder', pinnedRoot?: string) => {
+    dispatch({ type: 'START_RENAMING', payload: { path, itemType: type, pinnedRoot } })
   }, [])
 
   // --- Переименовать ---
@@ -1516,6 +1523,35 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
     })
     return () => { cleanupTray(); unsubscribe() }
   }, [flushEditor, confirmExit, saveTabAs, saveLocalTab, t])
+
+  useEffect(() => window.api.onReceiveTab?.(tab => {
+    const current = flushEditor()
+    if (!acceptsTab(current.tabs, tab, window.api.platform === 'win32')) return false
+    // Quick notes use the fixed id "draft" in every window.
+    const incoming = { ...tab, id: crypto.randomUUID() }
+    flushSync(() => dispatch({ type: 'RECEIVE_TAB', payload: incoming }))
+    return stateRef.current.activeTabId === incoming.id
+  }), [flushEditor])
+
+  const moving = useRef(new Set<string>())
+  const moveTab = useCallback(async (tabId: string) => {
+    if (!window.api.moveTab || moving.current.has(tabId)) return
+    const tab = flushEditor().tabs.find(item => item.id === tabId)
+    if (!tab) return
+    moving.current.add(tabId)
+    try {
+      const accepted = await window.api.moveTab(tab)
+      const latest = flushEditor().tabs.find(item => item.id === tabId)
+      if (!latest) return
+      if (accepted && latest.content === tab.content && latest.filePath === tab.filePath) {
+        dispatch({ type: 'CLOSE_TAB', payload: { tabId } })
+      } else window.alert(t('titlebar.moveFailed'))
+    } catch {
+      window.alert(t('titlebar.moveFailed'))
+    } finally {
+      moving.current.delete(tabId)
+    }
+  }, [flushEditor, t])
 
   // --- Закрытие вкладки с проверкой несохранённых изменений ---
   const closeTab = useCallback(async (tabId: string) => {
@@ -1745,6 +1781,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
       startCreating, setActiveExplorerPath,
       renameItem, deleteItem, showInExplorer, startRenaming, moveItem,
       closeTab,
+      moveTab,
       pinLocalPath, unpinLocalPath, reorderPinnedLocalPaths,
       pinOnlineArticle, unpinOnlineArticle, reorderPinnedOnlineArticles,
       createOnlineArticle,

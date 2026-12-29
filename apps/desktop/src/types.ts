@@ -188,7 +188,7 @@ export interface AppState {
   /** Активная папка для создания файлов/папок (выбранная в сайдбаре) */
   activeExplorerPath: string | null;
   /** Режим переименования файла/папки в Sidebar */
-  renaming: { path: string, type: 'file' | 'folder' } | null;
+  renaming: { path: string, type: 'file' | 'folder', pinnedRoot?: string } | null;
   /** Текущий режим темы (light | dark | system) */
   theme: ThemeMode;
   /** Выбранная дневная тема (ID) */
@@ -255,7 +255,7 @@ export type AppAction =
   | { type: 'MARK_SAVED'; payload: { tabId: string; filePath?: string; content?: string } }
   | { type: 'START_CREATING'; payload: { itemType: 'file' | 'folder', targetPath: string } }
   | { type: 'STOP_CREATING' }
-  | { type: 'START_RENAMING'; payload: { path: string; itemType: 'file' | 'folder' } }
+  | { type: 'START_RENAMING'; payload: { path: string; itemType: 'file' | 'folder'; pinnedRoot?: string } }
   | { type: 'STOP_RENAMING' }
   | { type: 'RENAME_TAB_PATHS'; payload: { oldPath: string; newPath: string } }
   | { type: 'SET_ACTIVE_EXPLORER_PATH'; payload: { path: string | null } }
@@ -279,6 +279,7 @@ export type AppAction =
   | { type: 'SAVE_SCROLL_POSITION'; payload: { tabId: string; scrollTop: number } }
   | { type: 'SET_TEXT_ZOOM'; payload: { zoom: number } }
   | { type: 'SET_DOCUMENT_ZOOM'; payload: { zoom: number } }
+  | { type: 'RECEIVE_TAB'; payload: Tab }
   | { type: 'REORDER_TABS'; payload: { fromIndex: number; toIndex: number } }
   | { type: 'SET_SIDEBAR_MODE'; payload: { mode: 'local' | 'online' } }
   | { type: 'SET_ONLINE_ARTICLES'; payload: { articles: ArticleListItem[] } }
@@ -354,6 +355,9 @@ export interface IElectronAPI {
   importElectronProfile?: (includeHistory: boolean) => Promise<void>;
   minimizeWindow: () => void;
   maximizeWindow: () => void;
+  newWindow?: () => Promise<void>;
+  moveTab?: (tab: Tab) => Promise<boolean>;
+  onReceiveTab?: (receive: (tab: Tab) => boolean) => () => void;
   closeWindow: () => void;
   openExternal: (url: string) => void;
   exportSource: (content: string, defaultName: string, format: 'tex' | 'ipynb') => Promise<boolean>;

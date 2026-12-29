@@ -3,16 +3,18 @@
  * Поддерживает Drag & Drop для изменения порядка (#35).
  */
 import { useState, useRef, useLayoutEffect } from 'react'
+import { outsideTabBar } from '../utils/tabTransfer'
 import { SyncIndicator } from './SyncIndicator'
 import { FolderKanban } from 'lucide-react'
 import { useEditor } from '../context/EditorContext'
 
 export function TabBar() {
-  const { state, dispatch, closeTab, t } = useEditor()
+  const { state, dispatch, closeTab, moveTab, t } = useEditor()
   const [dragIndex, setDragIndex] = useState<number | null>(null)
   const [dropIndex, setDropIndex] = useState<number | null>(null)
   const press = useRef<{ x: number, y: number, id: string } | null>(null)
 
+  const preview = useRef<HTMLDivElement>(null)
   const strip = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const row = strip.current
@@ -24,8 +26,6 @@ export function TabBar() {
     return () => observer.disconnect()
   }, [state.activeTabId, state.tabs.length])
 
-  if (state.tabs.length === 0) return null
-
   // WebView2 can intercept native drag events for file drops.
   const targetIndex = (event: React.PointerEvent) => {
     const target = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-tab-index]')
@@ -34,14 +34,28 @@ export function TabBar() {
 
   const resetDrag = () => {
     press.current = null
+    if (preview.current) preview.current.hidden = true
     setDragIndex(null)
     setDropIndex(null)
   }
+
+  useLayoutEffect(() => {
+    if (dragIndex === null) return
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') resetDrag()
+    }
+    window.addEventListener('keydown', cancel)
+    return () => window.removeEventListener('keydown', cancel)
+  }, [dragIndex])
+
+  if (state.tabs.length === 0) return null
 
   return (
     <div ref={strip} onWheel={event => {
       if (!event.ctrlKey && !event.deltaX && !event.shiftKey) event.currentTarget.scrollLeft += event.deltaY
     }} className="workspace-tabs flex items-center h-[36px] overflow-x-auto overflow-y-hidden shrink-0 select-none" style={{ paddingLeft: '10px', paddingRight: '10px', gap: '6px' }}>
+      <div ref={preview} hidden aria-hidden="true"
+        className="fixed top-0 left-0 z-50 pointer-events-none max-w-[220px] truncate rounded-lg border border-[var(--accent)] bg-[var(--bg-base)] px-3 py-1 text-[13px] text-[var(--text-primary)] shadow-lg" />
       {state.tabs.map((tab, index) => {
         const isActive = tab.id === state.activeTabId
         const isDropTarget = dropIndex === index && dragIndex !== null && dragIndex !== index
@@ -53,6 +67,7 @@ export function TabBar() {
             data-tab-index={index}
             onPointerDown={event => {
               if (event.button !== 0 || !event.isPrimary || (event.target as Element).closest('button')) return
+              if (preview.current) preview.current.textContent = tab.fileName
               press.current = { x: event.clientX, y: event.clientY, id: tab.id }
               event.currentTarget.setPointerCapture(event.pointerId)
             }}
@@ -60,6 +75,11 @@ export function TabBar() {
               const start = press.current
               if (!start || start.id !== tab.id || !event.isPrimary) return
               if (dragIndex === null && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 5) return
+              if (preview.current && strip.current) {
+                const { clientX: x, clientY: y } = event
+                preview.current.hidden = !outsideTabBar(strip.current.getBoundingClientRect(), x, y)
+                preview.current.style.transform = `translate(${x + 12}px, ${y + 12}px)`
+              }
               setDragIndex(index)
               setDropIndex(targetIndex(event))
             }}
@@ -68,6 +88,9 @@ export function TabBar() {
               const toIndex = targetIndex(event)
               if (dragIndex !== null && toIndex !== null && index !== toIndex) {
                 dispatch({ type: 'REORDER_TABS', payload: { fromIndex: index, toIndex } })
+              } else if (dragIndex !== null && strip.current &&
+                outsideTabBar(strip.current.getBoundingClientRect(), event.clientX, event.clientY)) {
+                void moveTab(tab.id)
               }
               resetDrag()
             }}
@@ -86,6 +109,7 @@ export function TabBar() {
                 : 'text-[var(--text-dim)] hover:text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] border border-transparent'
             }`}
             style={{
+              touchAction: 'none',
               height: 'min(30px, 100%)',
               opacity: dragIndex === index ? 0.4 : 1,
               paddingBlock: '2px',

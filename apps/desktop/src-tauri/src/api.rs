@@ -37,7 +37,7 @@ pub async fn api_request(
     client: tauri::State<'_, Client>,
     request: Request<'_>,
 ) -> Response<Reply> {
-    if window.label() != "main" {
+    if !crate::windows_ui::editor(window.label()) {
         return Err("Invalid API caller".into());
     }
     let header = |key: &str| {

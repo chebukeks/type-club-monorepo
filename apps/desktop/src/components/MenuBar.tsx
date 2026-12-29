@@ -144,6 +144,7 @@ export function MenuBar() {
         openFile: openFileViaDialog,
         openFolder,
         sidebar: toggleSidebar,
+        newWindow: () => { void window.api.newWindow?.() },
         newFile: () => {
           if (folderPath) startCreating('file')
           else dispatch({
@@ -268,6 +269,9 @@ export function MenuBar() {
       <div className="relative">
         <button onClick={() => toggleMenu('file')} className={menuBtnCls('file')} style={{ padding: '2px 12px' }}>{t('menu.file')}</button>
         <AnimatedMenu isOpen={openMenu === 'file'} className="absolute top-full left-0 mt-1 min-w-[240px] w-max py-1 bg-[var(--bg-elevated)] backdrop-blur-xl border border-[var(--border-strong)] rounded-xl shadow-2xl z-50">
+          {window.api.newWindow && <button className={itemCls(true)} onClick={() => { closeMenu(); void window.api.newWindow?.() }}>
+            <span>{t('menu.file.newWindow')}</span><span className="text-[11px] text-[var(--text-dim)]">{formatBinding(getBinding(overrides, 'newWindow'))}</span>
+          </button>}
           <button className={itemCls(true)} onClick={handleCreateFile}>
             <span>{t('menu.file.newFile')}</span><span className="text-[11px] text-[var(--text-dim)]">{formatBinding(getBinding(overrides, 'newFile'))}</span>
           </button>

@@ -1,4 +1,9 @@
-import type { FileEntry } from '../types'
+import type { AppState, FileEntry } from '../types'
+
+// A file can appear in the tree, as a pin and inside several pinned folders.
+export function isRenameTarget(renaming: AppState['renaming'], path: string, pinnedRoot?: string) {
+  return renaming?.path === path && renaming.pinnedRoot === pinnedRoot
+}
 
 export interface SidebarRow {
   entry: FileEntry

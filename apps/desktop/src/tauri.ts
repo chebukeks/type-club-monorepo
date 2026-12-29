@@ -1,3 +1,4 @@
+import { listenForTabs, sendTab } from './utils/tabTransfer'
 import { buildTree, type ScanEntry } from './utils/workspaceTree'
 import type { IElectronAPI, AppTheme, OpenFileResult } from './types'
 import { desktopPaths } from './utils/desktopPaths'
@@ -9,6 +10,7 @@ declare global {
   interface Window {
     __TYPECLUB_MIGRATE__?: boolean
     __TAURI__: {
+      webviewWindow: { getCurrentWebviewWindow(): { label: string } }
       core: {
         invoke<T>(command: string, args?: Record<string, unknown> | Uint8Array, options?: { headers: Record<string, string> }): Promise<T>
         convertFileSrc(path: string, protocol: string): string
@@ -72,6 +74,9 @@ async function file<T>(command: string, args?: Record<string, unknown>): Promise
   }
 }
 function store(key: string, value: unknown) {
+  // Another editor may have changed unrelated preferences since this one opened.
+  Object.assign(settings, JSON.parse(localStorage.getItem('preview-settings') ?? '{}'))
+  for (const historyKey of historyKeys) delete settings[historyKey]
   settings[key] = value
   localStorage.setItem('preview-settings', JSON.stringify(settings))
 }
@@ -211,6 +216,12 @@ const api: IElectronAPI = {
   },
   minimizeWindow: () => action('minimize'),
   maximizeWindow: () => action('maximize'),
+  newWindow: async () => { await file('editor_window', { dropTab: false }) },
+  moveTab: async tab => {
+    const target = await invoke<string>('editor_window', { dropTab: true })
+    return sendTab(target, tab)
+  },
+  onReceiveTab: receive => listenForTabs(window.__TAURI__.webviewWindow.getCurrentWebviewWindow().label, receive),
   closeWindow: () => action('close'),
   confirmClose: () => action('destroy'),
   syncConditions: () => invoke('sync_conditions'),
