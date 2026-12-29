@@ -16,12 +16,12 @@ from app.routers import images
 
 class UploadBoundaries(unittest.IsolatedAsyncioTestCase):
     async def test_exact_limits_and_one_byte_over(self):
-        used = SimpleNamespace(file_size=images.MAX_ARTICLE_STORAGE - images.MAX_IMAGE_SIZE)
-        query = Mock()
-        query.scalars.return_value.all.return_value = [used]
-        db = SimpleNamespace(execute=AsyncMock(return_value=query), add=Mock(),
+        limits = SimpleNamespace(image_mb=10, article_mb=500, user_mb=0, server_mb=0)
+        used = (limits.article_mb - limits.image_mb) * images.MIB
+        db = SimpleNamespace(execute=AsyncMock(), add=Mock(), get=AsyncMock(return_value=limits),
+                             scalar=AsyncMock(return_value=used),
                              commit=AsyncMock(), refresh=AsyncMock())
-        payload = b"\x89PNG\r\n\x1a\n".ljust(images.MAX_IMAGE_SIZE, b"\x00")
+        payload = b"\x89PNG\r\n\x1a\n".ljust(limits.image_mb * images.MIB, b"\x00")
 
         async def upload(content):
             return await images.save_image_record(1, 1, "example.png", "image/png", content, db)
@@ -31,10 +31,10 @@ class UploadBoundaries(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(Path(result.file_path).stat().st_size, len(payload))
             with self.assertRaises(HTTPException) as size:
                 await upload(payload + b"x")
-            self.assertIn("File too large", size.exception.detail)
-            used.file_size += 1
+            self.assertEqual("image_limit", size.exception.detail)
+            db.scalar.return_value = used + 1
             with self.assertRaises(HTTPException) as quota:
                 await upload(payload)
-            self.assertIn("quota", quota.exception.detail)
+            self.assertEqual("article_limit", quota.exception.detail)
             self.assertEqual(len(list(Path(folder).rglob("*.png"))), 1)
             db.commit.assert_awaited_once()

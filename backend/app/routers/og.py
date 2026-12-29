@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.database import get_session
 from app.models import Article, User
+from app.site_previews import preview_for
 from app.publication import reader_content, reader_title, reader_title_sql
 
 router = APIRouter(prefix="/api/og", tags=["og"])
@@ -31,6 +32,11 @@ async def _load_spa_index() -> str:
     if SPA_TITLE not in index:
         raise HTTPException(503, "Web application title is missing")
     return index
+
+
+def _indexing_allowed(request: Request) -> bool:
+    # Standalone renderers have no installation middleware.
+    return getattr(request.state, "search_indexing", True)
 
 
 def _base_url(request: Request) -> str:
@@ -71,13 +77,15 @@ def _render_og_html(
     body_html: str = "",
     indexable: bool = True,
     spa_index: str | None = None,
+    language: str = "ru",
 ) -> str:
     t = escape(title)
     d = escape(description)
     url = escape(url)
     image_url = escape(image_url)
     robots = "index,follow" if indexable else "noindex,follow"
-    head = f"""<title>{t} | {SITE_NAME}</title>
+    page_title = t if og_type == "website" and SITE_NAME in t else f"{t} | {SITE_NAME}"
+    head = f"""<title>{page_title}</title>
 <meta name="description" content="{d}">
 <meta name="robots" content="{robots}">
 <link rel="canonical" href="{url}">
@@ -85,6 +93,7 @@ def _render_og_html(
 <meta property="og:title" content="{t}">
 <meta property="og:description" content="{d}">
 <meta property="og:image" content="{image_url}">
+<meta property="og:image:alt" content="{t}">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:url" content="{url}">
@@ -93,6 +102,7 @@ def _render_og_html(
 <meta name="twitter:title" content="{t}">
 <meta name="twitter:description" content="{d}">
 <meta name="twitter:image" content="{image_url}">
+<meta name="twitter:image:alt" content="{t}">
 {f'<meta property="article:author" content="{escape(author)}">' if author else ''}"""
     if spa_index is not None:
         # React replaces this initial reader view on mount. Clients without JS
@@ -102,7 +112,7 @@ def _render_og_html(
         return spa_index.replace(SPA_TITLE, head, 1)
 
     return f"""<!DOCTYPE html>
-<html lang="ru">
+<html lang="{language}">
 <head>
 <meta charset="utf-8">
 {head}
@@ -120,32 +130,42 @@ def _article_items(rows) -> str:
     )
 
 
-@router.get("/site/page/home", response_class=HTMLResponse)
-@router.get("/site/page/download", response_class=HTMLResponse)
-async def og_site(request: Request):
-    base = _base_url(request)
-    is_download = request.url.path.endswith("/download")
-    title = "Скачать Type Club" if is_download else "Type Club — редактор Markdown"
-    description = (
-        "Настольный редактор Markdown для Windows и macOS."
-        if is_download else
-        "Редактор Markdown для совместной работы и публикации статей."
-    )
-    return HTMLResponse(_render_og_html(
-        title=title, description=description, url=f"{base}/download" if is_download else f"{base}/",
-        image_url=f"{base}/icons/icon_256x256.png", og_type="website",
-        body_html=f'<h1>{title}</h1><p>{description}</p><nav><a href="/articles">Статьи</a> · '
-                  '<a href="/download">Скачать редактор</a></nav>',
-    ))
-
-
-@router.get("/site/page/articles", response_class=HTMLResponse)
-async def og_articles(
+@router.head("/site/page/{key}", include_in_schema=False)
+@router.get("/site/page/{key}", response_class=HTMLResponse)
+async def og_site(
+    key: str,
     request: Request,
+    spa: bool = False,
     page: int = Query(1, ge=1, le=100_000),
     session: AsyncSession = Depends(get_session),
 ):
+    preview = preview_for(key)
     base = _base_url(request)
+    english = request.headers.get("accept-language", "").lower().startswith("en")
+    language = "en" if english else "ru"
+    title, description = preview.en if english else preview.ru
+    suffix = f"?page={page}" if key == "articles" and page > 1 else ""
+    body = ""
+    if not spa:
+        body = f"<h1>{escape(title)}</h1><p>{escape(description)}</p>"
+        if key == "articles":
+            listing = await _article_listing(session, page, english)
+            if listing is None:
+                return _fallback_html(request)
+            body += listing
+        elif preview.indexable:
+            articles, download = ("Articles", "Download") if english else ("Статьи", "Скачать редактор")
+            body += f'<nav><a href="/articles">{articles}</a> · <a href="/download">{download}</a></nav>'
+
+    return HTMLResponse(_render_og_html(
+        title=title, description=description, url=f"{base}{preview.path}{suffix}",
+        image_url=f"{base}/api/og-image/site/page/{key}?lang={language}",
+        og_type="website", body_html=body, indexable=preview.indexable and _indexing_allowed(request), language=language,
+        spa_index=await _load_spa_index() if spa else None,
+    ), headers={"Vary": "User-Agent, Accept-Language", "Cache-Control": "no-store"})
+
+
+async def _article_listing(session: AsyncSession, page: int, english: bool) -> str | None:
     page_size = 20
     rows = (await session.execute(
         select(reader_title_sql(), Article.slug, User.nickname)
@@ -156,15 +176,11 @@ async def og_articles(
         .limit(page_size + 1)
     )).all()
     if page > 1 and not rows:
-        return _fallback_html(request)
+        return None
     links = _article_items(rows[:page_size])
-    next_page = f'<a href="/articles?page={page + 1}">Следующая страница</a>' if len(rows) > page_size else ""
-    suffix = f"?page={page}" if page > 1 else ""
-    return HTMLResponse(_render_og_html(
-        title="Публичные статьи", description="Публичные статьи авторов Type Club.",
-        url=f"{base}/articles{suffix}", image_url=f"{base}/icons/icon_256x256.png",
-        og_type="website", body_html=f'<h1>Публичные статьи</h1><ul>{links}</ul>{next_page}',
-    ))
+    label = "Next page" if english else "Следующая страница"
+    next_page = f'<a href="/articles?page={page + 1}">{label}</a>' if len(rows) > page_size else ""
+    return f"<ul>{links}</ul>{next_page}"
 
 
 # ── Article OG ──────────────────────────────────────────────
@@ -226,7 +242,7 @@ async def og_article(
             og_type="article",
             author=author.nickname,
             body_html=body,
-            indexable=article.access_state == "public",
+            indexable=article.access_state == "public" and _indexing_allowed(request),
             spa_index=spa_index,
         ),
         headers={"Cache-Control": "no-store", "Vary": "User-Agent"} if spa else None,
@@ -284,7 +300,7 @@ async def og_profile(
             image_url=image_url,
             og_type="profile",
             body_html=body,
-            indexable=bool(articles),
+            indexable=bool(articles) and _indexing_allowed(request),
             spa_index=spa_index,
         ),
         headers={"Cache-Control": "no-store", "Vary": "User-Agent"} if spa else None,
@@ -301,7 +317,7 @@ def _fallback_html(request: Request) -> HTMLResponse:
             title=SITE_NAME,
             description="Пиши. Публикуй. Делись.",
             url=base,
-            image_url=f"{base}/icons/icon_256x256.png",
+            image_url=f"{base}/api/og-image/site/page/home",
             og_type="website",
             indexable=False,
         ),

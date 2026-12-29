@@ -33,7 +33,7 @@
 
 .article-card:has(.article-cover img[data-loaded]) {
   --article-cover-text: #000;
-  --article-cover-hover-text: #1e3a8a;
+  --article-cover-hover-text: var(--color-blue-800);
   --article-cover-control-bg: rgb(255 255 255 / 45%);
   --article-cover-control-hover-bg: rgb(255 255 255 / 75%);
   background-color: #fff;
@@ -42,7 +42,7 @@
 
 .dark .article-card:has(.article-cover img[data-loaded]) {
   --article-cover-text: #fff;
-  --article-cover-hover-text: #bfdbfe;
+  --article-cover-hover-text: var(--color-blue-200);
   --article-cover-control-bg: rgb(0 0 0 / 35%);
   --article-cover-control-hover-bg: rgb(0 0 0 / 60%);
   background-color: #111827;

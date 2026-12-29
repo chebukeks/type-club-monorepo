@@ -1,8 +1,9 @@
+import { canModerate } from "../api"
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import { useInstance } from "../context/InstanceContext"
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
-import { PenTool, BookOpen, User, LogOut, LogIn, Menu, X, Download } from "lucide-react";
+import { Shield, PenTool, BookOpen, User, LogOut, LogIn, Menu, X, Download } from "lucide-react";
 import { useState } from "react";
 import ThemeSwitcher from "./ThemeSwitcher";
 import NotificationBell from "./NotificationBell";
@@ -75,6 +76,12 @@ export default function SiteHeader({ onLogoClick }: SiteHeaderProps) {
                   {t('nav.newArticle')}
                 </Link>}
 
+                {instance.administration && canModerate(user) && <Link to="/settings/instance/manage"
+                  aria-label={user.instance_owner ? t("instance.panel") : t("instance.moderation")}
+                  title={user.instance_owner ? t("instance.panel") : t("instance.moderation")}
+                  className="p-2 rounded-lg text-blue-600 dark:text-blue-400 hover:bg-gray-100 dark:hover:bg-gray-800">
+                  <Shield size={19} />
+                </Link>}
                 <NotificationBell onOpen={() => setMenuOpen(false)} />
 
                 <Link

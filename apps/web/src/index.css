@@ -1,6 +1,27 @@
 @import "tailwindcss";
 @import "katex/dist/katex.min.css";
 
+@import "./brand.css";
+
+@theme static {
+  --color-blue-50: color-mix(in srgb, var(--brand) 7%, white);
+  --color-blue-100: color-mix(in srgb, var(--brand) 15%, white);
+  --color-blue-200: color-mix(in srgb, var(--brand) 30%, white);
+  --color-blue-300: color-mix(in srgb, var(--brand) 65%, white);
+  --color-blue-400: var(--brand);
+  --color-blue-500: var(--brand);
+  --color-blue-600: var(--brand);
+  --color-blue-700: var(--brand-hover);
+  --color-blue-800: color-mix(in srgb, var(--brand) 70%, black);
+  --color-blue-900: color-mix(in srgb, var(--brand) 50%, black);
+  --color-blue-950: color-mix(in srgb, var(--brand) 32%, black);
+}
+
+:root {
+  --accent: var(--brand);
+  --accent-hover: var(--brand-hover);
+}
+
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root,
@@ -20,16 +41,14 @@
   --text-dim: #6a6e78;
   --text-disabled: #4a4d54;
   --text-heading: #e8eaed;
-  --accent: #6c8cff;
-  --accent-hover: #5a7aef;
-  --menu-hover-bg: #04395e;
+  --menu-hover-bg: var(--color-blue-950);
   --scrollbar-thumb: #3a3d44;
   --scrollbar-thumb-hover: #4a4d54;
   --close-hover-bg: #e81123;
 
   --editor-text: #e1e1e3;
-  --editor-caret: #6c8cff;
-  --editor-selection: rgba(108, 140, 255, 0.2);
+  --editor-caret: var(--brand);
+  --editor-selection: color-mix(in srgb, var(--brand) 20%, transparent);
   --editor-heading: #e8eaed;
   --editor-heading-h3: #d2d4d7;
   --editor-heading-h4: #c0c3c8;
@@ -39,22 +58,22 @@
   --editor-strong: #f0f0f2;
   --editor-em: #c8cad0;
   --editor-strike: #7b7d85;
-  --editor-code-bg: rgba(108, 140, 255, 0.1);
-  --editor-code-text: #8ca8ff;
+  --editor-code-bg: color-mix(in srgb, var(--brand) 10%, transparent);
+  --editor-code-text: var(--brand);
   --editor-mark-bg: rgba(255, 215, 0, 0.2);
   --editor-mark-text: #ffd700;
-  --editor-link: #5865f2;
+  --editor-link: var(--brand);
   --editor-syntax: #4a4d54;
   --editor-hr: #3a3d44;
-  --editor-blockquote-border: #6c8cff;
+  --editor-blockquote-border: var(--brand);
   --editor-blockquote-text: #a0a4ab;
-  --editor-blockquote-bg: rgba(108, 140, 255, 0.05);
+  --editor-blockquote-bg: color-mix(in srgb, var(--brand) 5%, transparent);
 
   --codeblock-bg: #1e1e1e;
   --codeblock-border: #2d2e32;
   --codeblock-header: rgba(255, 255, 255, 0.05);
   --codeblock-text: #e4e6eb;
-  --codeblock-lang: #8bb4e7;
+  --codeblock-lang: var(--brand);
   --codeblock-copy: #6a6e78;
   --codeblock-copy-hover-text: #a0a4ae;
   --codeblock-copy-hover-bg: rgba(255, 255, 255, 0.1);
@@ -66,7 +85,7 @@
   --table-cell-bg: rgba(30, 32, 37, 0.3);
   --table-cell-text: #c8cad0;
   --table-even-bg: rgba(30, 32, 37, 0.5);
-  --table-selected: rgba(108, 140, 255, 0.15);
+  --table-selected: color-mix(in srgb, var(--brand) 15%, transparent);
 
   --tooltip-bg: #232428;
   --tooltip-border: #36373d;
@@ -111,16 +130,14 @@
   --text-dim: #999999;
   --text-disabled: #bbbbbb;
   --text-heading: #1e1e1e;
-  --accent: #4472c4;
-  --accent-hover: #3561b3;
-  --menu-hover-bg: #d6e4ff;
+  --menu-hover-bg: var(--color-blue-100);
   --scrollbar-thumb: #cccccc;
   --scrollbar-thumb-hover: #aaaaaa;
   --close-hover-bg: #e81123;
 
   --editor-text: #1e1e1e;
-  --editor-caret: #4472c4;
-  --editor-selection: rgba(68, 114, 196, 0.2);
+  --editor-caret: var(--brand);
+  --editor-selection: color-mix(in srgb, var(--brand) 20%, transparent);
   --editor-heading: #1e1e1e;
   --editor-heading-h3: #333333;
   --editor-heading-h4: #444444;
@@ -130,22 +147,22 @@
   --editor-strong: #1e1e1e;
   --editor-em: #333333;
   --editor-strike: #999999;
-  --editor-code-bg: rgba(68, 114, 196, 0.08);
-  --editor-code-text: #4472c4;
+  --editor-code-bg: color-mix(in srgb, var(--brand) 8%, transparent);
+  --editor-code-text: var(--brand);
   --editor-mark-bg: rgba(255, 217, 0, 0.521);
   --editor-mark-text: #704e00;
-  --editor-link: #4472c4;
+  --editor-link: var(--brand);
   --editor-syntax: #bbbbbb;
   --editor-hr: #e0e0e0;
-  --editor-blockquote-border: #4472c4;
+  --editor-blockquote-border: var(--brand);
   --editor-blockquote-text: #6e6e6e;
-  --editor-blockquote-bg: rgba(68, 114, 196, 0.05);
+  --editor-blockquote-bg: color-mix(in srgb, var(--brand) 5%, transparent);
 
   --codeblock-bg: #f5f5f5;
   --codeblock-border: #e0e0e0;
   --codeblock-header: rgba(0, 0, 0, 0.03);
   --codeblock-text: #1e1e1e;
-  --codeblock-lang: #4472c4;
+  --codeblock-lang: var(--brand);
   --codeblock-copy: #999999;
   --codeblock-copy-hover-text: #666666;
   --codeblock-copy-hover-bg: rgba(0, 0, 0, 0.05);
@@ -157,7 +174,7 @@
   --table-cell-bg: transparent;
   --table-cell-text: #333333;
   --table-even-bg: rgba(0, 0, 0, 0.02);
-  --table-selected: rgba(68, 114, 196, 0.12);
+  --table-selected: color-mix(in srgb, var(--brand) 12%, transparent);
 
   --tooltip-bg: #ffffff;
   --tooltip-border: #e0e0e0;
@@ -203,16 +220,14 @@
     --text-dim: #999999;
     --text-disabled: #bbbbbb;
     --text-heading: #1e1e1e;
-    --accent: #4472c4;
-    --accent-hover: #3561b3;
-    --menu-hover-bg: #d6e4ff;
+    --menu-hover-bg: var(--color-blue-100);
     --scrollbar-thumb: #cccccc;
     --scrollbar-thumb-hover: #aaaaaa;
     --close-hover-bg: #e81123;
 
     --editor-text: #1e1e1e;
-    --editor-caret: #4472c4;
-    --editor-selection: rgba(68, 114, 196, 0.2);
+    --editor-caret: var(--brand);
+    --editor-selection: color-mix(in srgb, var(--brand) 20%, transparent);
     --editor-heading: #1e1e1e;
     --editor-heading-h3: #333333;
     --editor-heading-h4: #444444;
@@ -222,22 +237,22 @@
     --editor-strong: #1e1e1e;
     --editor-em: #333333;
     --editor-strike: #999999;
-    --editor-code-bg: rgba(68, 114, 196, 0.08);
-    --editor-code-text: #4472c4;
+    --editor-code-bg: color-mix(in srgb, var(--brand) 8%, transparent);
+    --editor-code-text: var(--brand);
     --editor-mark-bg: rgba(255, 217, 0, 0.521);
     --editor-mark-text: #704e00;
-    --editor-link: #4472c4;
+    --editor-link: var(--brand);
     --editor-syntax: #bbbbbb;
     --editor-hr: #e0e0e0;
-    --editor-blockquote-border: #4472c4;
+    --editor-blockquote-border: var(--brand);
     --editor-blockquote-text: #6e6e6e;
-    --editor-blockquote-bg: rgba(68, 114, 196, 0.05);
+    --editor-blockquote-bg: color-mix(in srgb, var(--brand) 5%, transparent);
 
     --codeblock-bg: #f5f5f5;
     --codeblock-border: #e0e0e0;
     --codeblock-header: rgba(0, 0, 0, 0.03);
     --codeblock-text: #1e1e1e;
-    --codeblock-lang: #4472c4;
+    --codeblock-lang: var(--brand);
     --codeblock-copy: #999999;
     --codeblock-copy-hover-text: #666666;
     --codeblock-copy-hover-bg: rgba(0, 0, 0, 0.05);
@@ -249,7 +264,7 @@
     --table-cell-bg: transparent;
     --table-cell-text: #333333;
     --table-even-bg: rgba(0, 0, 0, 0.02);
-    --table-selected: rgba(68, 114, 196, 0.12);
+    --table-selected: color-mix(in srgb, var(--brand) 12%, transparent);
 
     --tooltip-bg: #ffffff;
     --tooltip-border: #e0e0e0;
@@ -337,7 +352,7 @@ input[type="checkbox"]:enabled {
 .web-publish .tc-publish-intro {
   padding: 12px;
   border-radius: 12px;
-  background: color-mix(in srgb, var(--accent, #4285ef) 8%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 .web-publish .tc-access button.modal-option { min-height: 42px; font-weight: 500; }
 @media (max-height: 480px) {

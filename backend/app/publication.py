@@ -7,6 +7,7 @@ from fastapi import HTTPException
 
 from app.models import Article
 from app.config import settings
+from app import request_policy
 from app.reader import reader_markdown
 
 
@@ -105,7 +106,7 @@ async def retained_tasks(article: Article, next_content: str) -> dict[str, bool]
 
 
 async def update_readers(article: Article, saved_by: int | None, *, title=False, content=False) -> None:
-    if (not settings.publication_updates_enabled or not article.auto_update
+    if (request_policy.review_required.get() or not settings.publication_updates_enabled or not article.auto_update
             or article.access_state not in ("link", "public") or saved_by != article.author_id
             or article.published_content is None or not (title or content)):
         return

@@ -1,3 +1,4 @@
+import { canModerate } from "../api"
 import { useCallback, useEffect, useState } from "react";
 import { useParams, Link, useNavigate, useSearchParams } from "react-router-dom";
 import { usersApi, UserProfile as UserProfileType, ArticleListItem, notificationsApi, NotificationItem, formatNotificationItem } from "../api";
@@ -365,7 +366,7 @@ export default function UserProfile() {
             <>
               <div className="grid gap-4 md:grid-cols-2">
                 {articles.filter(a => !publicOnly || a.access_state === "public").map((a) => (
-                  <ArticleCard key={a.id} article={a} isModerator={!publicOnly && user?.role === "moderator"} />
+                  <ArticleCard key={a.id} article={a} isModerator={!publicOnly && canModerate(user)} />
                 ))}
               </div>
               <Pagination page={page} totalPages={totalPages} onChange={setPage} />

@@ -1,3 +1,4 @@
+import { canModerate } from "../api"
 import { useInstance } from "../context/InstanceContext"
 import React, { useState, useRef } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -135,8 +136,8 @@ export default function Settings() {
               {t('settings.subtitle')}
             </p>
           </div>
-          {user.instance_owner && <Link className="text-sm text-blue-600 dark:text-blue-400" to="/settings/instance/manage">
-            {t("instance.manage")}
+          {instance.administration && canModerate(user) && <Link className="text-sm text-blue-600 dark:text-blue-400" to="/settings/instance/manage">
+            {user?.instance_owner ? t("instance.panel") : t("instance.moderation")}
           </Link>}
           <Link
             to={`/${user.nickname}?view=public`}
@@ -244,7 +245,7 @@ export default function Settings() {
                   {user.nickname}
                 </h3>
                 <span className="inline-block mt-1 text-xs px-2 py-0.5 rounded-full bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300">
-                  {user.role === "moderator" ? t('settings.roleModerator') : t('settings.roleAuthor')}
+                  {user.instance_owner ? t("instance.owner") : user.role === "moderator" ? t('settings.roleModerator') : t('settings.roleAuthor')}
                 </span>
 
                 <button

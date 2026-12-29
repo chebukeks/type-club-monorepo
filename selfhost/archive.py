@@ -1,5 +1,7 @@
 """Cold backup and restore for docker-compose.selfhost.yml. Requires Python 3.10+."""
 import argparse
+import gzip
+import sys
 import os
 from pathlib import Path
 import subprocess
@@ -13,17 +15,30 @@ REQUIRED = {"pgdata/PG_VERSION", "pgdata/global/pg_control", "database_keys/pass
 
 def verify(stream):
     found = set()
-    with tarfile.open(fileobj=stream, mode="r|gz") as archive:
+    smtp = "backend_keys/smtp"
+    with gzip.GzipFile(fileobj=stream, mode="rb") as source, tarfile.open(fileobj=source, mode="r|") as archive:
         for member in archive:
             parts = member.name.split("/")
             if parts[0] not in VOLUMES or ".." in parts or not (member.isdir() or member.isfile()):
                 raise ValueError("Invalid archive entry")
-            if member.name in REQUIRED or member.name in VOLUMES:
+            if member.name in REQUIRED or member.name in VOLUMES or member.name == smtp:
+                if member.name in found or member.isdir() != (member.name in VOLUMES):
+                    raise ValueError("Invalid backup entry")
+                if member.isfile() and not member.size:
+                    raise ValueError("Empty backup entry")
+                if member.name == smtp and member.size != 64:
+                    raise ValueError("Invalid SMTP key size")
                 found.add(member.name)
             if member.name == "pgdata/PG_VERSION" and archive.extractfile(member).read(16).strip() != b"16":
                 raise ValueError("Expected PostgreSQL 16")
-    if found != REQUIRED | VOLUMES:
+        # tar stops at its end marker. Read through the gzip trailer to validate the CRC.
+        while source.read(1024 * 1024):
+            pass
+    if not (REQUIRED | VOLUMES) <= found:
         raise ValueError("Incomplete backup")
+    if smtp not in found:
+        print("Warning: no SMTP key in backup. Older installations may not have one. "
+              "Encrypted SMTP settings require the original key.", file=sys.stderr)
     stream.seek(0)
 
 

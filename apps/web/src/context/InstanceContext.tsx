@@ -6,9 +6,21 @@ import { useLanguage } from "./LanguageContext"
 import { Setup } from "../pages/Instance"
 
 export type Instance = {
+  providers?: ("oidc" | "ldap")[]
+  exports_enabled?: boolean
+  maintenance?: boolean
+  announcement?: string
+  trash_days?: number
+  welcome?: string
+  logo?: string | null
+  administration: boolean
   name: string
   private: boolean
   registration_open: boolean
+  guest_editing: boolean
+  view_tracking: boolean
+  publication_policy: "all" | "review" | "trusted" | "links" | "private"
+  search_indexing: boolean
   comments_open: boolean
   api_keys_enabled: boolean
   remote_images: boolean
@@ -16,8 +28,15 @@ export type Instance = {
   setup_required: boolean
 }
 
-const legacy = { comments_open: true, api_keys_enabled: true, remote_images: true, name: "Type Club", private: false, registration_open: true, mail: true, setup_required: false }
-const Context = createContext(legacy)
+export function usePublicationRights() {
+  const { publication_policy: policy } = useInstance()
+  const { user } = useAuth()
+  const publish = !policy || policy === "all" || (policy === "trusted" && !!(user?.trusted_author || user?.instance_owner))
+  return { public: publish, link: publish || policy === "links" }
+}
+
+const legacy: Instance = { publication_policy: "all", guest_editing: true, view_tracking: true, search_indexing: true, administration: false, comments_open: true, api_keys_enabled: true, remote_images: true, name: "Type Club", private: false, registration_open: true, mail: true, setup_required: false }
+const Context = createContext<Instance>(legacy)
 export const useInstance = () => useContext(Context)
 
 export function InstanceProvider({ children }: { children: ReactNode }) {
@@ -46,5 +65,12 @@ export function InstanceProvider({ children }: { children: ReactNode }) {
     const target = pathname.startsWith("//") ? "/" : pathname + search
     return <Navigate to={"/login?redirect=" + encodeURIComponent(target)} replace />
   }
-  return <Context.Provider value={config}>{children}</Context.Provider>
+  const closed = config.maintenance && !user?.instance_owner && pathname !== "/login"
+  return <Context.Provider value={config}>
+    {(config.announcement || config.maintenance) && <div role="status" className="whitespace-pre-wrap break-words bg-amber-100 px-5 py-3 text-center text-sm text-amber-950">
+      {config.maintenance && <strong className="block">{t("instance.maintenance")}</strong>}
+      {config.announcement}
+    </div>}
+    {closed ? <div className="p-10 text-center"><a href="/login" className="underline">{t("auth.login")}</a></div> : children}
+  </Context.Provider>
 }

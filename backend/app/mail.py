@@ -21,42 +21,39 @@ def _render(template_name: str, **kwargs) -> str:
     return _templates.get_template(template_name).render(**kwargs)
 
 
-async def send_email(to: str, subject: str, html: str) -> None:
-    if not settings.smtp_host:
-        logger.warning("SMTP host is not configured, skipping email to %s", to)
-        return
-
+async def deliver(to, subject, html, *, host, port, sender, username, password, mode):
     message = MIMEMultipart("alternative")
-    message["From"] = formataddr(("Type Club", settings.smtp_from))
+    message["From"] = formataddr(("Type Club", sender))
     message["To"] = to
     message["Subject"] = subject
     message.attach(MIMEText(html, "html", "utf-8"))
+    options = dict(use_tls=mode == "tls", start_tls=True if mode == "starttls" else None)
+    if mode == "tls":
+        options.pop("start_tls")
+    await aiosmtplib.send(message, hostname=host, port=port, username=username or None,
+                          password=password or None, timeout=15, **options)
 
-    # TLS mode:
-    #   - implicit TLS  -> port 465  (use_tls=True)
-    #   - STARTTLS      -> port 587/2525 (start_tls=True)
-    # Passing both to aiosmtplib is an error, so pick one explicitly.
-    tls_kwargs: dict = {}
-    if settings.smtp_use_tls and not settings.smtp_start_tls:
-        tls_kwargs["use_tls"] = True
-    elif settings.smtp_start_tls:
-        tls_kwargs["use_tls"] = False
-        tls_kwargs["start_tls"] = True
 
-    try:
-        await aiosmtplib.send(
-            message,
-            hostname=settings.smtp_host,
-            port=settings.smtp_port,
-            username=settings.smtp_user or None,
-            password=settings.smtp_pass or None,
-            timeout=30,
-            **tls_kwargs,
-        )
-        logger.info("Email sent to %s", to)
-    except Exception as e:
-        logger.error("Failed to send email to %s: %s", to, e)
-        raise
+async def deliver_profile(profile, to, subject, html):
+    await deliver(to, subject, html, host=profile.host, port=profile.port,
+                  sender=profile.sender, username=profile.username,
+                  password=profile.password.get_secret_value(), mode=profile.mode)
+
+
+async def send_email(to: str, subject: str, html: str) -> None:
+    if settings.smtp_host:
+        mode = "starttls" if settings.smtp_start_tls else "tls" if settings.smtp_use_tls else "relay"
+        await deliver(to, subject, html, host=settings.smtp_host, port=settings.smtp_port,
+                      sender=settings.smtp_from, username=settings.smtp_user,
+                      password=settings.smtp_pass, mode=mode)
+        return
+    from app.database import async_session
+    from app.models import MailConfig
+    from app.smtp import unseal
+    async with async_session() as db:
+        profile = await db.get(MailConfig, 1)
+    if profile:
+        await deliver_profile(unseal(profile), to, subject, html)
 
 
 async def send_verification_email(to: str, nickname: str, code: str) -> None:

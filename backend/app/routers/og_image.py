@@ -1,8 +1,8 @@
 """
-OG image generator — creates 1200×630 PNG preview cards for articles and profiles.
+OG image generator — creates 1200×630 PNG preview cards for Type Club.
 
 Design specs:
-  - Outer background: #627ae1 (brand indigo)
+  - Outer background: #637BE5
   - Inner rounded rectangle: #f3f3f3 with 32px radius and 28px margins
   - Lower-right: Type Club logo watermark (360×360, 30% opacity)
   - Upper-left: Article title in Inter SemiBold, black, dynamically scaled by length
@@ -19,6 +19,8 @@ import os
 import re
 import socket
 from pathlib import Path
+from functools import lru_cache
+from typing import Literal
 
 import httpx
 from fastapi import APIRouter, Depends, Request
@@ -31,6 +33,7 @@ from app.article_cover import cover_url
 from app.config import settings
 from app.database import get_session
 from app.models import Article, User
+from app.site_previews import preview_for
 from app.publication import reader_content, reader_title
 
 router = APIRouter(prefix="/api/og-image", tags=["og-image"])
@@ -41,7 +44,7 @@ logger = logging.getLogger(__name__)
 WIDTH = 1200
 HEIGHT = 630
 
-BG_OUTER = (98, 122, 225)       # #627ae1
+BG_OUTER = (99, 123, 229)       # #637BE5
 BG_INNER = (243, 243, 243)     # #f3f3f3
 TEXT_TITLE = (15, 23, 42)       # #0f172a (almost black)
 TEXT_AUTHOR = (100, 116, 139)   # #64748b (muted gray)
@@ -121,7 +124,7 @@ def _title_font(text: str, size: int) -> ImageFont.FreeTypeFont:
 
 
 def _cache_key(identifier: str, updated: str) -> str:
-    raw = f"{identifier}:{updated}:v2"
+    raw = f"{identifier}:{updated}:v3"
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
@@ -464,6 +467,42 @@ async def _render_profile_card(
 
 
 # ── Endpoints ────────────────────────────────────────────────
+
+
+@lru_cache(maxsize=48)
+def _render_site_card(title: str, description: str) -> bytes:
+    img, draw = _create_base_card()
+    x, y = INNER_LEFT + 56, INNER_TOP + 56
+    title_size = 80 if len(title) <= 20 else 64
+    font = _title_font(title, title_size)
+    for line in _title_lines(title, font, 1024):
+        draw.text((x, y), line, font=font, fill=TEXT_TITLE)
+        y += int(title_size * 1.24)
+
+    # Keep the subtitle to the left of the watermark.
+    subtitle = _get_font(38)
+    y += 14
+    for line in _title_lines(description, subtitle, 700):
+        draw.text((x, y), line, font=subtitle, fill=TEXT_AUTHOR)
+        y += 50
+
+    footer_y = INNER_BOTTOM - 56 - AVATAR_SIZE
+    with Image.open(LOGO_PATH) as logo:
+        mark = logo.convert("RGBA").resize((AVATAR_SIZE, AVATAR_SIZE), Image.LANCZOS)
+        img.paste(mark, (x, footer_y), mark)
+    draw.text((x + AVATAR_SIZE + 20, footer_y + AVATAR_SIZE // 2), "Type Club",
+              font=_get_font(34), fill=TEXT_AUTHOR, anchor="lm")
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+@router.head("/site/page/{key}", include_in_schema=False)
+@router.get("/site/page/{key}")
+def og_image_site(key: str, lang: Literal["ru", "en"] = "ru"):
+    preview = preview_for(key)
+    data = _render_site_card(*(preview.en if lang == "en" else preview.ru))
+    return Response(data, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
 
 @router.get("/{username}/{slug}")

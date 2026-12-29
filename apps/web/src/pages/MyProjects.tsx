@@ -1,4 +1,4 @@
-import { useInstance } from "../context/InstanceContext";
+import { useInstance, usePublicationRights } from "../context/InstanceContext";
 import ProjectMaterials from "../components/ProjectMaterials";
 import { Projects } from "@type-club/editor";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -8,6 +8,7 @@ import { useLanguage } from "../context/LanguageContext";
 
 export default function MyProjects() {
   const instance = useInstance();
+  const publicationRights = usePublicationRights();
   const { user } = useAuth();
   const { t } = useLanguage();
   const [params, setParams] = useSearchParams();
@@ -17,6 +18,7 @@ export default function MyProjects() {
   return (
     <div className="max-w-6xl mx-auto px-3 sm:px-4 py-4 sm:py-8">
       <Projects
+        publicationRights={publicationRights}
         privateInstance={instance.private}
         Materials={ProjectMaterials}
         pageNavigation={id => setParams(id ? { project: String(id) } : {})}

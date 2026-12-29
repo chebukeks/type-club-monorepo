@@ -588,7 +588,18 @@ async function applyFile(articleId: number, req: http.IncomingMessage, res: http
   }
 }
 
+const guestSockets = new Set<WebSocket>()
+
 const server = http.createServer((req, res) => {
+  if (req.method === "POST" && req.url === "/internal/disconnect-guests") {
+    if (!SERVICE_TOKEN || req.headers.authorization !== "Bearer " + SERVICE_TOKEN) {
+      res.writeHead(403).end()
+      return
+    }
+    for (const guest of guestSockets) guest.close(4003, "Server is private")
+    res.writeHead(204).end()
+    return
+  }
   const file = req.url?.match(/^\/internal\/file-sync\/(\d+)$/)
   if (req.method === 'POST' && file) {
     if (req.headers.authorization !== 'Bearer ' + SERVICE_TOKEN) {
@@ -838,6 +849,11 @@ wss.on("connection", async (ws, req) => {
   if (!Number.isSafeInteger(articleId) || articleId < 1 || (!token && !guestToken)) {
     ws.close(4001, "Missing articleId or token")
     return
+  }
+
+  if (guestToken) {
+    guestSockets.add(ws)
+    ws.once("close", () => guestSockets.delete(ws))
   }
 
   // Buffer messages immediately so that incoming client frames (like initial syncStep1)

@@ -53,7 +53,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const login = async (email: string, password: string, rememberMe: boolean = true) => {
-    const res = await authApi.login({ email: email.trim().toLowerCase(), password, remember_me: rememberMe });
+    const res = await authApi.login({ email: email.trim(), password, remember_me: rememberMe });
     setToken(res.access_token, rememberMe);
     const u = await authApi.me();
     setUser(u);

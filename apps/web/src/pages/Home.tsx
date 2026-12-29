@@ -144,7 +144,6 @@ export default function Home() {
                 <span className="truncate">{t('nav.download')}</span>
               </Link>}
             </div>
-            {user?.instance_owner && <Link className="text-center text-sm text-blue-600 dark:text-blue-400" to="/settings/instance/manage">{t("instance.manage")}</Link>}
             {user && <Link to="/projects" className="w-full h-[38px] flex items-center justify-center gap-1.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-[13px] font-medium text-gray-800 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors shadow-xs [&_svg]:text-gray-400"
             ><Folders size={17}/>{t('project.projects')}</Link>}
           </div>

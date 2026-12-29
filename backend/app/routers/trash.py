@@ -1,10 +1,10 @@
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
-from app.models import Article, Project, ProjectArticle, CollaborationMember, ProjectLink
+from app.models import Instance, Article, Project, ProjectArticle, CollaborationMember, ProjectLink
 from app.routers.auth import get_verified_user, get_account_user, check_scope
 from app.routers.projects import access, reconcile
 
@@ -13,7 +13,7 @@ router = APIRouter(prefix="/api/trash", tags=["trash"])
 
 
 def cutoff():
-    return datetime.now(timezone.utc) - timedelta(days=30)
+    return func.now() - select(Instance.trash_days).where(Instance.id == 1).scalar_subquery() * timedelta(days=1)
 
 
 def trashed(uid: int):

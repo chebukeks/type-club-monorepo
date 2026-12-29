@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     setup_token: str = ""
 
     # SMTP
+    smtp_encryption_key: str = ""
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_user: str = ""
@@ -52,6 +53,7 @@ class Settings(BaseSettings):
     collab_internal_url: str = "http://localhost:8001"
 
     # Uploads
+    backup_dir: str = ""
     uploads_dir: str = "uploads"
     max_avatar_size: int = 2 * 1024 * 1024  # 2 MB
 

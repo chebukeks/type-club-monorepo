@@ -46,7 +46,9 @@ async function rawRequest(path: string, options: RequestInit = {}): Promise<Resp
     ...(options.headers as Record<string, string>),
   };
   if (token && !headers["Authorization"]) headers["Authorization"] = `Bearer ${token}`;
-  if (!(options.body instanceof FormData)) {
+  if (options.body instanceof Blob) {
+    headers["Content-Type"] = "application/octet-stream";
+  } else if (!(options.body instanceof FormData)) {
     headers["Content-Type"] = "application/json";
   }
 
@@ -76,6 +78,15 @@ async function getPaged<T>(path: string): Promise<Paged<T>> {
   return { items, total: Number.isNaN(total) ? items.length : total };
 }
 
+export function memberFile(mode: "invite" | "register", format: "csv" | "xlsx", file?: File, group?: number) {
+  const path = "/instance/batch/" + mode + "/" + format
+  return file ? rawRequest(path + (group ? "?group=" + group : ""), { method: "POST", body: file }) : rawRequest(path)
+}
+
+export function manageBackup(action: string, password: string, name: string) {
+  return rawRequest("/instance/backups", { method: "POST", body: JSON.stringify({ action, password, name }) })
+}
+
 export const api = {
   get: <T>(path: string) => request<T>(path),
   post: <T>(path: string, body?: unknown) =>
@@ -93,10 +104,16 @@ export interface User {
   email_verified: boolean;
   can_participate?: boolean;
   instance_owner?: boolean;
+  trusted_author?: boolean;
   role: string;
   avatar_url?: string | null;
   bio?: string | null;
   created_at: string;
+}
+
+export function canModerate(user: User | null | undefined) {
+  return !!user && !!(user.instance_owner || user.role === "moderator") &&
+    (user.can_participate ?? user.email_verified)
 }
 
 export interface TokenResponse {
@@ -123,7 +140,7 @@ export const authApi = {
   register: (data: { nickname: string; email: string; password: string; confirm_password: string }) =>
     api.post<TokenResponse>("/auth/register", { ...data, email: data.email.trim().toLowerCase() }),
   login: (data: { email: string; password: string; remember_me?: boolean }) =>
-    api.post<TokenResponse>("/auth/login", { ...data, email: data.email.trim().toLowerCase() }),
+    api.post<TokenResponse>("/auth/login", { ...data, email: data.email.trim() }),
   initQr: () => api.post<{ session_id: string; url: string; expires_at: string }>("/auth/qr/init"),
   getQrStatus: (sessionId: string) =>
     api.get<{ status: string; access_token?: string }>(`/auth/qr/status/${sessionId}`),
@@ -154,7 +171,7 @@ export const authApi = {
   forgotPassword: (email: string) =>
     api.post<{ message: string }>("/auth/forgot-password", { email: email.trim().toLowerCase() }),
   resetPassword: (token: string, password: string, confirm_password: string) =>
-    api.post<{ message: string }>("/auth/reset-password", { token, password, confirm_password }),
+    api.post<{ message: string; activated_email?: string; activated_nickname?: string }>("/auth/reset-password", { token, password, confirm_password }),
 };
 
 // ── Articles ──

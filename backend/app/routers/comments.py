@@ -48,7 +48,7 @@ async def list_comments(
         raise HTTPException(status_code=404, detail="Article not found")
 
     is_author = current_user and current_user.id == article.author_id
-    is_moderator = current_user and current_user.role == "moderator"
+    is_moderator = current_user and current_user.can_moderate and article.access_state == "blocked"
     is_collab = current_user and any(
         m.user_id == current_user.id for m in article.collaborators
     ) if current_user else False
@@ -106,7 +106,7 @@ async def create_comment(
         raise HTTPException(status_code=404, detail="Article not found")
 
     is_author = current_user.id == article.author_id
-    is_moderator = current_user.role == "moderator"
+    is_moderator = current_user.can_moderate and article.access_state == "blocked"
     is_collab = any(
         m.user_id == current_user.id for m in article.collaborators
     )
@@ -175,7 +175,7 @@ async def delete_comment(
         raise HTTPException(status_code=404, detail="Comment not found")
 
     article = await session.get(Article, comment.article_id)
-    if comment.user_id != current_user.id and current_user.role != "moderator":
+    if comment.user_id != current_user.id and (not current_user.can_moderate or not article or article.access_state == "private"):
         raise HTTPException(status_code=403, detail="Not your comment")
 
     await session.delete(comment)

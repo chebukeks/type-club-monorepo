@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
@@ -61,14 +61,15 @@ class RegisterRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    # Keep the existing wire field for web and desktop clients.
+    email: EmailStr | Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{2,30}$")]
     password: str
     remember_me: bool = True
 
-    @field_validator("email")
+    @field_validator("email", mode="before")
     @classmethod
-    def normalize_email(cls, v: str) -> str:
-        return v.strip().lower() if v else v
+    def trim_identifier(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
 
 class AuthSessionResponse(BaseModel):
@@ -100,6 +101,7 @@ class UserResponse(BaseModel):
     email_verified: bool
     can_participate: bool
     instance_owner: bool = False
+    trusted_author: bool = False
     role: str
     avatar_url: Optional[str] = None
     bio: Optional[str] = None
@@ -166,6 +168,12 @@ class VerifyEmailRequest(BaseModel):
 
 class ResendVerificationResponse(BaseModel):
     message: str
+
+
+class PasswordSaved(BaseModel):
+    message: str
+    activated_email: str | None = None
+    activated_nickname: str | None = None
 
 
 class ForgotPasswordRequest(BaseModel):

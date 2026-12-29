@@ -133,8 +133,8 @@ async def accessible(db, aid: int, uid: int, expected: Role | None = None, lock=
 @router.post("/articles/{aid}/images")
 async def upload(aid: int, db: DB, user: Account, file: UploadFile, role: Role = Form(...),
                  placement: str | None = Form(None)):
-    from app.routers.images import MAX_IMAGE_SIZE, detect_mime_type, save_image_record
-    content = await file.read(MAX_IMAGE_SIZE + 1)
+    from app.routers.images import read_image, detect_mime_type, save_image_record
+    content = await read_image(file, db)
     if placement:
         try:
             target = ProjectPlacement.model_validate_json(placement)

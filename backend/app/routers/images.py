@@ -11,11 +11,11 @@ from xml.etree import ElementTree as ET
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
-from app.instance import require_feature
+from app.instance import instance_config, require_feature
 from app.models import User, Article, ArticleImage, CollaborationMember
 from app.routers.auth import get_current_user
 from app.schemas import ArticleImageResponse, UploadImageFromUrlRequest
@@ -23,8 +23,7 @@ from app.config import settings
 
 router = APIRouter(prefix="/api", tags=["images"])
 
-MAX_IMAGE_SIZE = 10 * 1024 * 1024  # 10 MB
-MAX_ARTICLE_STORAGE = 500 * 1024 * 1024  # 500 MB
+MIB = 1024 * 1024
 ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp", "image/svg+xml"]
 
 
@@ -142,21 +141,26 @@ async def save_image_record(
 ) -> ArticleImage:
     file_size = len(content)
 
-    if file_size > MAX_IMAGE_SIZE:
-        raise HTTPException(status_code=400, detail=f"File too large (max {MAX_IMAGE_SIZE // (1024 * 1024)}MB)")
-
     if mime_type not in ALLOWED_MIME_TYPES:
         raise HTTPException(status_code=400, detail="Unsupported file type")
 
     if not await verify_image_content(content, mime_type):
         raise HTTPException(status_code=400, detail="Invalid image content or corrupt file")
 
-    images_res = await db.execute(select(ArticleImage).where(ArticleImage.article_id == article_id))
-    current_images = images_res.scalars().all()
-    total_size = sum(img.file_size for img in current_images)
-
-    if total_size + file_size > MAX_ARTICLE_STORAGE:
-        raise HTTPException(status_code=400, detail="Article storage quota exceeded")
+    # Serialize competing uploads without locking server settings or other article operations.
+    await db.execute(select(func.pg_advisory_xact_lock(748935173)))
+    limits = await instance_config(db)
+    if file_size > limits.image_mb * MIB:
+        raise HTTPException(413, "image_limit")
+    for limit, scope, reason in (
+        (limits.article_mb, ArticleImage.article_id == article_id, "article_limit"),
+        (limits.user_mb, ArticleImage.user_id == user_id, "user_limit"),
+        (limits.server_mb, True, "server_limit"),
+    ):
+        if limit:
+            used = await db.scalar(select(func.sum(ArticleImage.file_size)).where(scope)) or 0
+            if used + file_size > limit * MIB:
+                raise HTTPException(413, reason)
 
     ext = ""
     if "." in filename_hint:
@@ -202,6 +206,14 @@ async def save_image_record(
     return image
 
 
+async def read_image(file: UploadFile, db: AsyncSession) -> bytes:
+    maximum = (await instance_config(db)).image_mb * MIB
+    content = await file.read(maximum + 1)
+    if len(content) > maximum:
+        raise HTTPException(413, "image_limit")
+    return content
+
+
 @router.post("/articles/{article_id}/images", response_model=ArticleImageResponse)
 async def upload_image(
     article_id: int,
@@ -210,7 +222,7 @@ async def upload_image(
     current_user: User = Depends(get_current_user),
 ):
     await check_article_edit_permission(article_id, current_user.id, db)
-    content = await file.read()
+    content = await read_image(file, db)
     detected_mime = detect_mime_type(content, file.content_type)
     if not detected_mime:
         raise HTTPException(status_code=400, detail="Unsupported file type")
@@ -242,16 +254,27 @@ async def upload_image_from_url(
         "Accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
     }
     try:
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
-            resp = await client.get(data.url, headers=headers)
-            if resp.status_code != 200:
-                raise HTTPException(status_code=400, detail=f"Failed to fetch image from URL (HTTP {resp.status_code})")
-            for r in resp.history:
-                if not await is_safe_url(str(r.url)):
-                    raise HTTPException(status_code=400, detail="Redirected to restricted URL")
-            if not await is_safe_url(str(resp.url)):
-                raise HTTPException(status_code=400, detail="Redirected to restricted URL")
-            content = resp.content
+        maximum = (await instance_config(db)).image_mb * MIB
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            url = data.url
+            for _ in range(6):
+                async with client.stream("GET", url, headers=headers) as resp:
+                    if resp.is_redirect and resp.next_request:
+                        url = str(resp.next_request.url)
+                        if not await is_safe_url(url):
+                            raise HTTPException(400, "Redirected to restricted URL")
+                        continue
+                    if resp.status_code != 200:
+                        raise HTTPException(400, f"Failed to fetch image from URL (HTTP {resp.status_code})")
+                    buffer = bytearray()
+                    async for chunk in resp.aiter_bytes(65536):
+                        if len(buffer) + len(chunk) > maximum:
+                            raise HTTPException(413, "image_limit")
+                        buffer.extend(chunk)
+                    content = bytes(buffer)
+                    break
+            else:
+                raise HTTPException(400, "Too many redirects")
     except HTTPException:
         raise
     except Exception as e:

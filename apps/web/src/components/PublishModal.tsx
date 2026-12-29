@@ -1,6 +1,8 @@
 import { PublicationNotice, usePublicationForm } from "@type-club/editor";
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { Submission } from "./Reviews";
+import { useInstance, usePublicationRights } from "../context/InstanceContext";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { X, Copy, Check, ExternalLink } from "lucide-react";
@@ -52,11 +54,14 @@ export default function PublishModal({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
 
+  const review = useInstance().publication_policy === "review";
+  const downloads = useInstance().exports_enabled !== false;
+  const rights = usePublicationRights();
   const states = [
     { value: "private", label: t('publish.private'), desc: t('publish.privateDesc') },
     { value: "link", label: t('publish.link'), desc: t('publish.linkDesc') },
     { value: "public", label: t('publish.public'), desc: t('publish.publicDesc') },
-  ];
+  ].filter(({value}) => value === "private" || value === currentState || (value === "link" ? rights.link : rights.public));
 
   const handleSlugChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const raw = e.target.value;
@@ -105,21 +110,23 @@ export default function PublishModal({
           </div>
 
           <div className="min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6 py-4">
+            {review && (articleId ? <Submission id={articleId} draft={reviewed}/> : <p>{t("instance.saveFirst")}</p>)}
             <PublicationNotice form={form} t={t} />
             <PublicationReview draft={reviewed} previous={edition.published_snapshot}
               date={edition.publication_updated_at} t={t} interactive={publication.checkbox_mode !== 'disabled'}
               tasks={publication.checkbox_mode === 'document' ? edition.shared_tasks : null}
-              saveCopy={async () => saveMarkdown(reviewed.content, currentSlug + '-draft')}
+              saveCopy={downloads ? async () => saveMarkdown(reviewed.content, currentSlug + '-draft') : undefined}
               restore={!form.offline && articleId && edition.published_snapshot ? async () => {
                 await api.post('/articles/' + articleId + '/restore-publication', {
                   working_content: reviewed.content, published_content: edition.published_snapshot!.content,
                 });
                 onClose();
               } : undefined} />
+            {states.length < 3 && <p className="mb-3 text-sm text-gray-500">{t("instance.publishRestricted")}</p>}
             <PublicationAccess form={form} states={states} t={t} />
             <details className="tc-publish-options rounded-xl bg-gray-50 dark:bg-gray-800/60 px-3 py-2 font-medium">
               <summary>{t('publish.moreOptions')}</summary>
-              <PublicationFields value={publication} onChange={publication => form.change({ publication })} disabled={saving} t={t} />
+              <PublicationFields downloads={downloads} value={publication} onChange={publication => form.change({ publication })} disabled={saving} t={t} />
             </details>
 
             <div className="mb-6">
@@ -168,7 +175,7 @@ export default function PublishModal({
                 {t('publish.collabBtn')}
               </button>
             )}
-            {articleId && (
+            {downloads && articleId && (
               <ArticleDownload key={articleId} t={t} disabled={saving}
                 onDownload={includeNotes => downloadMarkdown(articleId, currentSlug, includeNotes)} />
             )}
@@ -177,15 +184,15 @@ export default function PublishModal({
             {saveError && <p role="alert" className="mb-2 text-sm text-red-600">{saveError}</p>}
             <button
               onPointerDown={e => e.preventDefault()}
-              onClick={() => handleApply(true)}
+              onClick={() => handleApply(!review)}
               disabled={form.offline || !!error || saving}
               className="w-full py-2.5 rounded-xl bg-blue-600 text-white font-semibold hover:bg-blue-700 disabled:opacity-50 transition-colors"
             >
-              {saving ? t('publish.publishing') : accessState === 'private'
+              {saving ? t('publish.publishing') : review && accessState !== 'private' ? t('publish.keep') : accessState === 'private'
                 ? t(currentState === 'private' ? 'publish.draft' : 'publish.withdraw')
                 : t(currentState === 'private' ? 'publish.publish' : 'publish.refresh')}
             </button>
-            {currentState !== 'private' && accessState !== 'private' && <button
+            {!review && currentState !== 'private' && accessState !== 'private' && <button
               className="w-full mt-2 py-2" onPointerDown={e => e.preventDefault()}
               disabled={form.offline || !!error || saving} onClick={() => handleApply(false)}>{t('publish.keep')}</button>}
           </footer>

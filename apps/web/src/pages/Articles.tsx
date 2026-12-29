@@ -1,3 +1,4 @@
+import { canModerate } from "../api"
 import { useCallback, useEffect, useRef, useState } from "react";
 import { articlesApi, ArticleListItem } from "../api";
 import { useAuth } from "../context/AuthContext";
@@ -17,7 +18,7 @@ export default function Articles() {
   const [total, setTotal] = useState(0);
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
-  const isModerator = user?.role === "moderator";
+  const isModerator = canModerate(user);
 
   const { searchParams, page, q, searchInput, setSearchInput, setPage, setParam } = useListQuery();
   const author = searchParams.get("author");

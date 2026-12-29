@@ -11,4 +11,4 @@ Disallow: /verify-email
 Disallow: /join/
 Disallow: /invite/
 
-Sitemap: https://type-club.ru/api/sitemap.xml
+Sitemap: https://type-club.ru/sitemap.xml

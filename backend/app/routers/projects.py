@@ -11,6 +11,9 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import smtp
+from app import request_policy
+from app.instance import check_publication
 from app.article_cover import cover_url
 from app.database import get_session
 from app.config import settings as config
@@ -18,7 +21,7 @@ from app.reader import attribute_local_notes
 from app.publication import capture, reader_title_sql, update_readers
 from app.collab_reload import notify_collab_server_reload
 from app.replies import previews, reply_target
-from app.models import Notification, Article, CollaborationMember, Project, ProjectArticle, ProjectChatRead, ProjectLink, ProjectMember, ProjectMessage, User
+from app.models import Review, Notification, Article, CollaborationMember, Project, ProjectArticle, ProjectChatRead, ProjectLink, ProjectMember, ProjectMessage, User
 from app.routers.auth import has_scope, check_scope, get_account_user, get_verified_user, get_optional_user
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
@@ -221,7 +224,7 @@ async def projects(db: DB, user: ProjectReader, tree: bool = False):
             assigned = roles.get(item["id"], set())
             item["my_roles"] = ["author"] if own else sorted(assigned)
             effective = "co_author" if "co_author" in assigned else "editor" if "editor" in assigned else None
-            item["can_download"] = own or bool(effective and effective in allowed)
+            item["can_download"] = request_policy.exports_enabled.get() and (own or bool(effective and effective in allowed))
             joined[item["project_id"]]["articles"].append(item)
     return result
 
@@ -280,7 +283,9 @@ async def contents(db, pid, public=False, include_links=False, uid=None, board=F
             allowed = item.pop("download_roles", [])
             role = roles.get(item["id"])
             item["my_role"] = "author" if item["author_id"] == uid else role
-            if role in ("co_author", "editor") and role in allowed:
+            if not request_policy.exports_enabled.get():
+                item["can_download"] = False
+            elif role in ("co_author", "editor") and role in allowed:
                 item["sync_role"] = role
             result.append(item)
         return result
@@ -560,10 +565,13 @@ async def settings(pid: int, aid: int, data: Metadata, db: DB, user: Account):
         raise HTTPException(404, "Article unavailable")
     if article.author_id != user.id and article.access_state != data.access_state:
         raise HTTPException(403, "Only the author can change article visibility")
+    await check_publication(db, user, data.access_state, article.access_state)
     renamed = article.title != data.title
     article.title = data.title
     if data.access_state == "public" and article.access_state != "public":
         article.published_at = datetime.now(timezone.utc)
+    if article.access_state != data.access_state and request_policy.review_required.get():
+        await db.execute(delete(Review).where(Review.article_id == aid))
     article.access_state = data.access_state
     updated = None
     if article.author_id == user.id and data.access_state in ("link", "public"):
@@ -643,7 +651,7 @@ async def invite(pid: int, data: Invitation, db: DB, user: ProjectInviter):
     if not uid or uid in (user.id, project.owner_id) or await db.get(ProjectMember, (pid, uid)):
         raise HTTPException(409, "Cannot invite user")
     db.add(ProjectMember(project_id=pid, user_id=uid, role=data.role, invited_by=user.nickname,
-                         email_due_at=datetime.now(timezone.utc) if config.smtp_host else None))
+                         email_due_at=datetime.now(timezone.utc) if await smtp.enabled(db) else None))
     db.add(Notification(user_id=uid, sender_id=user.id, type="project_invite",
                         data=json.dumps({"project_id": pid, "project_name": project.name})))
     await db.commit()

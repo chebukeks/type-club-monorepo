@@ -1,3 +1,4 @@
+import { canModerate } from "../api"
 import { askConfirmation } from "@type-club/editor";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { handleSendKey, ReplyPreview, type Reply } from '@type-club/editor'
@@ -212,7 +213,7 @@ export default function CommentSection({ articleId }: Props) {
         <div className="space-y-4">
           {(focused && !comments.some(c => c.id === focused.id) ? [focused, ...comments] : comments).map((comment) => {
             const isAuthor = user?.id === comment.user_id;
-            const isModerator = user?.role === "moderator";
+            const isModerator = canModerate(user);
             return (
               <div key={comment.id} id={'comment-' + comment.id} className="p-4 rounded-xl bg-gray-50 dark:bg-gray-900 target:ring-2 target:ring-blue-500">
                 <div className="flex items-center gap-2 mb-2">

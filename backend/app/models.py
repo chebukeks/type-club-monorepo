@@ -11,6 +11,72 @@ class Base(DeclarativeBase):
     pass
 
 
+class IdentityProvider(Base):
+    __tablename__ = "typeclub_identity_providers"
+    kind: Mapped[str] = mapped_column(String(8), primary_key=True)
+    endpoint: Mapped[str] = mapped_column(String(512))
+    client_id: Mapped[str] = mapped_column(String(255))
+    encrypted: Mapped[str] = mapped_column(Text)
+    revision: Mapped[str] = mapped_column(String(64))
+
+
+class ExternalIdentity(Base):
+    __tablename__ = "typeclub_external_identities"
+    __table_args__ = (UniqueConstraint("kind", "subject"),)
+    kind: Mapped[str] = mapped_column(ForeignKey("typeclub_identity_providers.kind", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("typeclub_users.id", ondelete="CASCADE"), primary_key=True)
+    subject: Mapped[str] = mapped_column(String(512))
+
+
+class Review(Base):
+    __tablename__ = "typeclub_reviews"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    article_id: Mapped[int] = mapped_column(ForeignKey("typeclub_articles.id", ondelete="CASCADE"), unique=True)
+    title: Mapped[str] = mapped_column(Text)
+    content: Mapped[str] = mapped_column(Text)
+    slug: Mapped[str] = mapped_column(String(255))
+    previous_state: Mapped[str] = mapped_column(String(20))
+    declined: Mapped[bool] = mapped_column(default=False)
+
+
+class MemberGroup(Base):
+    __tablename__ = "typeclub_groups"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True)
+
+
+class Membership(Base):
+    __tablename__ = "typeclub_memberships"
+    group_id: Mapped[int] = mapped_column(ForeignKey("typeclub_groups.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("typeclub_users.id", ondelete="CASCADE"), primary_key=True)
+
+
+class ModerationEvent(Base):
+    __tablename__ = "typeclub_moderation_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    actor_id: Mapped[int]
+    target_id: Mapped[int]
+    article_id: Mapped[Optional[int]]
+    action: Mapped[str] = mapped_column(String(32))
+
+
+class MailConfig(Base):
+    __tablename__ = "typeclub_mail_config"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    encrypted: Mapped[str] = mapped_column(Text)
+
+
+class LoginBrand(Base):
+    __tablename__ = "typeclub_login_brand"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    welcome: Mapped[str] = mapped_column(String(500))
+    logo: Mapped[Optional[str]] = mapped_column(Text)
+
+
 class Instance(Base):
     __tablename__ = "typeclub_instance"
 
@@ -18,7 +84,26 @@ class Instance(Base):
     name: Mapped[str] = mapped_column(String(80), default="Type Club")
     owner_id: Mapped[Optional[int]] = mapped_column(ForeignKey("typeclub_users.id"))
     private: Mapped[bool] = mapped_column(default=False)
+    scoped_uploads: Mapped[bool] = mapped_column(Boolean, server_default="false")
     registration_open: Mapped[bool] = mapped_column(default=True)
+    guest_editing: Mapped[bool] = mapped_column(default=True)
+    view_tracking: Mapped[bool] = mapped_column(default=True)
+    exports_enabled: Mapped[bool] = mapped_column(Boolean, server_default="true")
+    maintenance: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    announcement: Mapped[str] = mapped_column(String(500), server_default="")
+    trash_days: Mapped[int] = mapped_column(Integer, server_default="30")
+    backup_schedule: Mapped[str] = mapped_column(String(10), server_default="off")
+    session_minutes: Mapped[int] = mapped_column(Integer, server_default="0")
+    image_mb: Mapped[int] = mapped_column(Integer, server_default="10")
+    article_mb: Mapped[int] = mapped_column(Integer, server_default="500")
+    user_mb: Mapped[int] = mapped_column(Integer, server_default="0")
+    storage_mode: Mapped[str] = mapped_column(String(16), server_default="auto")
+    storage_warning: Mapped[int] = mapped_column(Integer, server_default="15")
+    storage_critical: Mapped[int] = mapped_column(Integer, server_default="5")
+    server_mb: Mapped[int] = mapped_column(Integer, server_default="0")
+    allowed_domains: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
+    publication_policy: Mapped[str] = mapped_column(String(16), server_default="all")
+    search_indexing: Mapped[bool] = mapped_column(default=False)
     comments_open: Mapped[bool] = mapped_column(default=True)
     api_keys_enabled: Mapped[bool] = mapped_column(default=True)
     remote_images: Mapped[bool] = mapped_column(default=True)
@@ -35,10 +120,16 @@ class User(Base):
     locally_approved: Mapped[bool] = mapped_column(default=False, server_default="false")
 
     @property
+    def can_moderate(self) -> bool:
+        return bool(self.can_participate and not self.suspended and not getattr(self, "_api_key", None)
+                    and (self.role == "moderator" or getattr(self, "instance_owner", False)))
+
+    @property
     def can_participate(self) -> bool:
         return bool(self.email_verified or self.locally_approved)
 
     email_verified: Mapped[bool] = mapped_column(default=False)
+    trusted_author: Mapped[bool] = mapped_column(Boolean, server_default="false")
     role: Mapped[str] = mapped_column(String(20), nullable=False, default="user", server_default="user")
     avatar_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     bio: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

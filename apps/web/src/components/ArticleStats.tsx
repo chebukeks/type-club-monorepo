@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { statsApi } from "../api";
+import { useInstance } from "../context/InstanceContext";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { Check, Heart, Eye, Link, Download } from "lucide-react";
@@ -16,6 +17,7 @@ interface Props {
 const linkActionClass = "flex items-center gap-1.5 text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 transition-colors";
 
 export default function ArticleStats({ articleId, initialViews, initialLikes, initialLiked, onDownload, downloadError }: Props) {
+  const { view_tracking } = useInstance();
   const { user } = useAuth();
   const { t } = useLanguage();
   const [views, setViews] = useState(initialViews);
@@ -60,7 +62,7 @@ export default function ArticleStats({ articleId, initialViews, initialLikes, in
 
   useEffect(() => {
     const sentinel = sentinelRef.current;
-    if (!sentinel) return;
+    if (!sentinel || view_tracking === false) return;
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (entry.isIntersecting) {
@@ -71,7 +73,7 @@ export default function ArticleStats({ articleId, initialViews, initialLikes, in
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [recordView]);
+  }, [recordView, view_tracking]);
 
   return (
     <>

@@ -21,8 +21,8 @@ async def recover(uid: int | None):
     from app.instance import instance_config
     async with async_session() as db:
         instance = await instance_config(db)
-        if not instance.private or not instance.owner_id:
-            raise SystemExit("Recovery requires an initialized private instance.")
+        if not instance.scoped_uploads or not instance.owner_id:
+            raise SystemExit("Recovery requires an initialized self-hosted instance.")
         user = await db.get(User, uid if uid is not None else instance.owner_id, with_for_update=True)
         if not user or user.suspended:
             raise SystemExit("Account not available.")

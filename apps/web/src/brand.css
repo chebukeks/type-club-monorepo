@@ -1,0 +1,4 @@
+:root {
+  --brand: #637BE5;
+  --brand-hover: color-mix(in srgb, var(--brand) 85%, black);
+}

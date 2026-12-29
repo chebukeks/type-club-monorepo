@@ -63,7 +63,7 @@ export default function ThemeSwitcher() {
                 <o.icon size={15} className="text-gray-400" />
                 {t(o.labelKey)}
               </span>
-              {theme === o.value && <Check size={14} className="text-indigo-500" />}
+              {theme === o.value && <Check size={14} className="text-blue-500" />}
             </button>
           ))}
 
@@ -87,7 +87,7 @@ export default function ThemeSwitcher() {
                 <Languages size={15} className="text-gray-400" />
                 {l.label}
               </span>
-              {language === l.value && <Check size={14} className="text-indigo-500" />}
+              {language === l.value && <Check size={14} className="text-blue-500" />}
             </button>
           ))}
         </div>

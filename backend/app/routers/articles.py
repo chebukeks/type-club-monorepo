@@ -8,13 +8,16 @@ import httpx
 import jwt
 
 from fastapi import APIRouter, Depends, HTTPException, Header, Query, Request, Response
-from sqlalchemy import func, select, or_
+from sqlalchemy import delete, func, select, or_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import smtp
 from app.article_cover import published_cover_url
 from app.database import get_session
-from app.models import Article, ArticleLike, CollaborationMember, Notification, User, ProjectArticle, Project, ProjectMember
+from app.models import Review, ModerationEvent, Article, ArticleLike, CollaborationMember, Notification, User, ProjectArticle, Project, ProjectMember
+from app import request_policy
+from app.instance import check_publication
 from app.routers.projects import rights
 from app.config import settings
 from app.rate_limit import limiter
@@ -52,6 +55,8 @@ router = APIRouter(prefix="/api/articles", tags=["articles"])
 
 
 def _can_download(article: Article, user: User | None) -> bool:
+    if not request_policy.exports_enabled.get():
+        return False
     if user and user.id == article.author_id:
         return True
     role = _get_collaborator_role(article, user.id) if user else None
@@ -130,7 +135,9 @@ async def list_articles(
         check_scope(current_user, "articles:read")
     offset = (page - 1) * size
     conditions = []
-    if not (current_user and current_user.role == "moderator"):
+    if current_user and current_user.can_moderate:
+        conditions.append(Article.access_state.in_(("public", "blocked")))
+    else:
         conditions.append(Article.access_state == "public")
     if q and q.strip():
         conditions.append(reader_title_sql().ilike(f"%{escape_like(q.strip())}%", escape="\\"))
@@ -278,6 +285,7 @@ async def create_article(
     session: AsyncSession = Depends(get_session),
 ):
     check_scope(current_user, "articles:manage")
+    await check_publication(session, current_user, data.access_state)
     slug = data.slug or _slugify(data.title)
     existing = (
         await session.execute(
@@ -325,7 +333,7 @@ async def get_article_by_path(
         raise HTTPException(status_code=404, detail="Article not found")
 
     is_author = current_user and current_user.id == article.author_id
-    is_moderator = current_user and current_user.role == "moderator"
+    is_moderator = current_user and current_user.can_moderate and article.access_state == "blocked"
     is_collab = current_user and _user_can_access(article, current_user)
     if not is_author and not is_moderator and not is_collab and article.access_state not in ("public", "link"):
         raise HTTPException(status_code=403, detail="Access denied")
@@ -353,7 +361,7 @@ async def get_article(
         raise HTTPException(status_code=404, detail="Article not found")
 
     is_author = current_user and current_user.id == article.author_id
-    is_moderator = current_user and current_user.role == "moderator"
+    is_moderator = current_user and current_user.can_moderate and article.access_state == "blocked"
     is_collab = current_user and _user_can_access(article, current_user)
     if not is_author and not is_moderator and not is_collab and article.access_state not in ("public", "link"):
         raise HTTPException(status_code=403, detail="Access denied")
@@ -566,6 +574,9 @@ async def update_article(
 
     if article.access_state == "blocked" and data.access_state and data.access_state != "blocked":
         raise HTTPException(status_code=403, detail="Cannot change state of blocked article")
+    if request_policy.review_required.get() and data.publish_snapshot is not None:
+        raise HTTPException(403, "Submit for review")
+    await check_publication(session, current_user, data.access_state, article.access_state)
     if data.publication_project is not None:
         if data.publish_snapshot is None or current_user.id != article.author_id:
             raise HTTPException(403, "Author review required")
@@ -595,6 +606,8 @@ async def update_article(
     if data.access_state is not None:
         if data.access_state == "public" and article.access_state != "public":
             article.published_at = datetime.now(timezone.utc)
+        if data.access_state != article.access_state and request_policy.review_required.get():
+            await session.execute(delete(Review).where(Review.article_id == article_id))
         article.access_state = data.access_state
     if data.publish_snapshot is not None:
         article.shared_tasks = await retained_tasks(article, reader_markdown(data.publish_snapshot.content))
@@ -644,13 +657,20 @@ async def moderate_article(
     if not article:
         raise HTTPException(status_code=404, detail="Article not found")
 
+    if article.access_state == "private":
+        raise HTTPException(403, "Private draft")
     if data.action == "block":
+        if article.access_state == "blocked":
+            raise HTTPException(409, "Already blocked")
+        await session.execute(delete(Review).where(Review.article_id == article_id))
         article.access_state = "blocked"
     elif data.action == "unblock":
         if article.access_state != "blocked":
             raise HTTPException(status_code=400, detail="Article is not blocked")
         article.access_state = "private"
 
+    session.add(ModerationEvent(actor_id=current_user.id, target_id=article.author_id,
+                                article_id=article.id, action=data.action))
     await session.commit()
     return ModerateResponse(message=f"Article {data.action}ed")
 
@@ -666,7 +686,7 @@ async def delete_article(
     article = await _lock_article(session, article_id)
     if not article:
         raise HTTPException(status_code=404, detail="Article not found")
-    if article.author_id != current_user.id and current_user.role != "moderator":
+    if article.author_id != current_user.id and (not current_user.can_moderate or article.access_state == "private"):
         raise HTTPException(status_code=403, detail="Not your article")
 
     if everywhere and current_user.id != article.author_id:
@@ -674,12 +694,15 @@ async def delete_article(
     if everywhere and not settings.file_sync_enabled:
         raise HTTPException(503, "File sync paused")
     if article.author_id == current_user.id:
+        await session.execute(delete(Review).where(Review.article_id == article_id))
         article.deleted_at = datetime.now(timezone.utc)
         article.delete_everywhere = everywhere
         if article.access_state != "blocked":
             article.access_state = "private"
         article.share_token = None
     else:
+        session.add(ModerationEvent(actor_id=current_user.id, target_id=article.author_id,
+                                    article_id=article.id, action="delete"))
         await session.delete(article)
     await session.commit()
     return None
@@ -858,16 +881,17 @@ async def generate_share_link(
     session: AsyncSession = Depends(get_session),
 ):
     check_scope(current_user, "articles:manage")
+    if not data.authenticated_only:
+        from app.instance import instance_config
+        policy = await instance_config(session, lock=True)
+        if policy.private or not policy.guest_editing:
+            raise HTTPException(403, "Guests disabled")
     article = await _lock_article(session, article_id)
     if not article or article.author_id != current_user.id:
         raise HTTPException(status_code=404, detail="Article not found")
 
     article.share_token = secrets.token_urlsafe(32)
     article.share_role = data.role
-    if not data.authenticated_only:
-        from app.instance import instance_config
-        if (await instance_config(session)).private:
-            raise HTTPException(403, "Guests disabled")
     article.share_authenticated_only = data.authenticated_only
     await session.commit()
     return _share_link(article)
@@ -1080,7 +1104,7 @@ async def collaboration_identity(
     role = "author" if article.author_id == user.id else _get_collaborator_role(article, user.id)
     file_role = role == "author" or (settings.participant_sync_enabled and role == "co_author"
                                      and _can_download(article, user))
-    if x_file_sync == "1" and (not settings.file_sync_enabled or not file_role
+    if x_file_sync == "1" and (not request_policy.exports_enabled.get() or not settings.file_sync_enabled or not file_role
                                or not getattr(user, "_auth_session_id", None)):
         raise HTTPException(403, "File sync not permitted")
     if not role:
@@ -1106,7 +1130,7 @@ async def collaboration_finished(
         insert(Notification).values(
             user_id=article.author_id, sender_id=sender_id, article_id=article.id,
             type="collab_finished", collab_session_id=data.session_id,
-            email_due_at=datetime.now(timezone.utc) if settings.smtp_host else None,
+            email_due_at=datetime.now(timezone.utc) if await smtp.enabled(session) else None,
             data=json.dumps({"nickname": data.nickname, "article_title": article.title}),
         ).on_conflict_do_nothing(index_elements=[Notification.collab_session_id])
     )

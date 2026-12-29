@@ -380,7 +380,7 @@ function BatchPublish({ api, t, userId, articles, project, locked }: Props & { l
 }
 
 type ReturnPoint = { readers?: boolean; id: number; folder: string; query: string; scroll: number }
-type WorkspaceProps = Props & { revision?: number; active?: boolean; showClose?: boolean; onChanged?: () => void; privateInstance?: boolean; Materials?: React.ComponentType<ProjectMaterialsProps>; pageNavigation?: (id?: number) => void; desktop?: boolean; projectActions?: React.ReactNode; connectFolder?: (id: number) => void; initialProject?: number; chat?: number; message?: number; dismissChat?: () => void; siteUrl: string; userId: number; open: (id: number, project: number, suggest?: boolean) => void; chatUnread?: boolean; onChatRead?: (id: number) => void }
+type WorkspaceProps = Props & { publicationRights?: { public: boolean; link: boolean }; revision?: number; active?: boolean; showClose?: boolean; onChanged?: () => void; privateInstance?: boolean; Materials?: React.ComponentType<ProjectMaterialsProps>; pageNavigation?: (id?: number) => void; desktop?: boolean; projectActions?: React.ReactNode; connectFolder?: (id: number) => void; initialProject?: number; chat?: number; message?: number; dismissChat?: () => void; siteUrl: string; userId: number; open: (id: number, project: number, suggest?: boolean) => void; chatUnread?: boolean; onChatRead?: (id: number) => void }
 export function Projects(props: WorkspaceProps & { sidebar?: boolean; triggerClassName?: string }) {
   const [shown, show] = useState(false)
   const [resume, setResume] = useState<ReturnPoint>()
@@ -409,7 +409,7 @@ export function Projects(props: WorkspaceProps & { sidebar?: boolean; triggerCla
   </>
 }
 
-export function Workspace({ active = true, revision, showClose, onChanged, privateInstance, Materials = DefaultMaterials, api, t, pageNavigation, desktop, projectActions, connectFolder, open, close, resume, remember, userId, siteUrl, chat, message, initialProject, chatUnread, onChatRead }: WorkspaceProps & { close: () => void; resume?: ReturnPoint; remember?: (point: ReturnPoint) => void }) {
+export function Workspace({ publicationRights, active = true, revision, showClose, onChanged, privateInstance, Materials = DefaultMaterials, api, t, pageNavigation, desktop, projectActions, connectFolder, open, close, resume, remember, userId, siteUrl, chat, message, initialProject, chatUnread, onChatRead }: WorkspaceProps & { close: () => void; resume?: ReturnPoint; remember?: (point: ReturnPoint) => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [list, setList] = useState<Project[]>([])
   const [removed, setRemoved] = useState<{id: number; name: string}[]>()
@@ -588,7 +588,7 @@ export function Workspace({ active = true, revision, showClose, onChanged, priva
       {id && !desktop ? <button disabled={busy} onClick={() => go()} aria-label={t('project.back')} title={t('project.back')}><ArrowLeft/></button> : <Folders className="tc-folder"/>}
       {pageNavigation || desktop ? <h1>{project?.name ?? t('project.projects')}</h1> : <h2>{project?.name ?? t('project.projects')}</h2>}
       {project && data && !action && data.articles.some(a => a.author_id === userId && a.access_state !== 'blocked') &&
-        <BatchPublish key={project.id} locked={busy} api={api} t={t} userId={userId} project={project.id} articles={data.articles}/>}
+        <BatchPublish key={project.id} locked={busy} api={api} t={t} userId={userId} project={project.id} articles={publicationRights?.link === false ? data.articles.filter(a => a.access_state !== 'private') : data.articles}/>}
       {project?.owner && !action && !busy && <details className="tc-management"
         onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false }}
         onKeyDown={e => {
@@ -682,8 +682,8 @@ export function Workspace({ active = true, revision, showClose, onChanged, priva
             {moving.author_id !== userId && <input type="hidden" name="access_state" value={moving.access_state}/>}
             <label>{t('project.visibility')}<select disabled={moving.author_id !== userId} defaultValue={moving.access_state} name="access_state">
               <option value="private">{t('publish.private')}</option>
-              <option value="link">{t('publish.link')}</option>
-              <option value="public">{t('publish.public')}</option>
+              <option value="link" disabled={publicationRights?.link === false && moving.access_state !== 'link'}>{t('publish.link')}</option>
+              <option value="public" disabled={publicationRights?.public === false && moving.access_state !== 'public'}>{t('publish.public')}</option>
             </select></label>
             {data.listed && data.include_links && <small>{t('project.include_links')}</small>}
             <div className="tc-actions"><button type="button" onClick={() => start()}>{t('common.cancel')}</button>

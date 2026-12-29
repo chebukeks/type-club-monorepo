@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_session
+from app.instance import instance_config
 from app.models import Article, ArticleLike, ArticleView, User
 from app.rate_limit import limiter
 from app.routers.auth import get_current_user, get_optional_user, get_verified_user
@@ -25,6 +26,8 @@ async def record_view(
     if not article:
         raise HTTPException(status_code=404, detail="Article not found")
 
+    if not (await instance_config(session)).view_tracking:
+        return await get_views(article_id, session)
     client_ip = request.client.host if request.client else "unknown"
     user_agent = request.headers.get("user-agent", "")
     raw = f"{client_ip}:{user_agent}:{article_id}"

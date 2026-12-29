@@ -1,0 +1,117 @@
+.instance-panel {
+  --panel-line: var(--color-gray-200);
+  --panel-fill: white;
+  --panel-muted: var(--color-gray-600);
+  --panel-tint: var(--color-blue-50);
+  --panel-link: var(--color-blue-700);
+  --panel-hover: var(--color-gray-50);
+  line-height: 1.5;
+}
+.dark .instance-panel {
+  --panel-line: var(--color-gray-700);
+  --panel-fill: var(--color-gray-900);
+  --panel-muted: var(--color-gray-300);
+  --panel-tint: color-mix(in srgb, var(--brand) 18%, transparent);
+  --panel-link: var(--color-blue-300);
+  --panel-hover: var(--color-gray-800);
+}
+.instance-panel .admin-surface {
+  background: var(--panel-fill);
+  border: 1px solid var(--panel-line);
+  border-radius: 1rem;
+}
+.instance-panel :is(.admin-surface, section, details, form.rounded-2xl) {
+  box-shadow: 0 2px 4px rgb(15 23 42 / 3%);
+}
+.instance-panel :is(button, summary, select, input[type=checkbox]):not(:disabled) {
+  cursor: pointer;
+}
+.instance-panel :is(input, progress) {
+  accent-color: var(--brand);
+}
+.instance-panel :focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+}
+.instance-panel .admin-nav, .instance-panel .admin-pill {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  padding: .7rem .9rem;
+  font-weight: 500;
+  color: var(--panel-muted);
+  border-radius: .75rem;
+  transition: background .15s, color .15s;
+}
+.instance-panel .admin-pill {
+  padding: .45rem .8rem;
+  gap: .45rem;
+  border: 1px solid var(--panel-line);
+  border-radius: 2rem;
+}
+.instance-panel .admin-nav:hover, .instance-panel .admin-pill:hover {
+  background: var(--panel-hover);
+}
+.instance-panel .admin-nav[aria-current] {
+  background: var(--panel-tint);
+  color: var(--panel-link);
+  font-weight: 600;
+}
+.instance-panel .admin-actions button {
+  padding: .45rem .65rem;
+  font-size: .8125rem;
+  border: 1px solid var(--panel-line);
+  border-radius: .65rem;
+}
+.instance-panel .admin-actions button:hover {
+  background: var(--panel-hover);
+}
+.instance-panel button.text-blue-500 {
+  color: var(--panel-link);
+}
+.instance-panel progress {
+  appearance: none;
+  background: var(--panel-line);
+  border: 0;
+  border-radius: 1rem;
+  overflow: hidden;
+}
+.instance-panel progress::-webkit-progress-bar { background: transparent; }
+.instance-panel progress::-webkit-progress-value { background: var(--brand); border-radius: 1rem; }
+.instance-panel progress::-moz-progress-bar { background: var(--brand); }
+.instance-panel :is(option, textarea) {
+  background-color: var(--panel-fill);
+}
+.instance-panel :is(input, textarea, select, fieldset) { min-width: 0; }
+.instance-panel [type=checkbox] { width: 1rem; height: 1rem; flex-shrink: 0; }
+.instance-panel :is(p, dd, dt) { overflow-wrap: anywhere; }
+@media (max-width: 767px) {
+  .instance-panel .admin-nav { padding-inline: 0; }
+  .instance-panel .admin-actions button { min-height: 40px; }
+}
+
+.instance-panel input.admin-switch {
+  appearance: none;
+  width: 2.75rem;
+  height: 1.5rem;
+  padding: 3px;
+  background: var(--color-gray-400);
+  border-radius: 2rem;
+  transition: background .15s;
+}
+.instance-panel input.admin-switch::before {
+  content: "";
+  display: block;
+  width: 1.125rem;
+  height: 1.125rem;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 20%);
+  transition: transform .15s;
+}
+.instance-panel input.admin-switch:checked { background: var(--brand); }
+.instance-panel input.admin-switch:checked::before { transform: translateX(1.25rem); }
+.instance-panel input.admin-switch:disabled { opacity: .5; cursor: not-allowed; }
+@media (forced-colors: active) {
+  .instance-panel input.admin-switch { appearance: auto; }
+}

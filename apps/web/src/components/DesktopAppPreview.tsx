@@ -125,7 +125,7 @@ export default function DesktopAppPreview() {
           <div className="flex items-center gap-2.5 text-[#8a8a8e] dark:text-[#6a6e78]">
             <Search size={11} />
             <Share2 size={11} />
-            <User size={11} className="text-[#4472c4] dark:text-[#6c8cff]" />
+            <User size={11} className="text-blue-600" />
             <Settings size={11} />
             <div className="flex items-center gap-2.5 ml-1 pl-1">
               <svg width="8" height="1" viewBox="0 0 10 1" className="fill-current">
@@ -188,7 +188,7 @@ export default function DesktopAppPreview() {
                 >
                   <FileText
                     size={10.5}
-                    className="shrink-0 text-[#4472c4] dark:text-[#6c8cff]"
+                    className="shrink-0 text-blue-600"
                   />
                   <span className="truncate">{name}</span>
                 </div>
@@ -202,7 +202,7 @@ export default function DesktopAppPreview() {
                 />
                 <FileText
                   size={10.5}
-                  className="shrink-0 text-[#4472c4] dark:text-[#6c8cff]"
+                  className="shrink-0 text-blue-600"
                 />
                 <span className="truncate">quatum deconstruction.md</span>
               </div>
@@ -226,7 +226,7 @@ export default function DesktopAppPreview() {
                 >
                   <FileText
                     size={10.5}
-                    className="shrink-0 text-[#4472c4] dark:text-[#6c8cff]"
+                    className="shrink-0 text-blue-600"
                   />
                   <span className="truncate">{name}</span>
                 </div>
@@ -312,7 +312,7 @@ export default function DesktopAppPreview() {
               </ul>
 
               {/* Цитата */}
-              <div className="border-l-[2.5px] border-[#4472c4] dark:border-[#6c8cff] bg-[#4472c4]/[0.05] dark:bg-[#6c8cff]/[0.06] rounded-r-md px-3 py-2 mb-2.5 text-[9.5px] leading-[1.5] text-[#6e6e6e] dark:text-[#a0a4ab]">
+              <div className="border-l-[2.5px] border-blue-600 bg-blue-600/5 dark:bg-blue-600/[0.06] rounded-r-md px-3 py-2 mb-2.5 text-[9.5px] leading-[1.5] text-[#6e6e6e] dark:text-[#a0a4ab]">
                 <div>
                   &ldquo;Truth is not merely decentered; it diffuses through semiotic lattices
                   faster than the observer can quantify their own intentionality.&rdquo;

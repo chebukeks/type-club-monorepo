@@ -6,6 +6,7 @@ from html import escape
 
 from sqlalchemy import select
 
+from app import smtp
 from app.config import settings
 from app.database import async_session
 from app.mail import send_email, send_project_invitation
@@ -67,12 +68,12 @@ async def _send_project_invitation(session) -> bool:
 
 
 async def run_collaboration_mail() -> None:
-    if not settings.smtp_host:
-        return
     while True:
         try:
             while True:
                 async with async_session() as session:
+                    if not await smtp.enabled(session):
+                        break
                     invited = await _send_project_invitation(session)
                 if not await _send_due_email() and not invited:
                     break

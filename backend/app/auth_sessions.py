@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import create_jwt, decode_jwt
 from app.config import settings
-from app.models import AuthSession, User
+from app.models import AuthSession, Instance, User
 
 
 def utcnow() -> datetime.datetime:
@@ -54,6 +54,9 @@ async def issue_session(
 ) -> str:
     now = utcnow()
     minutes = settings.jwt_expire_minutes if expire_minutes is None else expire_minutes
+    cap = await session.scalar(select(Instance.session_minutes).where(Instance.id == 1))
+    if cap:
+        minutes = min(minutes, cap)
     expires_at = now + datetime.timedelta(minutes=minutes)
     session_id = uuid.uuid4().hex
     await session.execute(delete(AuthSession).where(

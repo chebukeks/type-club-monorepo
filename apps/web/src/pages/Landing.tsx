@@ -1,3 +1,4 @@
+import { canModerate } from "../api"
 import { useInstance } from "../context/InstanceContext"
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -293,7 +294,7 @@ export default function Landing() {
 
             <div className="grid gap-4 sm:grid-cols-2">
               {articles.map((art) => (
-                <ArticleCard key={art.id} article={art} isModerator={user?.role === "moderator"} />
+                <ArticleCard key={art.id} article={art} isModerator={canModerate(user)} />
               ))}
             </div>
           </div>

@@ -74,6 +74,16 @@ export function MarkdownEditor({
   articleId,
 }: MarkdownEditorProps) {
   const { t } = useLanguage();
+  function uploadError(error: unknown) {
+    const message = error instanceof Error ? error.message : ""
+    switch (message) {
+      case "image_limit": return t("instance.imageLimitError")
+      case "article_limit": return t("instance.articleLimitError")
+      case "user_limit": return t("instance.userLimitError")
+      case "server_limit": return t("instance.serverLimitError")
+      default: return t("image.contextMenu.uploadFailed") + (message ? " · " + message : "")
+    }
+  }
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
   const [ctxSubmenu, setCtxSubmenu] = useState<"table" | "code" | "lists" | null>(null);
   const [ctxTable, setCtxTable] = useState<number | null>(null);
@@ -394,7 +404,7 @@ export function MarkdownEditor({
       }
     } catch (e) {
       console.error('Failed to upload image', e)
-      showNotice(t, t('image.contextMenu.uploadFailed') || 'Failed to upload image')
+      showNotice(t, uploadError(e))
     }
   }
 
@@ -449,8 +459,7 @@ export function MarkdownEditor({
         if (currentView) insertImageNode(currentView, fullUrl, alt);
       } catch (err: unknown) {
         console.error("Image upload failed", err);
-        const detail = (err as any)?.detail || (err as any)?.message;
-        showNotice(t, `${t("image.contextMenu.uploadFailed") || "Upload failed"}${detail ? `: ${detail}` : ""}`);
+        showNotice(t, uploadError(err));
       }
       return;
     }

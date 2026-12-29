@@ -180,10 +180,11 @@ export default function CollaborationModal({
         )}
 
         <label className="mb-1 flex items-center gap-2 text-sm font-medium">
-          <input type="checkbox" checked={authenticatedOnly} disabled={linkBusy || instance.private}
+          <input type="checkbox" checked={authenticatedOnly} disabled={linkBusy || instance.private || instance.guest_editing === false}
             onChange={(event) => setAuthenticatedOnly(event.target.checked)} />
           {t('collab.authenticatedOnly')}
         </label>
+        {!instance.private && instance.guest_editing === false && <p className="mb-3 text-xs text-gray-500">{t("instance.guestsOff")}</p>}
         {linkPolicyChanged && <p className="mb-3 text-xs text-gray-500">{t('collab.applyLinkPolicy')}</p>}
 
         {/* --- Block 1: Editors --- */}

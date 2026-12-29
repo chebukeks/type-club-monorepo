@@ -29,16 +29,17 @@ export const defaultPublication: PublicationOptions = {
 }
 
 interface PublicationFieldsProps {
+  downloads?: boolean
   value: PublicationOptions
   onChange: (value: PublicationOptions) => void
   disabled?: boolean
   t: (key: TranslationKey) => string
 }
 
-export function PublicationFields({ value, onChange, disabled, t }: PublicationFieldsProps) {
+export function PublicationFields({ downloads = true, value, onChange, disabled, t }: PublicationFieldsProps) {
   return (
     <fieldset disabled={disabled} style={{ display: 'grid', gap: 12, marginBottom: 16, fontSize: 13 }}>
-      <fieldset>
+      {downloads && <fieldset>
         <legend style={{ fontWeight: 600, marginBottom: 5 }}>{t('publish.downloadPermissions')}</legend>
         <div className="tc-download-roles">
           {downloadRoles.map(([role, label]) => {
@@ -61,7 +62,7 @@ export function PublicationFields({ value, onChange, disabled, t }: PublicationF
             )
           })}
         </div>
-      </fieldset>
+      </fieldset>}
       <label style={{ display: 'grid', gap: 5 }}>
         <span style={{ fontWeight: 600 }}>{t('publish.checkboxes')}</span>
         <select

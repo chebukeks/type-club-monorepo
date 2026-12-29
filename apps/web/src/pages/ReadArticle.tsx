@@ -1,3 +1,4 @@
+import { canModerate } from "../api"
 import { askConfirmation } from "@type-club/editor";
 import { downloadMarkdown } from "../downloadMarkdown";
 import { useCallback, useEffect, useState } from "react";
@@ -121,7 +122,7 @@ export default function ReadArticle() {
     return <div className="max-w-3xl mx-auto px-4 py-20 text-center text-gray-400">{t('common.loading')}</div>;
   }
 
-  const isModerator = user?.role === "moderator";
+  const isModerator = canModerate(user);
   const canEdit = userRole === "author" || userRole === "co_author";
   const canSuggest = userRole === "author" || userRole === "co_author" || userRole === "editor";
   const checkboxMode = article.publication?.checkbox_mode ?? "disabled";

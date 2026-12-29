@@ -36,7 +36,9 @@ class Database:
 
 class Projects(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        from app.models import Instance
         self.db = Database()
+        self.db.add(Instance(id=1))
         self.addCleanup(self.db.session.bind.dispose)
         self.addCleanup(self.db.session.close)
         self.owner = User(nickname="owner", email="user@example.com", password_hash="unused")
@@ -474,6 +476,25 @@ class Projects(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await articles.download_article(aid, member, db))["content"], source)
             self.assertEqual((await articles.download_article(aid, member, db, include_notes=False))["content"], clean)
         self.assertEqual((await db.get(Article, aid)).content, source)
+
+    async def test_server_visibility_limits_apply_to_projects_and_article_updates(self):
+        from app.models import Instance
+        config = await self.db.get(Instance, 1)
+        config.publication_policy = "links"
+        aid = (await p.draft(self.pid, p.Draft(title="Local", content="Text"), self.db, self.owner))["id"]
+        for change in (
+            lambda: p.settings(self.pid, aid, p.Metadata(title="Local", access_state="public"), self.db, self.owner),
+            lambda: update_article(aid, ArticleUpdateRequest(access_state="public"), self.owner, self.db),
+        ):
+            with self.assertRaises(HTTPException) as denied:
+                await change()
+            self.assertEqual(denied.exception.status_code, 403)
+        await p.settings(self.pid, aid, p.Metadata(title="Local", access_state="link"), self.db, self.owner)
+        config.publication_policy = "private"
+        await update_article(aid, ArticleUpdateRequest(access_state="private"), self.owner, self.db)
+        with self.assertRaises(HTTPException) as denied:
+            await update_article(aid, ArticleUpdateRequest(access_state="link"), self.owner, self.db)
+        self.assertEqual(denied.exception.status_code, 403)
 
     async def test_publish_imported_notes_with_publisher_identity(self):
         db, owner, member = self.db, self.owner, self.member

@@ -8,6 +8,7 @@ from fastapi import Response, APIRouter, BackgroundTasks, Depends, Header, HTTPE
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import smtp
 from app.rate_limit import limiter
 
 from app.auth import (
@@ -20,13 +21,14 @@ from app.auth_sessions import client_details, issue_session, resolve_session, re
 from app.config import settings
 from app.database import get_session
 from app.mail import send_reset_password_email, send_verification_email
-from app.instance import instance_config, set_media_cookie
+from app.instance import check_registration_domain, instance_config, set_media_cookie
 from app.models import ApiKey, AuthSession, User, VerificationToken, QRSession, SyncActivity
 from app.schemas import (
     AuthSessionResponse,
     ForgotPasswordRequest,
     ForgotPasswordResponse,
     LoginRequest,
+    PasswordSaved,
     RegisterRequest,
     ResendVerificationResponse,
     ResetPasswordRequest,
@@ -73,6 +75,7 @@ async def _resolve_token_user(
         return None
     if user is not None:
         setattr(user, "_auth_session_id", session_id)
+        user.instance_owner = (await instance_config(session)).owner_id == user.id
     return user
 
 
@@ -151,7 +154,7 @@ async def get_verified_user(
 async def get_moderator_user(
     current_user: User = Depends(get_current_user),
 ) -> User:
-    if current_user.role != "moderator":
+    if not current_user.can_moderate:
         raise HTTPException(status_code=403, detail="Moderator access required")
     return current_user
 
@@ -184,6 +187,7 @@ async def register(
     config = await instance_config(session, lock=True)
     if config.private or not config.registration_open:
         raise HTTPException(403, "Registration is closed")
+    check_registration_domain(config, data.email)
     existing = (await session.execute(select(User).where(func.lower(User.email) == data.email.lower().strip()))).scalar_one_or_none()
     if existing:
         raise HTTPException(status_code=409, detail="Email already registered")
@@ -212,8 +216,10 @@ async def login(
     data: LoginRequest,
     session: AsyncSession = Depends(get_session),
 ):
-    user = (await session.execute(select(User).where(func.lower(User.email) == data.email.lower().strip()))).scalar_one_or_none()
-    if not user or user.suspended or not verify_password(data.password, user.password_hash):
+    identifier = data.email
+    match = func.lower(User.email) == identifier.lower() if "@" in identifier else User.nickname == identifier
+    user = (await session.execute(select(User).where(match))).scalar_one_or_none()
+    if not user or user.suspended or len(data.password.encode()) > 72 or not verify_password(data.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
     expire = settings.jwt_expire_minutes if data.remember_me else 120
@@ -315,8 +321,7 @@ async def get_me(
 ):
     config = await instance_config(session)
     if getattr(current_user, "_auth_session_id", None):
-        current_user.instance_owner = config.owner_id == current_user.id
-        if config.private:
+        if config.scoped_uploads:
             set_media_cookie(request, response, current_user._auth_session_id)
     response.headers["Cache-Control"] = "no-store"
     return current_user
@@ -474,7 +479,7 @@ async def resend_verification(
     current_user: User | None = Depends(get_optional_user),
     session: AsyncSession = Depends(get_session),
 ):
-    if not settings.smtp_host and request.app.state.private:
+    if (await instance_config(session)).scoped_uploads and not await smtp.enabled(session):
         raise HTTPException(409, "Mail disabled")
     user = current_user
     if not user and data and data.email:
@@ -553,11 +558,12 @@ async def forgot_password(
     return ForgotPasswordResponse(message="If the email is registered, a reset link has been sent")
 
 
-@router.post("/reset-password", response_model=ResendVerificationResponse)
+@router.post("/reset-password", response_model=PasswordSaved, response_model_exclude_none=True)
 @limiter.limit("5/minute")
 async def reset_password(
     request: Request,
     data: ResetPasswordRequest,
+    response: Response,
     session: AsyncSession = Depends(get_session),
 ):
     token = (
@@ -573,9 +579,11 @@ async def reset_password(
     if not token:
         raise HTTPException(status_code=400, detail="Invalid or expired token")
 
-    if token.expires_at < datetime.datetime.now(datetime.timezone.utc):
-        await session.delete(token)
-        await session.commit()
+    if token.expires_at <= utcnow():
+        # An unused activation also records that the invitation can be reissued.
+        if token.purpose != "activation":
+            await session.delete(token)
+            await session.commit()
         raise HTTPException(status_code=400, detail="Token has expired")
 
     user = await session.get(User, token.user_id)
@@ -590,4 +598,8 @@ async def reset_password(
     token.used = True
     await revoke_sessions(session, user.id)
     await session.commit()
-    return ResendVerificationResponse(message="Password reset successfully")
+    response.headers["Cache-Control"] = "no-store"
+    if token.purpose == "activation":
+        return PasswordSaved(message="Account activated", activated_email=user.email,
+                             activated_nickname=user.nickname)
+    return PasswordSaved(message="Password reset successfully")

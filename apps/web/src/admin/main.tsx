@@ -17,7 +17,7 @@ function path(values:number[], w:number,h:number,max:number){
   const y = (i:number)=>h*(1-values[i]/max)
   return values.reduce((d,_,i)=>i ? d+' C'+(i-.5)*step+' '+y(i-1)+' '+(i-.5)*step+' '+y(i)+' '+i*step+' '+y(i) : 'M0 '+y(0),'')
 }
-const colors = ['#5667ef','#14b898','#f29542','#9870e9']
+const colors = ['var(--brand)','#14b898','#f29542','#9870e9']
 const names = ['@linebreak','@polaris','@paperplane','@atlas','@mono','@north']
 const iconList = [LayoutDashboard,Users,Files,FolderOpen,ShieldCheck,History,Settings,CircleHelp]
 const format = (n:number)=>n.toLocaleString('ru-RU')

@@ -7,6 +7,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from PIL import Image
 
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://localhost/test")
@@ -15,6 +17,63 @@ os.environ.setdefault("JWT_SECRET_KEY", "local-test-placeholder-not-for-producti
 from app.article_cover import ARTICLE_MARKDOWN, opening_image, published_cover_url
 from app.models import Article, User
 from app.routers import og, og_image
+from app.site_previews import PAGES
+
+
+class SitePreviews(unittest.TestCase):
+    def setUp(self):
+        temp = self.enterContext(TemporaryDirectory())
+        index = Path(temp) / "index.html"
+        index.write_text(
+            '<html><head><title>Type Club</title></head><body><div id="root"></div>'
+            '<script type="module" src="/assets/index.js"></script></body></html>',
+            encoding="utf-8",
+        )
+        self.enterContext(patch.object(og.settings, "web_index_path", str(index)))
+        self.enterContext(patch.object(og.settings, "frontend_url", "https://example.com"))
+        app = FastAPI()
+        app.include_router(og.router)
+        app.include_router(og_image.router)
+        self.session = AsyncMock()
+        app.dependency_overrides[og.get_session] = lambda: self.session
+        self.client = TestClient(app)
+
+    def test_site_previews_match_spa_crawlers_and_images(self):
+        self.session.execute.return_value = Mock(all=Mock(return_value=[]))
+        for key, preview in PAGES.items():
+            path = f"/api/og/site/page/{key}"
+            for lang, (title, description) in (("ru", preview.ru), ("en", preview.en)):
+                with self.subTest(key=key, lang=lang):
+                    image_path = f"/api/og-image/site/page/{key}?lang={lang}"
+                    for spa in (True, False):
+                        response = self.client.get(path, params={"spa": spa, "token": "private-value"},
+                                                   headers={"Accept-Language": lang})
+                        self.assertEqual(response.status_code, 200)
+                        self.assertEqual('id="root"' in response.text, spa)
+                        self.assertNotIn("private-value", response.text)
+                        head = response.text.split("</head>")[0]
+                        self.assertEqual(head.count("<title>"), 1)
+                        self.assertIn(f'property="og:title" content="{title}"', head)
+                        self.assertIn(f'property="og:description" content="{description}"', head)
+                        self.assertIn(f'property="og:url" content="https://example.com{preview.path}"', head)
+                        self.assertIn(f'property="og:image" content="https://example.com{image_path}"', head)
+                        self.assertIn(f'name="twitter:image" content="https://example.com{image_path}"', head)
+                        self.assertEqual("noindex" in head, not preview.indexable)
+                    image = self.client.get(image_path)
+                    self.assertEqual(image.headers["content-type"], "image/png")
+                    with Image.open(io.BytesIO(image.content)) as card:
+                        self.assertEqual(card.size, (1200, 630))
+                        self.assertEqual(card.getpixel((0, 0)), (99, 123, 229))
+
+    def test_site_preview_routes_and_pagination(self):
+        for prefix in ("og", "og-image"):
+            self.assertEqual(self.client.head(f"/api/{prefix}/site/page/home").status_code, 200)
+            self.assertEqual(self.client.get(f"/api/{prefix}/site/page/unknown").status_code, 404)
+        self.session.execute.return_value = Mock(all=Mock(return_value=[("Story", "story", "author")] * 21))
+        listing = self.client.get("/api/og/site/page/articles?page=2")
+        self.assertIn('href="/author/story"', listing.text)
+        self.assertIn('href="/articles?page=3"', listing.text)
+        self.assertIn('href="https://example.com/articles?page=2"', listing.text)
 
 
 class PreviewTitles(unittest.TestCase):

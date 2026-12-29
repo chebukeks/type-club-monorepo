@@ -5,7 +5,7 @@ services:
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
-        for file in /database/password /backend/jwt /backend/setup /shared/service; do
+        for file in /database/password /backend/jwt /backend/setup /backend/smtp /shared/service; do
           if [ ! -s "$$file" ]; then
             head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$$file.tmp"
             test "$$(wc -c < "$$file.tmp")" -eq 64
@@ -47,11 +47,13 @@ services:
       - |
         export DATABASE_URL="postgresql+asyncpg://typeclub:$$(cat /database/password)@postgres:5432/typeclub"
         export JWT_SECRET_KEY="$$(cat /backend/jwt)"
+        export SMTP_ENCRYPTION_KEY="$$(cat /backend/smtp)"
         export SETUP_TOKEN="$$(cat /backend/setup)"
         export SERVICE_TOKEN="$$(cat /shared/service)"
         test -n "$$SETUP_TOKEN"
         exec uvicorn app.main:app --host 0.0.0.0 --port 8000
     environment:
+      BACKUP_DIR: /backups
       SITE_URL: ${TYPECLUB_URL:-http://localhost:8080}
       FRONTEND_URL: ${TYPECLUB_URL:-http://localhost:8080}
       CORS_ORIGINS: ${TYPECLUB_URL:-http://localhost:8080}
@@ -65,6 +67,7 @@ services:
       - backend_keys:/backend:ro
       - shared_keys:/shared:ro
       - uploads:/app/uploads
+      - backups:/backups
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
       interval: 5s
@@ -97,6 +100,59 @@ services:
     ports:
       - "${TYPECLUB_BIND:-127.0.0.1:8080}:80"
 
+  backup-worker:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      collab-server: { condition: service_started }
+    volumes:
+      - database_keys:/database:ro
+      - backups:/backups
+      - uploads:/data/uploads:ro
+      - collabdata:/data/collabdata:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        cd /backups
+        chgrp 1000 /backups
+        chmod 2770 /backups
+        umask 027
+        export PGPASSWORD="$$(cat /database/password)"
+        while true; do
+          touch heartbeat
+          prefix=manual
+          if test ! -f queued && test "$$(date -u +%H)" = 03 && test "$$(date -u +%S)" -lt 04; then
+            today=$$(date -u +%Y%m%d)
+            if test "$$(cat last-auto 2>/dev/null || true)" != "$$today"; then
+              schedule=$$(psql -h postgres -U typeclub -Atqc 'SELECT backup_schedule FROM typeclub_instance WHERE id=1' typeclub 2>/dev/null || true)
+              if test "$$schedule" = daily || { test "$$schedule" = weekly && test "$$(date -u +%u)" = 1; }; then
+                prefix=auto-
+              fi
+            fi
+          fi
+          if test "$$prefix" = auto- || test -f queued; then
+            if test "$$prefix" = manual; then prefix=""; fi
+            rm -f failed
+            if pg_dump -h postgres -U typeclub -Fc -f /data/database.dump typeclub &&
+               pg_restore --list /data/database.dump >/dev/null &&
+               tar czf partial -C /data database.dump uploads collabdata &&
+               gzip -t partial &&
+               mv partial "$${prefix}typeclub-$$(date -u +%Y%m%d-%H%M%S).tar.gz"; then
+              if test "$$prefix" = auto-; then
+                echo "$$today" >last-auto
+                ls -1r auto-typeclub-????????-??????.tar.gz | tail -n +6 | while read -r old; do rm -f -- "$$old"; done
+              fi
+              echo "Backup finished"
+            else
+              touch failed
+            fi
+            rm -f partial /data/database.dump
+            if test -z "$$prefix"; then rm -f queued; fi
+          fi
+          sleep 3
+        done
+
   archive:
     profiles: [maintenance]
     image: postgres:16-alpine
@@ -117,3 +173,4 @@ volumes:
   pgdata:
   uploads:
   collabdata:
+  backups:

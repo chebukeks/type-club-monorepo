@@ -29,10 +29,10 @@ function ProjectPage() {
   return <PublicProject key={token} token={token} api={api} t={t} />
 }
 
-function Protected({ children }: { children: React.ReactNode }) {
+function Protected({ children, redirect }: { children: React.ReactNode; redirect?: string }) {
   const { user, loading } = useAuth();
   if (loading) return <div className="flex items-center justify-center min-h-screen"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900 dark:border-white" /></div>;
-  if (!user) return <Navigate to="/login" />;
+  if (!user) return <Navigate replace to={redirect ? "/login?redirect=" + encodeURIComponent(redirect) : "/login"} />;
   return <>{children}</>;
 }
 
@@ -61,7 +61,7 @@ export default function App() {
         <Route path="/landing" element={<Landing />} />
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
-        <Route path="/settings/instance/manage" element={<Protected><InstanceSettings /></Protected>} />
+        <Route path="/settings/instance/manage" element={<Protected redirect="/settings/instance/manage"><InstanceSettings /></Protected>} />
         <Route path="/settings" element={<Protected><Settings /></Protected>} />
         <Route path="/projects/invite/:projectId" element={<JoinPage />} />
         <Route path="/projects/join/:projectToken" element={<JoinPage />} />

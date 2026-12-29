@@ -66,7 +66,7 @@ export default function Register() {
       setCanResend(false);
       setInfoMsg(t('auth.codeResent'));
     } catch (err: any) {
-      setError(err.message || t('auth.registerFailed'));
+      setError(err.message === 'Email domain not allowed' ? t('instance.domainDenied') : err.message || t('auth.registerFailed'));
     } finally {
       setLoading(false);
     }

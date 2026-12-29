@@ -5,7 +5,7 @@ from secrets import token_urlsafe
 import uvicorn
 from fastapi import Depends, FastAPI
 from app.instance import InstanceUploads, existing_installation, initialize_instance
-from app.routers import instance
+from app.routers import instance, mail_settings, backups, reviews, identity
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from slowapi import _rate_limit_exceeded_handler
@@ -27,6 +27,7 @@ logging.basicConfig(level=settings.log_level.upper())
 logger = logging.getLogger(__name__)
 
 app = FastAPI(
+    dependencies=[Depends(instance.service_access)],
     title="Type Club API",
     version="0.1.0",
     docs_url="/api/docs" if settings.debug else None,
@@ -63,6 +64,10 @@ app.add_middleware(
 )
 
 app.include_router(instance.router)
+app.include_router(reviews.router)
+app.include_router(identity.router)
+app.include_router(mail_settings.router)
+app.include_router(backups.router)
 content_policy = [Depends(instance.content_access)]
 metadata_policy = [Depends(instance.public_metadata)]
 app.include_router(trash.router)
@@ -75,7 +80,7 @@ app.include_router(comments.router, dependencies=content_policy)
 app.include_router(stats.router, dependencies=content_policy)
 app.include_router(og.router, dependencies=metadata_policy)
 app.include_router(og_image.router, dependencies=metadata_policy)
-app.include_router(sitemap.router, dependencies=metadata_policy)
+app.include_router(sitemap.router)
 app.include_router(notifications.router, dependencies=content_policy)
 app.include_router(images.router, dependencies=content_policy)
 app.include_router(api_keys.router)
@@ -122,7 +127,27 @@ async def startup():
         await conn.run_sync(Base.metadata.create_all)
         await conn.execute(text("ALTER TABLE typeclub_users ADD COLUMN IF NOT EXISTS locally_approved BOOLEAN NOT NULL DEFAULT FALSE"))
         await conn.execute(text("ALTER TABLE typeclub_users ADD COLUMN IF NOT EXISTS suspended BOOLEAN NOT NULL DEFAULT FALSE"))
+        await conn.execute(text("ALTER TABLE typeclub_users ADD COLUMN IF NOT EXISTS trusted_author BOOLEAN NOT NULL DEFAULT FALSE"))
         await conn.execute(text("""ALTER TABLE typeclub_instance
+            ADD COLUMN IF NOT EXISTS exports_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+            ADD COLUMN IF NOT EXISTS maintenance BOOLEAN NOT NULL DEFAULT FALSE,
+            ADD COLUMN IF NOT EXISTS announcement VARCHAR(500) NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS trash_days INTEGER NOT NULL DEFAULT 30,
+            ADD COLUMN IF NOT EXISTS backup_schedule VARCHAR(10) NOT NULL DEFAULT 'off',
+            ADD COLUMN IF NOT EXISTS session_minutes INTEGER NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS image_mb INTEGER NOT NULL DEFAULT 10,
+            ADD COLUMN IF NOT EXISTS article_mb INTEGER NOT NULL DEFAULT 500,
+            ADD COLUMN IF NOT EXISTS user_mb INTEGER NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS storage_mode VARCHAR(16) NOT NULL DEFAULT 'auto',
+            ADD COLUMN IF NOT EXISTS storage_warning INTEGER NOT NULL DEFAULT 15,
+            ADD COLUMN IF NOT EXISTS storage_critical INTEGER NOT NULL DEFAULT 5,
+            ADD COLUMN IF NOT EXISTS server_mb INTEGER NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS allowed_domains JSON NOT NULL DEFAULT '[]',
+            ADD COLUMN IF NOT EXISTS publication_policy VARCHAR(16) NOT NULL DEFAULT 'all',
+            ADD COLUMN IF NOT EXISTS guest_editing BOOLEAN NOT NULL DEFAULT TRUE,
+            ADD COLUMN IF NOT EXISTS view_tracking BOOLEAN NOT NULL DEFAULT TRUE,
+            ADD COLUMN IF NOT EXISTS search_indexing BOOLEAN,
+            ADD COLUMN IF NOT EXISTS scoped_uploads BOOLEAN NOT NULL DEFAULT FALSE,
             ADD COLUMN IF NOT EXISTS comments_open BOOLEAN NOT NULL DEFAULT TRUE,
             ADD COLUMN IF NOT EXISTS api_keys_enabled BOOLEAN,
             ADD COLUMN IF NOT EXISTS remote_images BOOLEAN"""))
@@ -130,7 +155,10 @@ async def startup():
         await conn.execute(text("ALTER TABLE typeclub_instance ALTER COLUMN api_keys_enabled SET NOT NULL"))
         await conn.execute(text("UPDATE typeclub_instance SET remote_images = NOT private WHERE remote_images IS NULL"))
         await conn.execute(text("ALTER TABLE typeclub_instance ALTER COLUMN remote_images SET NOT NULL"))
-        app.state.private = await initialize_instance(conn, existing)
+        await conn.execute(text("""UPDATE typeclub_instance SET search_indexing = NOT private AND NOT scoped_uploads
+                                   WHERE search_indexing IS NULL"""))
+        await conn.execute(text("ALTER TABLE typeclub_instance ALTER COLUMN search_indexing SET NOT NULL"))
+        await initialize_instance(conn, existing)
         await conn.execute(text("ALTER TABLE comments ADD COLUMN IF NOT EXISTS reply_to_id INTEGER REFERENCES comments(id) ON DELETE SET NULL"))
         await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_comments_reply_to_id ON comments(reply_to_id)"))
         await conn.execute(text("ALTER TABLE typeclub_projects ADD COLUMN IF NOT EXISTS board_columns JSON NOT NULL DEFAULT '[]'"))
