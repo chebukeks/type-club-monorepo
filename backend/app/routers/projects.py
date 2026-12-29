@@ -262,7 +262,10 @@ async def contents(db, pid, public=False, include_links=False, uid=None, board=F
     if not public and uid:
         if covers:
             query = query.add_columns(reader_title_sql().label("reader_title"),
-                                      func.substr(Article.published_content, 1, 4096).label("opening"))
+                                      # Concatenation forces a fresh in-memory datum. PostgreSQL 16.12
+                                      # rejects substr() on a toasted value when the prefix slice cuts
+                                      # a multibyte character (invalid UTF-8 in pg_mblen_with_len).
+                                      func.substr(Article.published_content.concat(""), 1, 4096).label("opening"))
         if config.participant_sync_enabled:
             query = query.add_columns(Article.download_roles)
         grants = await db.execute(select(CollaborationMember.article_id, CollaborationMember.role)
