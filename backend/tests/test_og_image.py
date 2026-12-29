@@ -2,6 +2,7 @@ import asyncio
 import io
 import os
 import unittest
+from html import escape
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, Mock, patch
@@ -45,6 +46,8 @@ class SitePreviews(unittest.TestCase):
             for lang, (title, description) in (("ru", preview.ru), ("en", preview.en)):
                 with self.subTest(key=key, lang=lang):
                     image_path = f"/api/og-image/site/page/{key}?lang={lang}"
+                    if key == "landing":
+                        image_path += "&v=2"
                     for spa in (True, False):
                         response = self.client.get(path, params={"spa": spa, "token": "private-value"},
                                                    headers={"Accept-Language": lang})
@@ -56,14 +59,82 @@ class SitePreviews(unittest.TestCase):
                         self.assertIn(f'property="og:title" content="{title}"', head)
                         self.assertIn(f'property="og:description" content="{description}"', head)
                         self.assertIn(f'property="og:url" content="https://example.com{preview.path}"', head)
-                        self.assertIn(f'property="og:image" content="https://example.com{image_path}"', head)
-                        self.assertIn(f'name="twitter:image" content="https://example.com{image_path}"', head)
+                        self.assertIn(f'name="description" content="{description}"', head)
+                        self.assertIn(f'name="twitter:description" content="{description}"', head)
+                        self.assertIn(f'property="og:image" content="https://example.com{escape(image_path)}"', head)
+                        self.assertIn(f'name="twitter:image" content="https://example.com{escape(image_path)}"', head)
                         self.assertEqual("noindex" in head, not preview.indexable)
                     image = self.client.get(image_path)
                     self.assertEqual(image.headers["content-type"], "image/png")
                     with Image.open(io.BytesIO(image.content)) as card:
                         self.assertEqual(card.size, (1200, 630))
-                        self.assertEqual(card.getpixel((0, 0)), (99, 123, 229))
+                        if key == "landing":
+                            expected = og_image.ASSETS_DIR / f"landing-{lang}.png"
+                            self.assertEqual(image.content, expected.read_bytes())
+                        else:
+                            self.assertEqual(card.getpixel((0, 0)), (99, 123, 229))
+
+    def test_explicit_language_overrides_bot_header_for_every_site_card(self):
+        self.session.execute.return_value = Mock(all=Mock(return_value=[]))
+        for key, preview in PAGES.items():
+            for lang, header, copy in (("ru", "en-US", preview.ru), ("en", "ru", preview.en)):
+                for spa in (True, False):
+                    with self.subTest(key=key, lang=lang, spa=spa):
+                        response = self.client.get(f"/api/og/site/page/{key}",
+                            params={"lang": lang, "spa": spa, "token": "private-value"},
+                            headers={"Accept-Language": header})
+                        self.assertEqual(response.status_code, 200)
+                        self.assertNotIn("private-value", response.text)
+                        self.assertIn(f'property="og:title" content="{copy[0]}"', response.text)
+                        self.assertIn(f'name="twitter:description" content="{copy[1]}"', response.text)
+                        self.assertIn(f'property="og:url" content="https://example.com{preview.path}?lang={lang}"', response.text)
+                        self.assertIn(f'/api/og-image/site/page/{key}?lang={lang}', response.text)
+
+    def test_invalid_language_falls_back_to_header(self):
+        for header, lang in (("en-US", "en"), ("de", "ru"), ("", "ru")):
+            page = self.client.get("/api/og/site/page/download?lang=unknown",
+                                   headers={"Accept-Language": header})
+            self.assertIn(f'/api/og-image/site/page/download?lang={lang}', page.text)
+            self.assertNotIn("unknown", page.text)
+
+    def test_localized_profiles_use_separate_image_caches(self):
+        author = User(id=1, nickname="author", bio="Мой текст")
+        keys = set()
+        for lang, label in (("en", "1 publication"), ("ru", "1 публикация")):
+            self.session.execute.side_effect = [
+                Mock(scalar_one_or_none=Mock(return_value=author)),
+                Mock(all=Mock(return_value=[("Example", "story")])),
+                Mock(scalar_one_or_none=Mock(return_value=author)),
+                Mock(scalars=Mock(return_value=Mock(all=Mock(return_value=[Article()])))),
+            ]
+            response = self.client.get(f"/api/og/author?lang={lang}")
+            self.assertIn(f"{label}. Мой текст", response.text)
+            self.assertIn(f"/api/og-image/author?lang={lang}", response.text)
+            with patch.object(og_image, "_get_cached", return_value=None), \
+                 patch.object(og_image, "_set_cached") as cache, \
+                 patch.object(og_image, "_render_profile_card", return_value=b"png") as render:
+                self.assertEqual(self.client.get(f"/api/og-image/author?lang={lang}").status_code, 200)
+                self.assertEqual(render.call_args.kwargs["lang"], lang)
+                keys.add(cache.call_args.args[0])
+        self.assertEqual(len(keys), 2)
+
+    def test_missing_page_uses_localized_public_fallback(self):
+        self.session.execute.return_value = Mock(scalar_one_or_none=Mock(return_value=None))
+        response = self.client.get("/api/og/missing?lang=en&token=private-value")
+        self.assertEqual(response.status_code, 404)
+        self.assertIn("/api/og-image/site/page/home?lang=en", response.text)
+        self.assertNotIn("private-value", response.text)
+
+    def test_article_language_keeps_author_text(self):
+        self.session.execute.side_effect = [
+            Mock(scalar_one_or_none=Mock(return_value=User(id=1, nickname="author"))),
+            Mock(scalar_one_or_none=Mock(return_value=Article(
+                access_state="public", published_title="Заметка", published_content="Текст $x$"))),
+        ]
+        page = self.client.get("/api/og/author/story?lang=en")
+        self.assertIn('property="og:title" content="Заметка"', page.text)
+        self.assertIn("Текст [formula]", page.text)
+        self.assertIn('By <a href="/author">author</a>', page.text)
 
     def test_site_preview_routes_and_pagination(self):
         for prefix in ("og", "og-image"):
@@ -74,6 +145,9 @@ class SitePreviews(unittest.TestCase):
         self.assertIn('href="/author/story"', listing.text)
         self.assertIn('href="/articles?page=3"', listing.text)
         self.assertIn('href="https://example.com/articles?page=2"', listing.text)
+        listing = self.client.get("/api/og/site/page/articles?page=2&lang=en")
+        self.assertIn('href="/articles?page=3&amp;lang=en">Next page', listing.text)
+        self.assertIn('href="https://example.com/articles?page=2&amp;lang=en"', listing.text)
 
 
 class PreviewTitles(unittest.TestCase):
@@ -103,7 +177,7 @@ class PreviewBackground(unittest.IsolatedAsyncioTestCase):
             Mock(scalar_one_or_none=Mock(return_value=User(id=1, nickname="author"))),
             Mock(scalar_one_or_none=Mock(return_value=article)),
         ]
-        response = await og.og_article("author", "story", Mock(), session)
+        response = await og.og_article("author", "story", Mock(query_params={}, headers={}), session)
         head = response.body.decode().split("</head>")[0]
         for tag in ("og:image", "twitter:image"):
             self.assertRegex(head, rf'"{tag}" content="[^"]+/api/og-image/author/story"')

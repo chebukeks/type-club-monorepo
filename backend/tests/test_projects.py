@@ -461,7 +461,7 @@ class Projects(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await articles.get_article_by_path("owner", "notes", reader, db)).content, clean)
                 self.assertEqual((await articles.download_article(aid, reader, db))["content"], clean)
             from starlette.requests import Request
-            request = Request({"type": "http", "path": "/", "headers": []})
+            request = Request({"type": "http", "path": "/", "headers": [], "query_string": b""})
             preview = await og.og_article("owner", "notes", request, db)
             self.assertNotIn(b"secret", preview.body)
             self.assertNotIn(b"private-reply", preview.body)

@@ -18,8 +18,10 @@ PAGES = {
         ("Type Club — редактор Markdown", "Пишите в Markdown, работайте вместе и публикуйте статьи."),
         ("Type Club — Markdown editor", "Write in Markdown, collaborate and publish articles."), True),
     "landing": Preview("/landing",
-        ("Редактор Markdown", "Познакомьтесь с Type Club для браузера и компьютера."),
-        ("Markdown editor", "Discover Type Club for the web and desktop."), True),
+        ("Type Club — от черновика до публикации",
+         "Пишите статьи в Markdown, обсуждайте правки с соавторами и решайте, когда читатели увидят новую версию. Попробуйте редактор без регистрации."),
+        ("Type Club — from draft to publication",
+         "Write articles in Markdown, review edits with co-authors and choose when readers see the next version. Try the editor without signing up."), True),
     "workspace": Preview("/home",
         ("Рабочее пространство", "Начните новый текст или откройте статьи сообщества."),
         ("Workspace", "Start a new document or explore community articles.")),
@@ -75,6 +77,20 @@ PAGES = {
         ("Управление сервером", "Настройте доступ и правила работы сервера Type Club."),
         ("Server administration", "Manage access and policies for your Type Club server.")),
 }
+
+
+def publication_count(count: int, language: str) -> str:
+    if language == "en":
+        return f"{count} publication" if count == 1 else f"{count} publications"
+    if 11 <= count % 100 <= 14:
+        noun = "публикаций"
+    elif count % 10 == 1:
+        noun = "публикация"
+    elif 2 <= count % 10 <= 4:
+        noun = "публикации"
+    else:
+        noun = "публикаций"
+    return f"{count} {noun}"
 
 
 def preview_for(key: str) -> Preview:

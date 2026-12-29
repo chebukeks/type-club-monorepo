@@ -33,7 +33,7 @@ from app.article_cover import cover_url
 from app.config import settings
 from app.database import get_session
 from app.models import Article, User
-from app.site_previews import preview_for
+from app.site_previews import preview_for, publication_count
 from app.publication import reader_content, reader_title
 
 router = APIRouter(prefix="/api/og-image", tags=["og-image"])
@@ -412,6 +412,7 @@ async def _render_profile_card(
     bio: str | None,
     article_count: int,
     avatar_url: str | None = None,
+    lang: str = "ru",
 ) -> bytes:
     """Render a 1200×630 profile preview card matching the official Type Club design."""
     img, draw = _create_base_card()
@@ -457,7 +458,7 @@ async def _render_profile_card(
 
     # Stats (bottom-left)
     stats_font = _get_font(34, weight="Regular")
-    stats_text = f"{article_count} публикаций"
+    stats_text = publication_count(article_count, lang)
     stats_y = INNER_BOTTOM - 56 - 34
     draw.text((INNER_LEFT + 56, stats_y), stats_text, font=stats_font, fill=TEXT_AUTHOR)
 
@@ -501,7 +502,11 @@ def _render_site_card(title: str, description: str) -> bytes:
 @router.get("/site/page/{key}")
 def og_image_site(key: str, lang: Literal["ru", "en"] = "ru"):
     preview = preview_for(key)
-    data = _render_site_card(*(preview.en if lang == "en" else preview.ru))
+    if key == "landing":
+        filename = "landing-en.png" if lang == "en" else "landing-ru.png"
+        data = (ASSETS_DIR / filename).read_bytes()
+    else:
+        data = _render_site_card(*(preview.en if lang == "en" else preview.ru))
     return Response(data, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
 
@@ -566,6 +571,7 @@ async def og_image_article(
 async def og_image_profile(
     username: str,
     session: AsyncSession = Depends(get_session),
+    lang: Literal["ru", "en"] = "ru",
 ):
     user = (
         await session.execute(select(User).where(User.nickname == username))
@@ -584,7 +590,7 @@ async def og_image_profile(
     count = len(articles)
 
     cache_key = _cache_key(
-        f"profile:{user.id}:{count}",
+        f"profile:{lang}:{user.id}:{count}",
         str(user.created_at),
     )
     cached = _get_cached(cache_key)
@@ -599,6 +605,7 @@ async def og_image_profile(
         nickname=user.nickname,
         bio=user.bio,
         article_count=count,
+        lang=lang,
         avatar_url=user.avatar_url,
     )
 
