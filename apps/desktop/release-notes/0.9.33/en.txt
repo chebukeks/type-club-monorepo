@@ -1,0 +1,7 @@
+The desktop app now supports multiple windows: File → New Window, dragging a tab outside the tab bar or into another Type Club window, and Esc to cancel the transfer.
+The website home page is redesigned with an interactive editor demo and sections about collaboration, boards, MCP, the desktop app and self-hosting.
+You can now sign in with email or a case-sensitive username; invitation activation and password reset are clearer and let you sign in immediately.
+Link previews for site pages, articles and profiles are now bilingual (RU/EN) with language selection; robots.txt, sitemap.xml and search indexing controls are added.
+The server owner panel is expanded: overview and moderation log, moderators, invitations and CSV/XLSX bulk import, groups, email domains, quotas and storage report, diagnostics, scheduled backups, mail settings and branding.
+LDAP and OpenID Connect enterprise sign-in are added, along with publication pre-moderation, trusted authors, publication modes, guest access, maintenance announcements, and configurable trash retention and session limits.
+The owner can switch the server between private and public modes with password confirmation and separately control article exports, view tracking and indexing.
