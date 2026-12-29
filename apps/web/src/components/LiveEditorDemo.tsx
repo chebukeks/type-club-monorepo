@@ -7,7 +7,9 @@ import {
 } from "y-protocols/awareness";
 import { ySyncPluginKey } from "y-prosemirror";
 import { Plugin } from "prosemirror-state";
-import { EditorCore, seedYFragmentFromMarkdown } from "@type-club/editor";
+import { FileText, Pause, Play } from "lucide-react";
+import CopyButton from "./CopyButton";
+import { EditorCore, yFragmentToMarkdown, type EditorMode, seedYFragmentFromMarkdown } from "@type-club/editor";
 import type { CollaborationConfig, TranslationKey } from "@type-club/editor";
 import { useLanguage } from "../context/LanguageContext";
 
@@ -71,25 +73,12 @@ const DEMO_STYLES = `
 
 function buildInitialMarkdown(t: (key: TranslationKey) => string): string {
   return [
-    `# ${t("landing.previewDocTitle")}`,
-    "",
-    t("landing.previewLead"),
-    "",
-    "$$",
-    "|\\psi\\rangle = \\alpha |0\\rangle + \\beta |1\\rangle, \\quad |\\alpha|^2 + |\\beta|^2 = 1",
-    "$$",
-    "",
-    "```typescript",
-    "export interface QubitState {",
-    "  readonly alpha: Complex;",
-    "  readonly beta: Complex;",
-    "  measure(): 0 | 1;",
-    "}",
-    "```",
-    "",
-    t("landing.demoTryIt"),
-    "",
-  ].join("\n");
+    "# " + t("showcase.demoTitle"),
+    t("showcase.demoLead"),
+    t("showcase.demoLine"),
+    "## " + t("showcase.demoSub"),
+    t("showcase.demoList"),
+  ].join("\n\n");
 }
 
 /** Plain text of a Y.XmlText with embeds as single placeholder chars (keeps Yjs indices). */
@@ -295,14 +284,26 @@ function useIsSmallScreen(): boolean {
   return matches;
 }
 
-export default function LiveEditorDemo() {
+export default function LiveEditorDemo({ onEdit }: { onEdit: () => void }) {
   const { t, language } = useLanguage();
+  const [mode, setMode] = useState<EditorMode>("seamless");
+  const [playing, setPlaying] = useState(() => !window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const [content, setContent] = useState(() => buildInitialMarkdown(t));
+  const edited = useRef(false);
+  const running = useRef(false);
+  const sessionLanguage = useRef(language);
+  if (!edited.current) sessionLanguage.current = language;
+  const session = sessionLanguage.current;
+  useEffect(() => {
+    running.current = playing && mode === "seamless";
+  }, [playing, mode]);
+
   const isSmall = useIsSmallScreen();
   const wrapperRef = useRef<HTMLDivElement>(null);
   const [config, setConfig] = useState<CollaborationConfig | null>(null);
 
   // Prevent y-prosemirror's tr.scrollIntoView() on remote peer updates from
-  // yanking the scroll container or the page window while Natasha types.
+  // yanking the scroll container or the page window during peer edits.
   const extraPlugins = useMemo(() => {
     let suppressScroll = false;
     return [
@@ -333,7 +334,9 @@ export default function LiveEditorDemo() {
     const userDoc = new Y.Doc();
     const peerDoc = new Y.Doc();
     const fragment = userDoc.getXmlFragment("content");
-    seedYFragmentFromMarkdown(buildInitialMarkdown(t), fragment);
+    const initial = buildInitialMarkdown(t);
+    setContent(initial);
+    seedYFragmentFromMarkdown(initial, fragment);
     Y.applyUpdate(peerDoc, Y.encodeStateAsUpdate(userDoc), userDoc);
 
     let lastUserEdit = 0;
@@ -367,13 +370,13 @@ export default function LiveEditorDemo() {
       applyAwarenessUpdate(userAwareness, encodeAwarenessUpdate(peerAwareness, changed), PEER_ORIGIN);
     };
     peerAwareness.on("update", onPeerAwareness);
-    peerAwareness.setLocalStateField("user", { name: t("landing.demoPeerName"), color: PEER_COLOR });
+    peerAwareness.setLocalStateField("user", { name: t("showcase.peer"), color: PEER_COLOR });
 
     const stopPeer = startPeerSimulation({
       doc: peerDoc,
       awareness: peerAwareness,
-      phrases: [t("landing.demoPhrase1"), t("landing.demoPhrase2"), t("landing.demoPhrase3")],
-      lastUserEdit: () => lastUserEdit,
+      phrases: [t("showcase.peer1"), t("showcase.peer2"), t("showcase.peer3")],
+      lastUserEdit: () => running.current ? lastUserEdit : Date.now(),
     });
 
     setConfig({ yXmlFragment: fragment, awareness: userAwareness, destroy: () => {} });
@@ -394,22 +397,59 @@ export default function LiveEditorDemo() {
     };
     // Rebuild the session (with translated content) only when the language changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [language]);
+  }, [session]);
+
+  function markEdited() {
+    edited.current = true;
+    setPlaying(false);
+    onEdit();
+  }
 
   return (
-    <div ref={wrapperRef} className="tc-live-demo h-[260px] sm:h-[420px] flex flex-col">
+    <div className="lp-window" data-playing={playing && mode === "seamless"}>
       <style>{DEMO_STYLES}</style>
-      {config && (
-        <EditorCore
-          key={language}
-          content=""
-          editorMode="seamless"
-          onChange={() => {}}
-          collaboration={config}
-          extraPlugins={extraPlugins}
-          textZoom={isSmall ? 76 : 95}
-        />
-      )}
+      <div className="lp-tools">
+        <span><FileText size={17}/> {t("showcase.file")}</span>
+        <div role="group" aria-label={t("showcase.modeTitle")}>
+          {(["seamless", "raw", "preview"] as const).map(item =>
+            <button type="button" key={item} aria-pressed={mode === item}
+              onPointerDown={e => e.preventDefault()} onClick={() => setMode(item)}>
+              {t(item === "seamless" ? "showcase.editorMode" : item === "raw" ? "showcase.rawMode" : "showcase.previewMode")}
+            </button>
+          )}
+        </div>
+      </div>
+      <div ref={wrapperRef} className="tc-live-demo flex flex-col" onInput={mode === "raw" ? undefined : markEdited}
+        onClickCapture={e => {
+          if ((e.target as Element).closest('input[type="checkbox"], [role="checkbox"]')) markEdited();
+        }} onPaste={mode === "raw" ? undefined : markEdited} onDrop={mode === "raw" ? undefined : markEdited}>
+        {config && (
+          <EditorCore
+            key={session}
+            content={content}
+            editorMode={mode}
+            onChange={value => {
+              // Let the controlled textarea receive its first change before re-rendering the toolbar.
+              if (mode === "raw" && document.activeElement?.tagName === "TEXTAREA") markEdited();
+              setContent(value);
+            }}
+            collaboration={config}
+            extraPlugins={extraPlugins}
+            textZoom={isSmall ? 86 : 100}
+          />
+        )}
+      </div>
+      <div className="lp-status">
+        {mode === "seamless" && <button type="button" onPointerDown={e => e.preventDefault()}
+          title={t(playing ? "showcase.pause" : "showcase.play")}
+          aria-label={t(playing ? "showcase.pause" : "showcase.play")}
+          onClick={() => setPlaying(!playing)}>
+          {playing ? <Pause size={14}/> : <Play size={14}/>}
+        </button>}
+        <span title={t("showcase.demoInfo")}>{t("showcase.local")}</span>
+        <CopyButton label={t("showcase.copy")} read={() =>
+          mode === "raw" || !config ? content : yFragmentToMarkdown(config.yXmlFragment)}/>
+      </div>
     </div>
   );
 }

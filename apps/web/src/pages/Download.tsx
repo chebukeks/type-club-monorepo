@@ -1,21 +1,7 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, Download, ExternalLink, FileText, GitBranch } from "lucide-react";
 import { useLanguage } from "../context/LanguageContext";
-
-function resolveSourceRepositoryUrl(value: string | undefined): string {
-  if (value) {
-    try {
-      const url = new URL(value);
-      if (url.protocol === "https:" || url.protocol === "http:") return url.href;
-    } catch {
-      // Use the upstream repository if the configured URL is invalid.
-    }
-  }
-
-  return "https://github.com/chebukeks/type-club-monorepo";
-}
-
-const sourceRepositoryUrl = resolveSourceRepositoryUrl(import.meta.env.VITE_SOURCE_REPOSITORY_URL);
+import { sourceRepositoryUrl } from "../sourceRepository";
 
 interface FileInfo {
   file: string;
