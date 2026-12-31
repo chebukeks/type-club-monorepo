@@ -40,7 +40,9 @@ def member_role(uid: int):
 
 def card_query(user: User | None = None):
     source = func.coalesce(Article.published_content, Article.content)
-    prefix = func.substr(source, 1, 4096)
+    # Concatenation forces a fresh in-memory datum. PostgreSQL 16.12 rejects
+    # substr() on a toasted value when the prefix slice cuts a multibyte UTF-8 character.
+    prefix = func.substr(source.concat(""), 1, 4096)
     # Legacy annotations can hide the first image or move it past the prefix.
     # In that case filter the full source before applying the cover parser's limit.
     opening = case(
