@@ -42,6 +42,8 @@ jobs:
             python3 apps/desktop/release_tools.py check "$tag"
             echo "tag=$tag" >> "$GITHUB_OUTPUT"
           fi
+      - name: Test macOS recovery paths
+        run: python3 -m unittest discover -s apps/desktop -p test_macos_ci.py
       - name: Test manifest publication and validate server script
         if: steps.version.outputs.tag != ''
         run: |
@@ -99,6 +101,16 @@ jobs:
       - run: npm ci --registry=https://registry.npmjs.org/
       - run: npm run tauri:ui -w apps/desktop
 
+      # A manual build on main seeds a cache accessible to subsequent tags.
+      - name: Cache macOS Cargo dependencies
+        if: matrix.target == 'mac'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/desktop/src-tauri
+          key: ${{ runner.arch }}-${{ matrix.arch }}
+          cache-bin: false
+          cache-workspace-crates: false
+
       - name: Package portable and installed Rust clients
         if: matrix.target == 'win'
         working-directory: apps/desktop
@@ -133,7 +145,11 @@ jobs:
           else
             unset APPLE_ID APPLE_TEAM_ID
           fi
-          python3 apps/desktop/rust/package-unix.py --arch ${{ matrix.arch }}
+          # Tauri's bundle_dmg invokes hdiutil by name. Scope the shim to this step.
+          tools=$(mktemp -d)
+          trap 'rm -f "$tools/hdiutil"; rmdir "$tools"' EXIT
+          install -m 755 apps/desktop/rust/retry_hdiutil.py "$tools/hdiutil"
+          PATH="$tools:$PATH" python3 apps/desktop/rust/package-unix.py --arch ${{ matrix.arch }}
 
       - name: Package Linux
         if: matrix.target == 'linux'
