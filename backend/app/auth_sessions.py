@@ -7,6 +7,7 @@ from fastapi import Request
 from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import raiseload
 
 from app.auth import create_jwt, decode_jwt
 from app.config import settings
@@ -81,7 +82,7 @@ async def resolve_session(
     except (ValueError, TypeError, OverflowError, OSError):
         return None, None
 
-    user = await session.get(User, user_id)
+    user = await session.get(User, user_id, options=[raiseload("*")])
     if user is None:
         return None, None
 

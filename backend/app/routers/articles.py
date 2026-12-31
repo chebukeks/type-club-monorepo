@@ -8,14 +8,15 @@ import httpx
 import jwt
 
 from fastapi import APIRouter, Depends, HTTPException, Header, Query, Request, Response
-from sqlalchemy import delete, func, select, or_
+from sqlalchemy import case, delete, func, select, or_
+from sqlalchemy.orm import raiseload, selectinload
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import smtp
-from app.article_cover import published_cover_url
+from app.article_cards import card_query, card_item, counters, download_allowed, liked_by, member_role
 from app.database import get_session
-from app.models import Review, ModerationEvent, Article, ArticleLike, CollaborationMember, Notification, User, ProjectArticle, Project, ProjectMember
+from app.models import Review, ModerationEvent, Article, CollaborationMember, Notification, User, ProjectArticle, Project, ProjectMember
 from app import request_policy
 from app.instance import check_publication
 from app.routers.projects import rights
@@ -55,27 +56,12 @@ router = APIRouter(prefix="/api/articles", tags=["articles"])
 
 
 def _can_download(article: Article, user: User | None) -> bool:
-    if not request_policy.exports_enabled.get():
-        return False
-    if user and user.id == article.author_id:
-        return True
-    role = _get_collaborator_role(article, user.id) if user else None
-    if role:
-        return role in article.download_roles
-    return article.access_state in ("link", "public") and "reader" in article.download_roles
+    role = _get_collaborator_role(article, user.id) if user and user.id != article.author_id else None
+    return download_allowed(article.author_id, article.access_state, article.download_roles, user, role)
 
 
-def _article_to_response(
-    article: Article,
-    author: User | None = None,
-    current_user: User | None = None,
-    *,
-    editor: bool = False,
-) -> ArticleResponse:
-    nick = author.nickname if author else None
-    liked = False
-    if current_user:
-        liked = any(l.user_id == current_user.id for l in article.likes)
+def _article_to_response(row, current_user: User | None = None, *, editor: bool = False) -> ArticleResponse:
+    article, nick, views, likes, comments, liked = row
     return ArticleResponse(
         id=article.id,
         author_id=article.author_id,
@@ -91,33 +77,14 @@ def _article_to_response(
         publication=PublicationOptions(auto_update=article.auto_update, download_roles=article.download_roles, checkbox_mode=article.checkbox_mode),
         can_download=_can_download(article, current_user),
         slug=article.slug,
-        view_count=len(article.views),
-        like_count=len(article.likes),
-        comment_count=len(article.comments),
+        view_count=views,
+        like_count=likes,
+        comment_count=comments,
         liked_by_user=liked,
         created_at=article.created_at,
         updated_at=article.updated_at,
         published_at=article.published_at,
         author_nickname=nick,
-    )
-
-
-def _article_to_list_item(article: Article, my_roles: list[str] | None = None, current_user: User | None = None) -> ArticleListItem:
-    return ArticleListItem(
-        id=article.id,
-        title=article.title if my_roles is not None else reader_title(article),
-        access_state=article.access_state,
-        slug=article.slug,
-        author_nickname=article.author.nickname,
-        cover_url=published_cover_url(article),
-        view_count=len(article.views),
-        like_count=len(article.likes),
-        comment_count=len(article.comments),
-        created_at=article.created_at,
-        updated_at=article.updated_at,
-        published_at=article.published_at,
-        my_roles=my_roles,
-        can_download=_can_download(article, current_user),
     )
 
 
@@ -142,10 +109,9 @@ async def list_articles(
     if q and q.strip():
         conditions.append(reader_title_sql().ilike(f"%{escape_like(q.strip())}%", escape="\\"))
 
-    query = select(Article)
+    query = card_query(current_user)
     count_query = select(func.count(Article.id))
     if author and author.strip():
-        query = query.join(User, Article.author_id == User.id)
         count_query = count_query.join(User, Article.author_id == User.id)
         conditions.append(func.lower(User.nickname) == author.strip().lower())
 
@@ -157,9 +123,8 @@ async def list_articles(
     result = await session.execute(
         query.order_by(func.coalesce(Article.published_at, Article.updated_at).desc(), Article.id.desc()).offset(offset).limit(size)
     )
-    articles = result.scalars().all()
     response.headers["X-Total-Count"] = str(total)
-    return [_article_to_list_item(a, current_user=current_user) for a in articles]
+    return [card_item(row, current_user) for row in result]
 
 
 VALID_MY_ROLES = ("author", "co_author", "editor")
@@ -189,32 +154,21 @@ async def list_my_articles(
             response.headers["X-Total-Count"] = "0"
             return []
 
-    collab_rows = (
-        await session.execute(
-            select(CollaborationMember.article_id, CollaborationMember.role).where(
-                CollaborationMember.user_id == current_user.id,
-                CollaborationMember.accepted.is_(True),
-            )
-        )
-    ).all()
-    collab_role_by_article: dict[int, str] = {}
-    for aid, role in collab_rows:
-        if role == "co_author" or aid not in collab_role_by_article:
-            collab_role_by_article[aid] = role
-
-    conditions = []
+    # Resolve duplicate grants before pagination. A co-author grant takes
+    # precedence even when the caller filters for the editor role alone.
+    member = CollaborationMember
+    grants = (
+        select(member.article_id, case(
+            (func.max(case((member.role == "co_author", 1), else_=0)) == 1, "co_author"),
+            else_="editor",
+        ).label("member_role"))
+        .where(member.user_id == current_user.id, member.accepted.is_(True),
+               member.role.in_(("co_author", "editor")))
+        .group_by(member.article_id).subquery()
+    )
+    conditions = [grants.c.member_role.in_(wanted_roles)]
     if "author" in wanted_roles:
         conditions.append(Article.author_id == current_user.id)
-    collab_ids = [
-        article_id
-        for article_id, role in collab_role_by_article.items()
-        if role in wanted_roles
-    ]
-    if collab_ids:
-        conditions.append(Article.id.in_(collab_ids))
-    if not conditions:
-        response.headers["X-Total-Count"] = "0"
-        return []
 
     filters = [or_(*conditions)]
     if access is not None:
@@ -251,10 +205,14 @@ async def list_my_articles(
         filters.append(placed if in_project else ~placed)
 
     total = (
-        await session.execute(select(func.count(Article.id)).where(*filters))
+        await session.execute(select(func.count(Article.id)).outerjoin(
+            grants, grants.c.article_id == Article.id
+        ).where(*filters))
     ).scalar_one()
     result = await session.execute(
-        select(Article, placements.c.id, placements.c.name)
+        card_query().add_columns(grants.c.member_role, placements.c.id.label("project_id"),
+                                 placements.c.name.label("project_name"))
+        .outerjoin(grants, grants.c.article_id == Article.id)
         .outerjoin(placements, placements.c.article_id == Article.id)
         .where(*filters)
         .order_by(Article.updated_at.desc())
@@ -264,16 +222,15 @@ async def list_my_articles(
     response.headers["X-Total-Count"] = str(total)
 
     items = []
-    for a, project_id, project_name in result.all():
+    for a in result:
         my_roles = []
         if a.author_id == current_user.id:
             my_roles.append("author")
-        collab_role = collab_role_by_article.get(a.id)
-        if collab_role:
-            my_roles.append(collab_role)
-        item = _article_to_list_item(a, my_roles, current_user)
-        item.project_id = project_id
-        item.project_name = project_name
+        if a.member_role:
+            my_roles.append(a.member_role)
+        item = card_item(a, current_user, my_roles)
+        item.project_id = a.project_id
+        item.project_name = a.project_name
         items.append(item)
     return items
 
@@ -289,7 +246,7 @@ async def create_article(
     slug = data.slug or _slugify(data.title)
     existing = (
         await session.execute(
-            select(Article).where(Article.author_id == current_user.id, Article.slug == slug)
+            select(Article.id).where(Article.author_id == current_user.id, Article.slug == slug)
             .execution_options(include_trashed=True)
         )
     ).scalar_one_or_none()
@@ -309,8 +266,17 @@ async def create_article(
         capture(article, article.title, article.content)
     session.add(article)
     await session.commit()
-    await session.refresh(article)
-    return _article_to_response(article, current_user, current_user, editor=True)
+    row = (await session.execute(_article_read(current_user).where(Article.id == article.id))).one()
+    return _article_to_response(row, current_user, editor=True)
+
+
+def _article_read(user: User | None):
+    query = (select(Article, User.nickname, *counters(), liked_by(user))
+             .join(User, User.id == Article.author_id)
+             .options(raiseload("*")).execution_options(populate_existing=True))
+    if user:
+        query = query.options(selectinload(Article.collaborators).raiseload("*"))
+    return query
 
 
 @router.get("/lookup/{username}/{slug}", response_model=ArticleResponse)
@@ -320,17 +286,16 @@ async def get_article_by_path(
     current_user: User | None = Depends(get_optional_user),
     session: AsyncSession = Depends(get_session),
 ):
-    author = (await session.execute(select(User).where(User.nickname == username))).scalar_one_or_none()
-    if not author:
+    author_id = await session.scalar(select(User.id).where(User.nickname == username))
+    if author_id is None:
         raise HTTPException(status_code=404, detail="Author not found")
 
-    article = (
-        await session.execute(
-            select(Article).where(Article.author_id == author.id, Article.slug == slug)
-        )
-    ).scalar_one_or_none()
-    if not article:
+    row = (await session.execute(
+        _article_read(current_user).where(Article.author_id == author_id, Article.slug == slug)
+    )).one_or_none()
+    if not row:
         raise HTTPException(status_code=404, detail="Article not found")
+    article = row[0]
 
     is_author = current_user and current_user.id == article.author_id
     is_moderator = current_user and current_user.can_moderate and article.access_state == "blocked"
@@ -338,7 +303,7 @@ async def get_article_by_path(
     if not is_author and not is_moderator and not is_collab and article.access_state not in ("public", "link"):
         raise HTTPException(status_code=403, detail="Access denied")
 
-    return _article_to_response(article, author, current_user)
+    return _article_to_response(row, current_user)
 
 
 async def _can_rename(session, article, user):
@@ -356,9 +321,10 @@ async def get_article(
     current_user: User | None = Depends(get_optional_user),
     session: AsyncSession = Depends(get_session),
 ):
-    article = await session.get(Article, article_id)
-    if not article:
+    row = (await session.execute(_article_read(current_user).where(Article.id == article_id))).one_or_none()
+    if not row:
         raise HTTPException(status_code=404, detail="Article not found")
+    article = row[0]
 
     is_author = current_user and current_user.id == article.author_id
     is_moderator = current_user and current_user.can_moderate and article.access_state == "blocked"
@@ -366,8 +332,7 @@ async def get_article(
     if not is_author and not is_moderator and not is_collab and article.access_state not in ("public", "link"):
         raise HTTPException(status_code=403, detail="Access denied")
 
-    author = await session.get(User, article.author_id)
-    response = _article_to_response(article, author, current_user, editor=bool(is_collab))
+    response = _article_to_response(row, current_user, editor=bool(is_collab))
     response.can_rename = await _can_rename(session, article, current_user)
     return response
 
@@ -562,7 +527,9 @@ async def update_article(
         check_scope(current_user, "articles:write")
     if data.publish_snapshot is not None or data.title is not None or data.access_state is not None or data.slug is not None or data.publication is not None:
         check_scope(current_user, "articles:manage")
-    article = await session.get(Article, article_id, with_for_update=True)
+    article = await session.get(Article, article_id, with_for_update=True, options=[
+        raiseload("*"), selectinload(Article.collaborators).raiseload("*")
+    ])
     if not article:
         raise HTTPException(status_code=404, detail="Article not found")
     if not _user_can_edit(article, current_user):
@@ -626,7 +593,7 @@ async def update_article(
     if data.slug is not None:
         existing = (
             await session.execute(
-                select(Article).where(
+                select(Article.id).where(
                     Article.author_id == current_user.id,
                     Article.slug == data.slug,
                     Article.id != article_id,
@@ -638,12 +605,12 @@ async def update_article(
         article.slug = data.slug
 
     await session.commit()
-    await session.refresh(article)
+    row = (await session.execute(_article_read(current_user).where(Article.id == article_id))).one()
 
     if content_updated:
         await notify_collab_server_reload(article_id, content)
 
-    return _article_to_response(article, article.author, current_user, editor=True)
+    return _article_to_response(row, current_user, editor=True)
 
 
 @router.post("/{article_id}/moderate", response_model=ModerateResponse)
@@ -1064,12 +1031,12 @@ async def get_guest_article(
     authorization: str = Header(""),
     session: AsyncSession = Depends(get_session),
 ):
-    article = await session.get(Article, article_id)
-    if not article:
+    row = (await session.execute(_article_read(None).where(Article.id == article_id))).one_or_none()
+    if not row:
         raise HTTPException(status_code=404, detail="Article not found")
-    _guest_identity(article, authorization.removeprefix("Bearer "))
+    _guest_identity(row[0], authorization.removeprefix("Bearer "))
     response.headers["Cache-Control"] = "no-store"
-    return _article_to_response(article, article.author, editor=True)
+    return _article_to_response(row, editor=True)
 
 
 # ── Internal: for collab-server ──
@@ -1091,7 +1058,9 @@ async def collaboration_identity(
     session: AsyncSession = Depends(get_session),
     x_file_sync: str | None = Header(None),
 ):
-    article = await session.get(Article, article_id)
+    article = await session.get(Article, article_id, options=[
+        raiseload("*"), selectinload(Article.collaborators).raiseload("*")
+    ])
     if not article or article.access_state == "blocked":
         raise HTTPException(status_code=404, detail="Article not found")
     if x_guest_token:
@@ -1120,7 +1089,9 @@ async def collaboration_finished(
     _service: None = Depends(_verify_service_token),
     session: AsyncSession = Depends(get_session),
 ):
-    article = await session.get(Article, article_id)
+    article = (await session.execute(select(Article.id, Article.author_id, Article.title).where(
+        Article.id == article_id
+    ))).one_or_none()
     if not article or data.user_id == article.author_id:
         return
     sender_id = None
@@ -1148,14 +1119,16 @@ async def check_access(
     if not user_id:
         return CheckAccessResponse(has_access=False, role="")
 
-    article = await session.get(Article, article_id)
+    article = (await session.execute(select(Article.author_id, member_role(user_id)).where(
+        Article.id == article_id
+    ))).one_or_none()
     if not article:
         return CheckAccessResponse(has_access=False, role="")
 
     if article.author_id == user_id:
         return CheckAccessResponse(has_access=True, role="co_author")
 
-    role = _get_collaborator_role(article, user_id)
+    role = article.member_role
     if role:
         return CheckAccessResponse(has_access=True, role=role)
 
@@ -1168,10 +1141,10 @@ async def get_article_content(
     _service: None = Depends(_verify_service_token),
     session: AsyncSession = Depends(get_session),
 ):
-    article = await session.get(Article, article_id)
-    if not article:
+    content = await session.scalar(select(Article.content).where(Article.id == article_id))
+    if content is None:
         raise HTTPException(status_code=404, detail="Article not found")
-    return {"content": article.content}
+    return {"content": content}
 
 
 @router.patch("/{article_id}/sync-state")
@@ -1181,7 +1154,7 @@ async def sync_state(
     _service: None = Depends(_verify_service_token),
     session: AsyncSession = Depends(get_session),
 ):
-    article = await session.get(Article, article_id, with_for_update=True)
+    article = await session.get(Article, article_id, with_for_update=True, options=[raiseload("*")])
     if not article:
         raise HTTPException(status_code=404, detail="Article not found")
     if data.content != article.content:
@@ -1198,14 +1171,16 @@ async def get_user_role(
     _service: None = Depends(_verify_service_token),
     session: AsyncSession = Depends(get_session),
 ):
-    article = await session.get(Article, article_id)
+    article = (await session.execute(select(Article.author_id, member_role(user_id)).where(
+        Article.id == article_id
+    ))).one_or_none()
     if not article:
         raise HTTPException(status_code=404, detail="Article not found")
 
     if article.author_id == user_id:
         return {"role": "author", "user_id": user_id}
 
-    if role := _get_collaborator_role(article, user_id):
+    if role := article.member_role:
         return {"role": role, "user_id": user_id}
 
     raise HTTPException(status_code=403, detail="User has no access to this article")

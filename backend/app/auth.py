@@ -1,3 +1,5 @@
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import datetime
 import secrets
 
@@ -13,6 +15,19 @@ def hash_password(password: str) -> str:
 
 def verify_password(password: str, hashed: str) -> bool:
     return bcrypt.checkpw(password.encode(), hashed.encode())
+
+
+# Keep CPU-heavy password work off the event loop and out of the default
+# executor used by other requests for filesystem and network operations.
+_password_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="bcrypt")
+
+
+async def hash_password_async(password: str) -> str:
+    return await asyncio.get_running_loop().run_in_executor(_password_pool, hash_password, password)
+
+
+async def verify_password_async(password: str, hashed: str) -> bool:
+    return await asyncio.get_running_loop().run_in_executor(_password_pool, verify_password, password, hashed)
 
 
 def create_jwt(

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from app.auth import verify_password
+from app.auth import verify_password_async
 from app.config import settings
 from app.models import User, ModerationEvent
 from app.database import get_session
@@ -51,7 +51,7 @@ async def manage(request: Request, data: BackupRequest, actor: User = Depends(ge
                  db: AsyncSession = Depends(get_session)):
     if not settings.backup_dir:
         raise HTTPException(409, "Backups unavailable")
-    if len(data.password.encode()) > 72 or not verify_password(data.password, actor.password_hash):
+    if len(data.password.encode()) > 72 or not await verify_password_async(data.password, actor.password_hash):
         raise HTTPException(403, "Password confirmation failed")
     root = Path(settings.backup_dir)
     db.add(ModerationEvent(actor_id=actor.id, target_id=actor.id, action="backup_" + data.action))

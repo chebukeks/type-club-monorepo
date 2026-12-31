@@ -7,10 +7,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, UploadFi
 from sqlalchemy import func, select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.article_cover import published_cover_url
+from app.article_cards import card_query, card_item
 from app.database import get_session
 from app.models import Article, ArticleLike, ArticleView, User
-from app.publication import reader_title
 from app.config import settings
 from app.utils import escape_like
 from app.routers.auth import get_current_user, get_optional_user, get_verified_user
@@ -24,24 +23,6 @@ router = APIRouter(prefix="/api/users", tags=["users"])
 
 ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 MAX_AVATAR_SIZE = 2 * 1024 * 1024  # 2 MB
-
-
-def _article_to_list_item(article: Article, my_roles: list[str] | None = None) -> ArticleListItem:
-    return ArticleListItem(
-        id=article.id,
-        title=reader_title(article) if article.access_state in ("public", "link") else article.title,
-        access_state=article.access_state,
-        slug=article.slug,
-        author_nickname=article.author.nickname,
-        cover_url=published_cover_url(article),
-        view_count=len(article.views),
-        like_count=len(article.likes),
-        comment_count=len(article.comments),
-        created_at=article.created_at,
-        updated_at=article.updated_at,
-        published_at=article.published_at,
-        my_roles=my_roles,
-    )
 
 
 @router.get("/search", response_model=list[UserSuggestion])
@@ -123,9 +104,9 @@ async def get_profile_articles(
 ):
     user = (
         await session.execute(
-            select(User).where(User.nickname == nickname)
+            select(User.id).where(User.nickname == nickname)
         )
-    ).scalar_one_or_none()
+    ).one_or_none()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -143,16 +124,15 @@ async def get_profile_articles(
     ).scalar_one()
 
     result = await session.execute(
-        select(Article)
+        card_query()
         .where(*conditions)
         .order_by(func.coalesce(Article.published_at, Article.updated_at).desc(), Article.id.desc())
         .offset(offset)
         .limit(size)
     )
-    articles = result.scalars().all()
 
     response.headers["X-Total-Count"] = str(total)
-    return [_article_to_list_item(a) for a in articles]
+    return [card_item(row, profile=True) for row in result]
 
 
 @router.post("/avatar", response_model=dict)

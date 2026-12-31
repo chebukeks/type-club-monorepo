@@ -9,6 +9,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, Form
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, func, select
+from sqlalchemy.orm import raiseload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -102,7 +103,7 @@ def outcome(receipt: SyncReceipt, request_hash: str):
 
 
 async def owned(db: AsyncSession, aid: int, uid: int):
-    article = await db.scalar(select(Article).where(
+    article = await db.scalar(select(Article).options(raiseload("*")).where(
         Article.id == aid, Article.author_id == uid, Article.access_state != "blocked"))
     if not article:
         raise HTTPException(404, "Article unavailable")
@@ -113,7 +114,7 @@ Role = Literal["author", "co_author", "editor"]
 
 
 async def accessible(db, aid: int, uid: int, expected: Role | None = None, lock=False):
-    query = select(Article).where(Article.id == aid, Article.access_state != "blocked")
+    query = select(Article).options(raiseload("*")).where(Article.id == aid, Article.access_state != "blocked")
     article = await db.scalar(query.with_for_update() if lock else query)
     if not article:
         raise HTTPException(404, "Article unavailable")

@@ -27,11 +27,14 @@ export function startRemoteHttp(config: ServerConfig, createServer: (apiKey: str
         return
       }
 
-      const verification = await fetch(`${config.apiUrl}/api/auth/me`, {
-        headers: { Authorization: `Bearer ${token}` },
+      const verify = (method: 'HEAD' | 'GET') => fetch(`${config.apiUrl}/api/auth/me`, {
+        method, headers: { Authorization: `Bearer ${token}` },
         redirect: 'error',
         signal: AbortSignal.timeout(5000),
       })
+      let verification = await verify('HEAD')
+      // Older self-hosted backends only implement GET.
+      if (verification.status === 405) verification = await verify('GET')
       await verification.body?.cancel()
       if (!verification.ok) {
         if (verification.status === 401 || verification.status === 403) {

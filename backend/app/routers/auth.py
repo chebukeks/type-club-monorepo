@@ -7,6 +7,7 @@ from typing import Optional
 from fastapi import Response, APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, status
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import raiseload
 
 from app import smtp
 from app.rate_limit import limiter
@@ -14,8 +15,8 @@ from app.rate_limit import limiter
 from app.auth import (
     generate_token,
     generate_verification_code,
-    hash_password,
-    verify_password,
+    hash_password_async,
+    verify_password_async,
 )
 from app.auth_sessions import client_details, issue_session, resolve_session, revoke_sessions, utcnow
 from app.config import settings
@@ -64,7 +65,7 @@ async def _resolve_token_user(
             return None
         api_key.last_used_at = now
         await session.commit()
-        user = await session.get(User, api_key.user_id)
+        user = await session.get(User, api_key.user_id, options=[raiseload("*")])
         if user is not None and user.suspended:
             return None
         if user is not None:
@@ -199,7 +200,7 @@ async def register(
     user = User(
         nickname=data.nickname,
         email=data.email.lower().strip(),
-        password_hash=hash_password(data.password),
+        password_hash=await hash_password_async(data.password),
     )
     session.add(user)
     await session.flush()
@@ -218,8 +219,8 @@ async def login(
 ):
     identifier = data.email
     match = func.lower(User.email) == identifier.lower() if "@" in identifier else User.nickname == identifier
-    user = (await session.execute(select(User).where(match))).scalar_one_or_none()
-    if not user or user.suspended or len(data.password.encode()) > 72 or not verify_password(data.password, user.password_hash):
+    user = (await session.execute(select(User).options(raiseload("*")).where(match))).scalar_one_or_none()
+    if not user or user.suspended or len(data.password.encode()) > 72 or not await verify_password_async(data.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
     expire = settings.jwt_expire_minutes if data.remember_me else 120
@@ -310,6 +311,13 @@ async def reject_qr_login(
     qr_session.status = "rejected"
     await session.commit()
     return {"status": "rejected"}
+
+
+@router.head("/me", status_code=204)
+async def verify_session(current_user: User = Depends(get_current_user)):
+    # Remote MCP checks every request, including revocations. It only needs
+    # the status, not a profile, media cookie or a second instance lookup.
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/me", response_model=UserResponse)
@@ -414,9 +422,9 @@ async def update_me(
             raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
         if not (any(c.isalpha() for c in data.password) and any(c.isdigit() for c in data.password)):
             raise HTTPException(status_code=400, detail="Password must contain at least one letter and one digit")
-        if not data.old_password or not verify_password(data.old_password, current_user.password_hash):
+        if not data.old_password or not await verify_password_async(data.old_password, current_user.password_hash):
             raise HTTPException(status_code=403, detail="Current password is incorrect")
-        current_user.password_hash = hash_password(data.password)
+        current_user.password_hash = await hash_password_async(data.password)
 
     await session.commit()
     await session.refresh(current_user)
@@ -594,7 +602,7 @@ async def reset_password(
         raise HTTPException(403, "Account suspended")
     if len(data.password.encode()) > 72:
         raise HTTPException(422, "Password exceeds 72 bytes")
-    user.password_hash = hash_password(data.password)
+    user.password_hash = await hash_password_async(data.password)
     token.used = True
     await revoke_sessions(session, user.id)
     await session.commit()

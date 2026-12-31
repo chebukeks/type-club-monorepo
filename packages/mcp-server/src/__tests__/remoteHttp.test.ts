@@ -12,7 +12,11 @@ it('authenticates each remote MCP request with its own API key', async (t) => {
   const firstKey = 'tc_pat_' + '1'.repeat(40)
   const secondKey = 'tc_pat_' + '2'.repeat(40)
   const keys = new Map([[firstKey, 'first'], [secondKey, 'second']])
+  let legacy = false
+  const methods: string[] = []
   const backend = createServer((req, res) => {
+    methods.push(req.method!)
+    if (legacy && req.method === 'HEAD') return res.writeHead(405).end()
     const token = req.headers.authorization?.slice('Bearer '.length)
     res.writeHead(req.url === '/api/auth/me' && token && keys.has(token) ? 200 : 401).end()
   })
@@ -59,7 +63,12 @@ it('authenticates each remote MCP request with its own API key', async (t) => {
   for (const [client, account] of [[headerClient, 'first'], [urlClient, 'second']] as const) {
     assert.deepEqual((await client.callTool({ name: 'account' })).content, [{ type: 'text', text: account }])
   }
+  assert.ok(methods.length > 0 && methods.every(method => method === 'HEAD'))
   keys.delete(firstKey)
   await assert.rejects(headerClient.listTools(), { code: 401 })
   assert.equal((await urlClient.listTools()).tools[0].name, 'account')
+  legacy = true
+  assert.equal((await urlClient.listTools()).tools[0].name, 'account')
+  assert.deepEqual(methods.slice(-2), ['HEAD', 'GET'])
+  await assert.rejects(headerClient.listTools(), { code: 401 })
 })

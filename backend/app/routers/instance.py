@@ -16,7 +16,7 @@ from sqlalchemy.orm import aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import storage_report, member_files, smtp, request_policy
-from app.auth import generate_token, hash_password, verify_password
+from app.auth import generate_token, hash_password_async, verify_password_async
 from app.auth_sessions import revoke_sessions, utcnow
 from app.config import settings
 from app.database import get_session
@@ -227,7 +227,7 @@ async def create_account(db, data: RegisterRequest) -> User:
     if len(data.password.encode()) > 72 or len(data.email) > 255:
         raise HTTPException(422, "Email or password too long")
     user = User(nickname=data.nickname, email=data.email, locally_approved=True,
-                password_hash=await asyncio.to_thread(hash_password, data.password))
+                password_hash=await hash_password_async(data.password))
     db.add(user)
     try:
         await db.flush()
@@ -316,7 +316,7 @@ class CloseServer(VisibilityChange):
 
 
 async def change_visibility(data: VisibilityChange, actor: User, config: Instance, db: AsyncSession, *, private: bool):
-    if len(data.password.encode()) > 72 or not verify_password(data.password, actor.password_hash):
+    if len(data.password.encode()) > 72 or not await verify_password_async(data.password, actor.password_hash):
         raise HTTPException(403, "Password confirmation failed")
     await db.refresh(config, with_for_update=True)
     if config.private == private or config.owner_id != actor.id:

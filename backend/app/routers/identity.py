@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import smtp
-from app.auth import generate_token, verify_password
+from app.auth import generate_token, verify_password_async
 from app.auth_sessions import client_details, issue_session, revoke_sessions
 from app.config import settings
 from app.database import get_session
@@ -76,7 +76,7 @@ async def providers(response: Response, db: AsyncSession = Depends(get_session))
 async def configure(request: Request, kind: Kind, data: Provider, actor: User = Depends(get_account_user),
                     db: AsyncSession = Depends(get_session)):
     password = data.password.get_secret_value()
-    if len(password.encode()) > 72 or not verify_password(password, actor.password_hash):
+    if len(password.encode()) > 72 or not await verify_password_async(password, actor.password_hash):
         raise HTTPException(403)
     await instance_config(db, lock=True)
     provider = await db.get(IdentityProvider, kind, with_for_update=True)
@@ -115,7 +115,7 @@ class Link(BaseModel):
 async def link(request: Request, kind: Kind, uid: int, data: Link, config=Depends(owner),
                actor: User = Depends(get_account_user), db: AsyncSession = Depends(get_session)):
     password = data.password.get_secret_value()
-    if len(password.encode()) > 72 or not verify_password(password, actor.password_hash):
+    if len(password.encode()) > 72 or not await verify_password_async(password, actor.password_hash):
         raise HTTPException(403)
     if uid == config.owner_id or not await db.get(IdentityProvider, kind, with_for_update=True):
         raise HTTPException(403)

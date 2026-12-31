@@ -5,11 +5,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.article_cards import article_count, liked_by
 from app.database import get_session
 from app.instance import instance_config
 from app.models import Article, ArticleLike, ArticleView, User
 from app.rate_limit import limiter
-from app.routers.auth import get_current_user, get_optional_user, get_verified_user
+from app.routers.auth import get_optional_user, get_verified_user
 from app.schemas import LikeResponse, ViewResponse
 
 router = APIRouter(tags=["stats"])
@@ -22,12 +23,10 @@ async def record_view(
     article_id: int,
     session: AsyncSession = Depends(get_session),
 ):
-    article = await session.get(Article, article_id)
-    if not article:
-        raise HTTPException(status_code=404, detail="Article not found")
-
     if not (await instance_config(session)).view_tracking:
         return await get_views(article_id, session)
+    if await session.scalar(select(Article.id).where(Article.id == article_id)) is None:
+        raise HTTPException(status_code=404, detail="Article not found")
     client_ip = request.client.host if request.client else "unknown"
     user_agent = request.headers.get("user-agent", "")
     raw = f"{client_ip}:{user_agent}:{article_id}"
@@ -35,11 +34,11 @@ async def record_view(
 
     cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
     existing = (await session.execute(
-        select(ArticleView).where(
+        select(ArticleView.id).where(
             ArticleView.article_id == article_id,
             ArticleView.viewer_hash == viewer_hash,
             ArticleView.viewed_at > cutoff,
-        )
+        ).limit(1)
     )).scalar_one_or_none()
 
     if not existing:
@@ -61,16 +60,9 @@ async def get_views(
     article_id: int,
     session: AsyncSession = Depends(get_session),
 ):
-    article = await session.get(Article, article_id)
-    if not article:
+    count = await session.scalar(select(article_count(ArticleView)).select_from(Article).where(Article.id == article_id))
+    if count is None:
         raise HTTPException(status_code=404, detail="Article not found")
-
-    count = (
-        await session.execute(
-            select(func.count(ArticleView.id)).where(ArticleView.article_id == article_id)
-        )
-    ).scalar_one()
-
     return ViewResponse(count=count)
 
 
@@ -80,8 +72,7 @@ async def toggle_like(
     current_user: User = Depends(get_verified_user),
     session: AsyncSession = Depends(get_session),
 ):
-    article = await session.get(Article, article_id)
-    if not article:
+    if await session.scalar(select(Article.id).where(Article.id == article_id)) is None:
         raise HTTPException(status_code=404, detail="Article not found")
 
     existing = (
@@ -118,26 +109,9 @@ async def get_likes(
     current_user: User | None = Depends(get_optional_user),
     session: AsyncSession = Depends(get_session),
 ):
-    article = await session.get(Article, article_id)
-    if not article:
+    row = (await session.execute(
+        select(article_count(ArticleLike), liked_by(current_user)).select_from(Article).where(Article.id == article_id)
+    )).one_or_none()
+    if row is None:
         raise HTTPException(status_code=404, detail="Article not found")
-
-    count = (
-        await session.execute(
-            select(func.count(ArticleLike.id)).where(ArticleLike.article_id == article_id)
-        )
-    ).scalar_one()
-
-    liked = False
-    if current_user:
-        existing = (
-            await session.execute(
-                select(ArticleLike).where(
-                    ArticleLike.article_id == article_id,
-                    ArticleLike.user_id == current_user.id,
-                )
-            )
-        ).scalar_one_or_none()
-        liked = existing is not None
-
-    return LikeResponse(liked=liked, count=count)
+    return LikeResponse(liked=row[1], count=row[0])
