@@ -235,6 +235,7 @@ export default function ReadArticle() {
           <MarkdownEditor
             key={`${article.id}:${article.updated_at}`}
             content={article.content}
+            articleUrl={window.location.origin + window.location.pathname}
             editorMode="preview"
             onChange={() => {}}
             readOnly

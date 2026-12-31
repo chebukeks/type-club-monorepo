@@ -1,8 +1,9 @@
+import { AutoformatSettings } from "@type-club/editor"
 import { canModerate } from "../api"
 import { useInstance } from "../context/InstanceContext"
 import React, { useState, useRef } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { ChevronLeft, User, Bot, Camera, Shield, CheckCircle2, AlertCircle, ExternalLink, KeyRound, Monitor } from "lucide-react";
+import { ChevronLeft, Keyboard, User, Bot, Camera, Shield, CheckCircle2, AlertCircle, ExternalLink, KeyRound, Monitor } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { authApi, usersApi } from "../api";
@@ -165,6 +166,18 @@ export default function Settings() {
         </button>
         <button
           type="button"
+          onClick={() => setSearchParams({ tab: "autoformat" })}
+          className={`flex items-center gap-2 pb-3 px-4 text-sm font-medium border-b-2 transition-all whitespace-nowrap ${
+            currentTab === "autoformat"
+              ? "border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400 font-semibold"
+              : "border-transparent text-gray-500 hover:text-gray-800 dark:hover:text-gray-200"
+          }`}
+        >
+          <Keyboard size={16} />
+          {t('md.settings')}
+        </button>
+        <button
+          type="button"
           onClick={() => setSearchParams({ tab: "devices" })}
           className={`flex items-center gap-2 pb-3 px-4 text-sm font-medium border-b-2 transition-all whitespace-nowrap ${
             currentTab === "devices"
@@ -190,7 +203,7 @@ export default function Settings() {
       </div>
 
       {/* Tab Contents */}
-      {currentTab === "mcp" ? (
+      {currentTab === "autoformat" ? <AutoformatSettings t={t} /> : currentTab === "mcp" ? (
         <div>
           {!instance.api_keys_enabled && <p className="mb-5 text-sm">
             {t("instance.disabledKeys")}

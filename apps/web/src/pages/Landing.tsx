@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowRight, ArrowUpRight, Columns3, Download, FilePenLine, Menu, Plus,
@@ -12,7 +12,6 @@ import { sourceRepositoryUrl } from "../sourceRepository";
 import ArticleCard from "../components/ArticleCard";
 import CopyButton from "../components/CopyButton";
 import DesktopAppPreview from "../components/DesktopAppPreview";
-import LiveEditorDemo from "../components/LiveEditorDemo";
 import ThemeSwitcher from "../components/ThemeSwitcher";
 import "./Landing.css";
 
@@ -22,6 +21,35 @@ const sections = [
   ["editor", "showcase.navEditor"], ["team", "showcase.navTeam"],
   ["desktop", "showcase.navApp"], ["server", "showcase.navServer"],
 ] as const;
+
+const LiveEditorDemo = lazy(() => import("../components/LiveEditorDemo"));
+
+function EditorDemo({ onEdit }: { onEdit: () => void }) {
+  const container = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!container.current || !("IntersectionObserver" in window)) {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        setVisible(true);
+        observer.disconnect();
+      }
+    }, { rootMargin: "200px" });
+    observer.observe(container.current);
+    return () => observer.disconnect();
+  }, []);
+  const placeholder = <div className="lp-window tc-live-demo" aria-busy="true" />;
+  return (
+    <div id="editor" ref={container}>
+      <Suspense fallback={placeholder}>
+        {visible ? <LiveEditorDemo onEdit={onEdit} /> : placeholder}
+      </Suspense>
+    </div>
+  );
+}
 
 function PublicationDemo() {
   const { t } = useLanguage();
@@ -120,7 +148,7 @@ export default function Landing() {
             <p>{t("showcase.intro")}</p>
             <div className="lp-actions">{write}{download}</div>
           </div>
-          <div id="editor"><LiveEditorDemo onEdit={() => setDirty(true)}/></div>
+          <EditorDemo onEdit={() => setDirty(true)} />
         </section>
 
         <div className="lp-wrap">

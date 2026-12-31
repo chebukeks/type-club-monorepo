@@ -1,3 +1,4 @@
+import { generateRandomSlug } from "../slug";
 import { PublicationNotice, usePublicationForm } from "@type-club/editor";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -207,10 +208,6 @@ export default function PublishModal({
       </div>
     </PublicationDialog>
   );
-}
-
-export function generateRandomSlug(): string {
-  return Math.random().toString(36).substring(2, 10);
 }
 
 function _slugify(text: string): string {

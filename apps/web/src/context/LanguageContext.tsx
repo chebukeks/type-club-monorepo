@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react'
-import { Locale, TranslationKey, createTranslator, applyLanguageToDOM } from '@type-club/editor'
+import { Locale, TranslationKey, createTranslator, applyLanguageToDOM } from '@type-club/editor/src/i18n'
 
 interface LanguageContextType {
   language: Locale

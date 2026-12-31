@@ -4,7 +4,8 @@ import { api, articlesApi, collaborationApi, type GuestCollaboration } from "../
 import { FileProposals } from "@type-club/editor";
 import { MarkdownEditor, EditorMode } from "../components/MarkdownEditor";
 import EditorHeader from "../components/EditorHeader";
-import PublishModal, { generateRandomSlug } from "../components/PublishModal";
+import PublishModal from "../components/PublishModal";
+import { generateRandomSlug } from "../slug";
 import TableOfContents from "../components/TableOfContents";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";

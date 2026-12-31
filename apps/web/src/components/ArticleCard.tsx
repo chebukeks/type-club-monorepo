@@ -1,4 +1,4 @@
-import { askConfirmation } from "@type-club/editor";
+import { askConfirmation } from "@type-club/editor/src/actionDialog";
 import { Link } from "react-router-dom";
 import { ArticleListItem, articlesApi } from "../api";
 import { useLanguage } from "../context/LanguageContext";

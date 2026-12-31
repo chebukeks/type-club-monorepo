@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import SiteHeader from "./SiteHeader";
@@ -19,7 +20,9 @@ export default function Layout() {
       {!isEditor && !isLanding && <SiteHeader />}
 
       <main className="flex-1">
-        <Outlet />
+        <Suspense fallback={<div role="status" className="mx-auto my-12 h-8 w-8 animate-spin rounded-full border-b-2 border-current" />}>
+          <Outlet />
+        </Suspense>
       </main>
 
       {!isEditor && !isLanding && (

@@ -1,5 +1,4 @@
-import MyProjects from "./pages/MyProjects";
-import { PublicProject } from '@type-club/editor'
+import { lazy } from "react";
 import { useLanguage } from './context/LanguageContext'
 import { api } from './api'
 import { useParams, Routes, Route, Navigate, useSearchParams } from "react-router-dom";
@@ -7,21 +6,25 @@ import { useAuth } from "./context/AuthContext";
 import Layout from "./components/Layout";
 import Landing from "./pages/Landing";
 import Home from "./pages/Home";
-import InstanceSettings from "./pages/Instance";
-import Login from "./pages/Login";
-import Register from "./pages/Register";
-import Settings from "./pages/Settings";
-import Articles from "./pages/Articles";
-import MyArticles from "./pages/MyArticles";
-import Editor, { GuestEditor } from "./pages/Editor";
-import ReadArticle from "./pages/ReadArticle";
-import UserProfile from "./pages/UserProfile";
-import Download from "./pages/Download";
-import VerifyEmail from "./pages/VerifyEmail";
-import ForgotPassword from "./pages/ForgotPassword";
-import ResetPassword from "./pages/ResetPassword";
-import JoinPage from "./pages/JoinPage";
-import QrLogin from "./pages/QrLogin";
+
+const MyProjects = lazy(() => import("./pages/MyProjects"));
+const InstanceSettings = lazy(() => import("./pages/Instance"));
+const Login = lazy(() => import("./pages/Login"));
+const Register = lazy(() => import("./pages/Register"));
+const Settings = lazy(() => import("./pages/Settings"));
+const Articles = lazy(() => import("./pages/Articles"));
+const MyArticles = lazy(() => import("./pages/MyArticles"));
+const Editor = lazy(() => import("./pages/Editor"));
+const GuestEditor = lazy(() => import("./pages/Editor").then(m => ({ default: m.GuestEditor })));
+const ReadArticle = lazy(() => import("./pages/ReadArticle"));
+const UserProfile = lazy(() => import("./pages/UserProfile"));
+const Download = lazy(() => import("./pages/Download"));
+const VerifyEmail = lazy(() => import("./pages/VerifyEmail"));
+const ForgotPassword = lazy(() => import("./pages/ForgotPassword"));
+const ResetPassword = lazy(() => import("./pages/ResetPassword"));
+const JoinPage = lazy(() => import("./pages/JoinPage"));
+const QrLogin = lazy(() => import("./pages/QrLogin"));
+const PublicProject = lazy(() => import("@type-club/editor/src/Projects").then(m => ({ default: m.PublicProject })));
 
 function ProjectPage() {
   const { token = "" } = useParams()

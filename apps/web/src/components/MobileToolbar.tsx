@@ -1,3 +1,4 @@
+import { openInsertMenu, editMarkdown } from '@type-club/editor'
 import { showNotice } from "@type-club/editor";
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import type { EditorView } from "prosemirror-view";
@@ -317,7 +318,8 @@ export default function MobileToolbar({
   const highlightActive = isMarkActive(state, schema.marks.highlight);
   const spoilerActive = isMarkActive(state, schema.marks.spoiler);
   const hasActiveMark =
-    boldActive || italicActive || strikeActive || codeActive || highlightActive || spoilerActive;
+    boldActive || italicActive || strikeActive || codeActive || highlightActive || spoilerActive ||
+    isMarkActive(state, schema.marks.sup) || isMarkActive(state, schema.marks.sub);
 
   // Toggle checklist
   const handleToggleTaskList = () => {
@@ -476,6 +478,14 @@ export default function MobileToolbar({
                 >
                   <Highlighter size={18} />
                 </button>
+                {(['sup', 'sub'] as const).map(mark => (
+                  <button type="button" key={mark} onPointerDown={event => event.preventDefault()}
+                    onClick={() => runCommand(toggleMark(schema.marks[mark]))}
+                    className={popupBtnBase + (isMarkActive(state, schema.marks[mark]) ? ' ' + btnActive : '')}
+                    aria-label={t(mark === 'sup' ? 'md.sup' : 'md.sub')}>
+                    {mark === 'sup' ? 'X²' : 'X₂'}
+                  </button>
+                ))}
                 <button
                   type="button"
                   onClick={() => runCommand(toggleMark(schema.marks.spoiler))}
@@ -661,6 +671,16 @@ export default function MobileToolbar({
                   </>
                 ) : (
                   <>
+                    <button type="button" className={popupBtnBase + ' shrink-0 whitespace-nowrap'}
+                      onPointerDown={event => event.preventDefault()}
+                      onClick={() => { setActivePopup(null); openInsertMenu(view) }}>
+                      {t('md.insert')}
+                    </button>
+                    <button type="button" className={popupBtnBase + ' shrink-0 whitespace-nowrap'}
+                      onPointerDown={event => event.preventDefault()}
+                      onClick={() => { setActivePopup(null); editMarkdown(view) }}>
+                      {t('md.edit')}
+                    </button>
                     <button
                       type="button"
                       onClick={() => {

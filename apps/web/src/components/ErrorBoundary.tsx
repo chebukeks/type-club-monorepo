@@ -1,5 +1,5 @@
 import React, { Component, ErrorInfo, ReactNode } from "react";
-import { getTranslation, Locale } from "@type-club/editor";
+import { getTranslation, Locale } from "@type-club/editor/src/i18n";
 
 interface Props {
   children: ReactNode;

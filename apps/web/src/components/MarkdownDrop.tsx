@@ -4,7 +4,7 @@ import { FileUp, LoaderCircle, Lock, X } from "lucide-react"
 import { articlesApi, getToken } from "../api"
 import { useAuth } from "../context/AuthContext"
 import { useLanguage } from "../context/LanguageContext"
-import { generateRandomSlug } from "./PublishModal"
+import { generateRandomSlug } from "../slug"
 
 type Problem = "home.dropType" | "home.dropError" | "home.dropLogin" | "home.dropVerify"
 

@@ -1,3 +1,4 @@
+import { editMarkdown, openInsertMenu } from "@type-club/editor"
 import { scrollBehavior } from "../motion";
 import { showNotice } from "@type-club/editor";
 import { createEmptyTable, listAndQuoteActions, ContextPopup, clearInlineAction, createSuggestionId } from '@type-club/editor'
@@ -40,6 +41,7 @@ interface MarkdownEditorProps {
   textZoom?: number;
   documentZoom?: number;
   readOnly?: boolean;
+  articleUrl?: string;
   interactiveTasks?: boolean;
   sharedTasks?: Record<string, boolean> | null;
   taskProgressKey?: string;
@@ -61,6 +63,7 @@ export function MarkdownEditor({
   textZoom = 100,
   documentZoom = 100,
   readOnly = false,
+  articleUrl,
   interactiveTasks,
   sharedTasks,
   taskProgressKey,
@@ -128,13 +131,21 @@ export function MarkdownEditor({
     };
     const anchor = () => {
       if (!window.location.hash) return;
-      try { document.getElementById(decodeURIComponent(window.location.hash.slice(1)))?.scrollIntoView(); } catch {}
+      const root = viewRef.current?.dom
+      if (!root) return
+      try {
+        const id = CSS.escape(decodeURIComponent(window.location.hash.slice(1)))
+        const target = root.querySelector('#' + id) ?? root.querySelector('[data-heading-slug="' + id + '"]')
+        target?.scrollIntoView({ block: 'start' })
+      } catch { /* Ignore malformed fragments. */ }
     };
     window.addEventListener('editor-open-relative-link', handler);
     window.addEventListener('editor-mode-ready', anchor);
+    window.addEventListener('hashchange', anchor);
     return () => {
       window.removeEventListener('editor-open-relative-link', handler);
       window.removeEventListener('editor-mode-ready', anchor);
+      window.removeEventListener('hashchange', anchor);
     };
   }, [articleId, readOnly, t]);
 
@@ -657,6 +668,8 @@ export function MarkdownEditor({
   };
 
   const formatItems = [
+    { label: t('md.sup'), hotkey: 'Ctrl+Shift+/', command: 'sup' },
+    { label: t('md.sub'), hotkey: 'Ctrl+Shift+,', command: 'sub' },
     { label: t('editor.format.bold'), hotkey: "Ctrl+B", command: "strong" },
     { label: t('editor.format.italic'), hotkey: "Ctrl+I", command: "em" },
     { label: t('editor.format.code'), hotkey: "Ctrl+E", command: "code" },
@@ -732,6 +745,7 @@ export function MarkdownEditor({
         textZoom={textZoom}
         documentZoom={documentZoom}
         readOnly={readOnly}
+        articleUrl={articleUrl}
         interactiveTasks={interactiveTasks}
         sharedTasks={sharedTasks}
         taskProgressKey={taskProgressKey}
@@ -881,6 +895,8 @@ export function MarkdownEditor({
           </button>
           {!isSuggestionActive && (
             <>
+              <button className={btnClass} style={{ padding: '6px 12px' }} onPointerDown={e => e.preventDefault()}
+                onClick={() => { closeCtxMenu(); if (viewRef.current) editMarkdown(viewRef.current, ctxMenu) }}>{t('md.edit')}</button>
               <button className={btnClass} style={{ padding: '6px 12px' }} onClick={handleTableCut}>
                 <span>{t('editor.table.cut')}</span>
               </button>
@@ -918,6 +934,10 @@ export function MarkdownEditor({
           {!isSuggestionActive && (
             <>
               <div className={sepClass} />
+              <button className={btnClass} style={{ padding: '6px 12px' }} onPointerDown={e => e.preventDefault()}
+                onClick={() => { closeCtxMenu(); openInsertMenu(viewRef.current) }}>{t('md.insert')}</button>
+              <button className={btnClass} style={{ padding: '6px 12px' }} onPointerDown={e => e.preventDefault()}
+                onClick={() => { closeCtxMenu(); if (viewRef.current) editMarkdown(viewRef.current, ctxMenu) }}>{t('md.edit')}</button>
               {formatItems.map((item) => (
                 <button
                   key={item.command}
