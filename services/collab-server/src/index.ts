@@ -5,6 +5,7 @@ import * as Y from "yjs"
 import * as encoding from "lib0/encoding"
 import * as decoding from "lib0/decoding"
 import * as fs from "fs"
+import { Snapshots } from "./snapshots"
 import * as path from "path"
 import {
   messageYjsSyncStep1,
@@ -45,21 +46,16 @@ try {
   console.warn("[storage] failed to create storage dir:", err)
 }
 
-function getDocFilePath(articleId: number): string {
-  return path.join(STORAGE_DIR, `article-${articleId}.ydoc`)
-}
+const snapshots = new Snapshots(STORAGE_DIR)
+const savedSnapshots = new WeakMap<DocState, { revision: number; done: Promise<void> }>()
 
 function loadDocFromDisk(state: DocState): boolean {
   try {
-    const filePath = getDocFilePath(state.articleId)
-    if (fs.existsSync(filePath)) {
-      const data = fs.readFileSync(filePath)
-      if (data.length > 0) {
-        Y.applyUpdate(state.doc, new Uint8Array(data))
-        state.seeded = true
-        console.log(`[storage] article=${state.articleId} restored from disk (${data.length} bytes)`)
-        return true
-      }
+    const data = snapshots.load(state.articleId)
+    if (data?.length) {
+      Y.applyUpdate(state.doc, data)
+      console.log(`[storage] article=${state.articleId} restored from disk (${data.length} bytes)`)
+      return true
     }
   } catch (err) {
     console.error(`[storage] article=${state.articleId} failed to read disk state:`, err)
@@ -67,15 +63,20 @@ function loadDocFromDisk(state: DocState): boolean {
   return false
 }
 
-function saveDocToDisk(state: DocState): void {
+async function saveDocToDisk(state: DocState): Promise<void> {
+  const { articleId, revision } = state
+  const previous = savedSnapshots.get(state)
+  if (previous?.revision === revision) return previous.done
   try {
-    const filePath = getDocFilePath(state.articleId)
     const update = Y.encodeStateAsUpdate(state.doc)
-    if (update.length > 0) {
-      fs.writeFileSync(filePath, Buffer.from(update))
-    }
+    const done = snapshots.save(articleId, update).catch(err => {
+      if (savedSnapshots.get(state)?.revision === revision) savedSnapshots.delete(state)
+      console.error(`[storage] article=${articleId} failed to write disk state:`, err)
+    })
+    savedSnapshots.set(state, { revision, done })
+    await done
   } catch (err) {
-    console.error(`[storage] article=${state.articleId} failed to write disk state:`, err)
+    console.error(`[storage] article=${articleId} failed to encode disk state:`, err)
   }
 }
 
@@ -273,7 +274,7 @@ async function seedFromBackend(state: DocState): Promise<void> {
     if (fragment.length === 0) {
       seedYFragmentFromMarkdown(data.content || "", fragment)
       console.log(`[seed] article=${state.articleId} seeded ${(data.content || "").length} chars`)
-      saveDocToDisk(state)
+      void saveDocToDisk(state)
     }
   } catch (err) {
     console.error(`[seed] article=${state.articleId} error:`, err)
@@ -315,7 +316,8 @@ async function saveToBackend(state: DocState): Promise<boolean> {
       return false
     }
     const content = yFragmentToMarkdown(fragment)
-    saveDocToDisk(state)
+    const savedBy = state.savedBy
+    await saveDocToDisk(state)
 
     const res = await fetch(`${BACKEND_URL}/api/articles/${state.articleId}/sync-state`, {
       method: "PATCH",
@@ -323,7 +325,7 @@ async function saveToBackend(state: DocState): Promise<boolean> {
         "Content-Type": "application/json",
         Authorization: `Bearer ${SERVICE_TOKEN}`,
       },
-      body: JSON.stringify({ content, saved_by: state.savedBy }),
+      body: JSON.stringify({ content, saved_by: savedBy }),
     })
     if (!res.ok) {
       console.error(`[persist] article=${state.articleId} backend responded ${res.status}`)
@@ -360,7 +362,7 @@ async function flush(state: DocState): Promise<boolean> {
   if (state.dirty || state.saving) {
     return persist(state)
   } else {
-    saveDocToDisk(state)
+    await saveDocToDisk(state)
     return true
   }
 }
@@ -512,19 +514,15 @@ async function reloadArticleContent(articleId: number, content: string | null): 
           seedYFragmentFromMarkdown(targetContent, fragment)
         }, "reload-article")
         console.log(`[reload] article=${articleId} re-seeded in-memory (${targetContent.length} chars) and broadcast to ${state.clients.size} clients`)
-        saveDocToDisk(state)
+        await saveDocToDisk(state)
       }
     }
   } else {
     // If not in memory, evict any stale cached .ydoc on disk so next open seeds fresh from DB
-    const filePath = getDocFilePath(articleId)
-    if (fs.existsSync(filePath)) {
-      try {
-        fs.unlinkSync(filePath)
-        console.log(`[reload] article=${articleId} removed stale disk snapshot`)
-      } catch (err) {
-        console.warn(`[reload] article=${articleId} failed to delete disk snapshot:`, err)
-      }
+    try {
+      await snapshots.remove(articleId)
+    } catch (err) {
+      console.warn(`[reload] article=${articleId} failed to delete disk snapshot:`, err)
     }
   }
 }
@@ -573,12 +571,12 @@ async function applyFile(articleId: number, req: http.IncomingMessage, res: http
           fragment.delete(0, fragment.length)
           seedYFragmentFromMarkdown(content, fragment)
         }, 'file-committed')
-        saveDocToDisk(state)
+        await saveDocToDisk(state)
       } else {
         if (state?.destroyTimer) clearTimeout(state.destroyTimer)
         states.delete(articleId)
         state?.doc.destroy()
-        fs.rmSync(getDocFilePath(articleId), { force: true })
+        await snapshots.remove(articleId)
       }
     }
     res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(receipt))
@@ -1018,7 +1016,7 @@ wss.on("connection", async (ws, req) => {
             fragment.delete(0, fragment.length)
             seedYFragmentFromMarkdown(backendContent, fragment)
           }, "initial-db-sync")
-          saveDocToDisk(state)
+          await saveDocToDisk(state)
         }
       }
     } catch (err) {
@@ -1060,6 +1058,7 @@ async function shutdown() {
     }
   }
   await Promise.allSettled([...sessionReports.keys()].map(reportSession))
+  await snapshots.drain()
   process.exit(0)
 }
 
