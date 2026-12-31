@@ -1,0 +1,8 @@
+The editor supports extended Markdown: a / insert menu, footnotes with suggestions and reference/definition jumps, : emoji, callouts, definition lists, superscript and subscript.
+HTML can be inserted as a separate block and edited with live preview; callouts can be made collapsible, and autoformat rules for typing and pasting are configurable.
+Added commands to create and update a table of contents, copy heading and section links, plus whole-document typography for Russian, English, Spanish and German.
+Export adds EPUB and FB2 with title, author, language and contents depth; LaTeX gains paper size, font size and section numbering, while PDF/DOCX gain footnote options.
+The extended Markdown editor is available on the web too, including the mobile toolbar; site pages load on demand and static assets are compressed with gzip.
+Large folder opening, sync, panel updates and collaboration are faster; Yjs snapshot writes are serialized per article.
+Server article queries, password checks and MCP authentication are optimized — lists, publications and MCP respond faster.
+Build dependencies and ws are updated with security fixes; macOS CI automatically retries infrastructure failures and caches Cargo.
