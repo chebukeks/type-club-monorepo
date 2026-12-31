@@ -33,10 +33,10 @@
     "nanoid": "^3.3.18",
     "postcss": "^8.5.23",
     "source-map-js": "^1.2.2",
-    "js-yaml": "^4.3.2",
+    "js-yaml": "^4.3.3",
     "browserslist": "^4.28.7",
     "baseline-browser-mapping": "^2.11.0",
-    "tar": "^8.0.2",
+    "tar": "^8.2.1",
     "minimatch@3": {
       "brace-expansion": "^1.1.21"
     },
@@ -57,9 +57,9 @@
     "cross-spawn@7": "^7.1.1",
     "semver@7": "^7.8.6",
     "@electron/asar": "^4.3.4",
-    "glob": "^14.0.6",
-    "minimatch@>=7 <11": "^11.0.8",
-    "ws@6": "^6.2.7",
+    "glob": "^15.0.14",
+    "minimatch@>=7 <12": "^11.0.26",
+    "ws@6": "^6.2.9",
     "hono": "^4.13.16",
     "@hono/node-server": "^2.1.6"
   },
