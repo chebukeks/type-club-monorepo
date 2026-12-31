@@ -1,3 +1,4 @@
+import { AutoformatSettings } from "@type-club/editor"
 import { useState, useEffect, useRef, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useDesktopSync } from "./SyncCenter";
@@ -36,7 +37,7 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-type SettingsTab = "sync" | "theme" | "language" | "shortcuts" | "profile";
+type SettingsTab = "autoformat" | "sync" | "theme" | "language" | "shortcuts" | "profile";
 type ThemeCategory = "ui" | "editor" | "code" | "tables" | "typography" | "appearance";
 
 const appearanceToggles = [
@@ -504,6 +505,12 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
       label: t("settings.tab.theme"),
       icon: Palette,
       desc: t("settings.tab.themeDesc"),
+    },
+    {
+      key: "autoformat",
+      label: t("md.settings"),
+      icon: FileText,
+      desc: t("md.description"),
     },
     {
       key: "shortcuts",
@@ -1484,6 +1491,7 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
 
               {/* TAB: KEYBOARD SHORTCUTS */}
               {activeTab === "sync" && (desktopSync?.settings ?? <p>{t("desktop.accounts")}</p>)}
+              {activeTab === "autoformat" && <AutoformatSettings t={t} />}
               {activeTab === "shortcuts" && <ShortcutSettings />}
               {activeTab === "profile" && (
                 <div className="flex flex-col items-start gap-4 text-sm">

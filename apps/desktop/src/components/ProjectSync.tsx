@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
-import { useEditor } from '../context/EditorContext'
+import { useEditorTranslation } from '../context/EditorContext'
 import type { useFileSync } from '../hooks/useFileSync'
 import { applyProject, previewProject } from '../utils/projectExchange'
 import { compatibleRoot, inheritedMode, type ProjectConnection } from '../utils/projectConnection'
@@ -12,7 +12,7 @@ type Props = { request: { root?: string; project?: number }; close: () => void; 
 type Choice = { id: number; name: string; owner: boolean; accepted: boolean }
 
 export function ProjectSync({ request, close, account, sync, blocked, completed }: Props) {
-  const { t } = useEditor()
+  const t = useEditorTranslation()
   const [roots, setRoots] = useState<ProjectConnection[]>([])
   const [choices, setChoices] = useState<Choice[]>([])
   const [folders, setFolders] = useState<string[]>([])

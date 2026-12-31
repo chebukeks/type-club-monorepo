@@ -181,11 +181,24 @@ pub async fn export_file(content: String, default_name: PathBuf, format: String)
         "json" => "json",
         "ipynb" => "ipynb",
         "tex" => "tex",
+        "fb2" => "fb2",
+        "epub" => "epub",
         _ => return Err("Unsupported export format".into()),
     };
     let Some(path) = destination(&default_name, ext).await else {
         return Ok(false);
     };
+    if ext == "epub" {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        use std::io::Write;
+        let bytes = STANDARD.decode(content).map_err(|e| e.to_string())?;
+        if !bytes.starts_with(b"PK\x03\x04") {
+            return Err("Invalid EPUB".into());
+        }
+        return write_atomic(&path, ext, |file| {
+            file.write_all(&bytes).map_err(|e| e.to_string())
+        });
+    }
     export(&path, ext, &content)
 }
 

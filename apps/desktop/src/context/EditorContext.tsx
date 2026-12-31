@@ -3,6 +3,8 @@
  */
 import React, { createContext, useContext, useReducer, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { closeAfterSync, trayEvents } from '../utils/syncPolicy'
+import { panelTabs } from './panelState'
+import { changedPaths, refreshBranches } from '../utils/workspaceTree'
 import { acceptsTab } from '../utils/tabTransfer'
 import { flushSync } from 'react-dom'
 import type { AppState, AppAction, FileEntry, ThemeMode, EditorMode, WordLimit, FocusMode, TocLayoutMode, StatsLayoutMode, AppTheme, Tab } from '../types'
@@ -13,7 +15,7 @@ import { projectImages } from '../utils/syncImages'
 import { articlesApi, getToken } from '../api'
 import { useAuth } from './AuthContext'
 import { useArticleRole, type ArticleRole } from '../hooks/useArticleRole'
-import { Locale, TranslationKey, getTranslation, isMarkdownFile } from '@type-club/editor'
+import { Locale, TranslationKey, getTranslation, isMarkdownFile, refreshMarkdownContents } from '@type-club/editor'
 import { DARK_THEME, LIGHT_THEME, BUILTIN_THEMES, applyThemeToDOM as applyCustomThemeToDOM } from '../utils/themePresets'
 import { suggestFileName } from '../utils/fileUtils'
 import { movedPath } from '../utils/movedPath'
@@ -308,6 +310,11 @@ function appReducer(state: AppState, action: AppAction): AppState {
     case 'SET_WORD_LIMIT':
       return { ...state, wordLimit: action.payload }
     case 'SET_ACTIVE_TOC':
+      if (state.activeToc.length === action.payload.length && action.payload.every((item, index) => {
+        const old = state.activeToc[index]
+        return item.id === old.id && item.text === old.text && item.level === old.level &&
+          item.pos === old.pos && item.active === old.active
+      })) return state
       return { ...state, activeToc: action.payload }
     case 'SET_TYPEWRITER_MODE':
       return { ...state, typewriterMode: action.payload.enabled }
@@ -523,6 +530,56 @@ interface EditorContextValue {
 }
 
 const EditorContext = createContext<EditorContextValue | null>(null)
+const TranslationContext = createContext<EditorContextValue['t'] | null>(null)
+
+// These subscriptions deliberately exclude document content and scroll positions.
+const panelFields = [
+  'activeTabId', 'editorMode', 'sidebarOpen', 'tabBarOpen', 'sidebarMode', 'autosave', 'collabStatus',
+  'showEmptyFolders', 'showStats', 'typewriterMode', 'statsLayoutMode', 'tocLayoutMode',
+  'activeToc', 'activeExplorerPath', 'folderPath', 'fileTree', 'creating', 'renaming',
+  'pinnedLocalPaths', 'pinnedOnlineArticleIds', 'onlineArticles',
+] as const satisfies readonly (keyof AppState)[]
+const panelActions = [
+  'userRole', 'setEditorMode', 'toggleSidebar', 'toggleTabBar',
+  't', 'dispatch', 'openFolder', 'openFile', 'createFile', 'createFolder', 'startCreating',
+  'setActiveExplorerPath', 'refreshFileTree', 'setShowEmptyFolders', 'startRenaming', 'renameItem',
+  'deleteItem', 'showInExplorer', 'moveItem', 'setSidebarMode', 'fetchOnlineArticles', 'openOnlineArticle',
+  'deleteOnlineArticle', 'confirmDelete', 'renameOnlineArticle', 'duplicateOnlineArticle', 'pinLocalPath',
+  'unpinLocalPath', 'reorderPinnedLocalPaths', 'pinOnlineArticle', 'unpinOnlineArticle', 'createOnlineArticle',
+  'reorderPinnedOnlineArticles', 'closeTab', 'moveTab', 'setAutosave', 'setShowStats', 'setTypewriterMode',
+] as const satisfies readonly (keyof EditorContextValue)[]
+
+function useFields<T, K extends keyof T>(source: T, keys: readonly K[]) {
+  // Both key lists are module constants, so dependency order and length are fixed.
+  return React.useMemo(() => {
+    const result = {} as Pick<T, K>
+    for (const key of keys) result[key] = source[key]
+    return result
+  }, keys.map(key => source[key]))
+}
+
+function usePanelValue(editor: EditorContextValue) {
+  const fields = useFields(editor.state, panelFields)
+  const actions = useFields(editor, panelActions)
+  const last = useRef<ReturnType<typeof panelTabs>>()
+  const tabs = panelTabs(editor.state.tabs, last.current)
+  useLayoutEffect(() => { last.current = tabs }, [tabs])
+  return React.useMemo(() => ({ ...actions, state: { ...fields, tabs } }), [fields, actions, tabs])
+}
+
+const PanelContext = createContext<ReturnType<typeof usePanelValue> | null>(null)
+
+export function useEditorPanels() {
+  const value = useContext(PanelContext)
+  if (!value) throw new Error('Missing EditorProvider')
+  return value
+}
+
+export function useEditorTranslation() {
+  const t = useContext(TranslationContext)
+  if (!t) throw new Error('Missing EditorProvider')
+  return t
+}
 
 function isLocalTab(tab: Tab) {
   return tab.articleId == null && !tab.filePath.startsWith('__online__/')
@@ -799,12 +856,53 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
     } catch (err) { console.error('Ошибка сохранения статьи:', err) }
   }, [])
 
+  // Serialize scans and merge notifications that arrive during an active read.
+  const treeRead = useRef<{ root: string; pending: Set<string>; full: boolean; done: Promise<void> }>()
+  const refreshFileTree = useCallback(async (paths?: string[]) => {
+    const { folderPath: root, fileTree } = stateRef.current
+    if (!root) return
+    const active = treeRead.current
+    if (active?.root === root) {
+      if (!paths?.length) active.full = true
+      else paths.forEach(path => active.pending.add(path))
+      return active.done
+    }
+    const read = { root, pending: new Set(paths), full: !paths?.length, done: Promise.resolve() }
+    treeRead.current = read
+    read.done = (async () => {
+      let tree = fileTree
+      do {
+        const changes = [...read.pending]
+        const full = read.full || changes.length > 64
+        read.pending.clear()
+        read.full = false
+        try {
+          const next = full ? await window.api.readDir(root)
+            : await refreshBranches(root, tree, changes, window.api.readBranch).catch(() => window.api.readDir(root))
+          if (treeRead.current !== read || stateRef.current.folderPath !== root) return
+          if (next !== tree) dispatch({ type: 'REFRESH_FILE_TREE', payload: { folderPath: root, fileTree: next } })
+          tree = next
+        } catch { /* The folder may have been removed. */ }
+      } while ((read.pending.size || read.full) && treeRead.current === read && stateRef.current.folderPath === root)
+    })()
+    try { await read.done } finally {
+      if (treeRead.current === read) treeRead.current = undefined
+    }
+  }, [])
+
+  const refreshPaths = useCallback(async (...paths: string[]) => {
+    const root = stateRef.current.folderPath
+    if (!root) return
+    const changes = changedPaths(root, ...paths)
+    if (changes.length) await refreshFileTree(changes)
+  }, [refreshFileTree])
+
   // --- Сохранить как... ---
   const saveTabAs = useCallback(async (tabId: string | null) => {
     const current = flushEditor()
     const activeTab = current.tabs.find((t) => t.id === (tabId ?? current.activeTabId))
     if (activeTab?.projectId) return false
-    const contentToSave = activeTab?.content || ''
+    const contentToSave = refreshMarkdownContents(activeTab?.content || '')
     try {
       if (activeTab?.articleId && !(await articlesApi.get(activeTab.articleId)).can_download) {
         alert(getTranslation(state.language, 'publish.downloadDenied'))
@@ -835,15 +933,12 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
         dispatch({ type: 'OPEN_FILE', payload: { filePath: result.filePath, fileName, content: contentToSave } })
       }
 
-      if (state.folderPath) {
-        const fileTree: FileEntry[] = await window.api.readDir(state.folderPath)
-        dispatch({ type: 'REFRESH_FILE_TREE', payload: { folderPath: state.folderPath, fileTree } })
-      }
+      await refreshPaths(result.filePath)
       return true
     } catch (err) {
       console.error('Ошибка сохранения файла как:', err)
     }
-  }, [flushEditor, state.folderPath, state.language])
+  }, [flushEditor, state.folderPath, state.language, refreshPaths])
 
   const saveActiveFileAs = useCallback(async () => { await saveTabAs(state.activeTabId) }, [saveTabAs, state.activeTabId])
 
@@ -851,7 +946,8 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
   const [diskChoices, chooseDisk] = React.useState<Record<number, string>>({})
   const [resolution, setResolution] = React.useState<string>()
   const saveLocalTab = useCallback(async (tab: Tab, automatic: boolean) => {
-    const { id: tabId, filePath, content, diskContent } = tab
+    const { id: tabId, filePath, diskContent } = tab
+    const content = refreshMarkdownContents(tab.content)
     const saved = await window.api.writeFile(filePath, content, diskContent)
     if (!saved) {
       if (import.meta.env.VITE_FILE_SYNC === 'true' && userId && diskContent !== undefined &&
@@ -860,7 +956,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
         const parts = reconcileMarkdown(markdownText(diskContent), markdownText(content), markdownText(disk))
         if (parts.every(part => 'text' in part)) {
           const value = diskFormat(disk, parts.map(part => 'text' in part ? part.text : '').join(''))
-          if (stateRef.current.tabs.find(item => item.id === tabId)?.content !== content ||
+          if (stateRef.current.tabs.find(item => item.id === tabId)?.content !== tab.content ||
               !await window.api.writeFile(filePath, value, disk)) return false
           dispatch({ type: 'RELOAD_LOCAL_TAB', payload: { previous: tab, content: value } })
           return true
@@ -874,6 +970,9 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
       }
       if (automatic || !window.confirm(getTranslation(stateRef.current.language, 'files.overwriteExternal'))) return false
       await window.api.writeFile(filePath, content)
+    }
+    if (content !== tab.content) {
+      dispatch({ type: 'RELOAD_LOCAL_TAB', payload: { previous: tab, content } })
     }
     dispatch({ type: 'MARK_SAVED', payload: { tabId, filePath, content } })
     return true
@@ -952,16 +1051,13 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
       await window.api.writeFile(filePath, '')
       dispatch({ type: 'OPEN_FILE', payload: { filePath, fileName: fullName, content: '' } })
       
-      if (state.folderPath) {
-        const fileTree: FileEntry[] = await window.api.readDir(state.folderPath)
-        dispatch({ type: 'REFRESH_FILE_TREE', payload: { folderPath: state.folderPath, fileTree } })
-      }
+      await refreshPaths(filePath)
       dispatch({ type: 'STOP_CREATING' })
     } catch (err) {
       console.error('Ошибка создания файла:', err)
       dispatch({ type: 'STOP_CREATING' })
     }
-  }, [state.folderPath])
+  }, [refreshPaths])
 
   // --- Создать подпапку ---
   const createFolder = useCallback(async (folderName: string, targetPath: string) => {
@@ -970,46 +1066,13 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
       const dirPath = targetPath + sep + folderName
       await window.api.createDir(dirPath)
       
-      if (state.folderPath) {
-        const fileTree: FileEntry[] = await window.api.readDir(state.folderPath)
-        dispatch({ type: 'REFRESH_FILE_TREE', payload: { folderPath: state.folderPath, fileTree } })
-      }
+      await refreshPaths(dirPath)
       dispatch({ type: 'STOP_CREATING' })
     } catch (err) {
       console.error('Ошибка создания папки:', err)
       dispatch({ type: 'STOP_CREATING' })
     }
-  }, [state.folderPath])
-
-  // --- Обновить дерево файлов ---
-  // A noisy filesystem can change again before a large scan completes.
-  // Keep one scan in flight and one trailing refresh for the current root.
-  const treeRead = useRef<{ folderPath: string, again: boolean, done: Promise<void> }>()
-  const refreshFileTree = useCallback(async () => {
-    const { folderPath } = stateRef.current
-    if (!folderPath) return
-    if (treeRead.current?.folderPath === folderPath) {
-      treeRead.current.again = true
-      return treeRead.current.done
-    }
-    const read = { folderPath, again: false, done: Promise.resolve() }
-    treeRead.current = read
-    read.done = (async () => {
-      do {
-        read.again = false
-        try {
-          const fileTree = await window.api.readDir(folderPath)
-          if (treeRead.current !== read || stateRef.current.folderPath !== folderPath) return
-          dispatch({ type: 'REFRESH_FILE_TREE', payload: { folderPath, fileTree } })
-        } catch { /* The folder may have been removed. */ }
-      } while (read.again && treeRead.current === read && stateRef.current.folderPath === folderPath)
-    })()
-    try {
-      await read.done
-    } finally {
-      if (treeRead.current === read) treeRead.current = undefined
-    }
-  }, [])
+  }, [refreshPaths])
 
   // --- Найти тему по ID ---
   const findThemeById = useCallback((id: string, customList?: AppTheme[]): AppTheme => {
@@ -1216,8 +1279,8 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
     .filter(tab => isLocalTab(tab) && tab.filePath !== '__draft__')
     .map(tab => tab.filePath))].sort())
   useEffect(() => {
-    return window.api.onWorkspaceChanged(({ tree, files }) => {
-      if (tree) void refreshFileTree()
+    return window.api.onWorkspaceChanged(({ tree, files, paths }) => {
+      if (tree) void refreshFileTree(paths)
       const changed = new Set(files)
       for (const tab of stateRef.current.tabs) {
         if (changed.has(tab.filePath)) void reloadLocalTab(tab)
@@ -1321,12 +1384,12 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
       await window.api.renameItem(oldPath, newPath)
       window.dispatchEvent(new CustomEvent('sync-path-moved', { detail: { from: oldPath, to: newPath } }))
       dispatch({ type: 'RENAME_TAB_PATHS', payload: { oldPath, newPath } })
-      refreshFileTree()
+      void refreshPaths(oldPath, newPath)
       dispatch({ type: 'STOP_RENAMING' })
     } catch (err) {
       console.error(err)
     }
-  }, [refreshFileTree])
+  }, [refreshPaths])
 
   // --- Перемещение (Drag & Drop) ---
   const moveItem = useCallback(async (sourcePath: string, targetDirPath: string) => {
@@ -1342,11 +1405,11 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
       await window.api.renameItem(sourcePath, newPath)
       window.dispatchEvent(new CustomEvent('sync-path-moved', { detail: { from: sourcePath, to: newPath } }))
       dispatch({ type: 'RENAME_TAB_PATHS', payload: { oldPath: sourcePath, newPath } })
-      refreshFileTree()
+      void refreshPaths(sourcePath, newPath)
     } catch (err) {
       console.error(err)
     }
-  }, [refreshFileTree])
+  }, [refreshPaths])
 
   // --- Состояния кастомных диалоговых окон ---
   const [confirmDeleteDialog, setConfirmDeleteDialog] = React.useState<{
@@ -1396,11 +1459,11 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
       window.dispatchEvent(new CustomEvent('editor-flush-sync'))
       await window.api.deleteItem(delPath)
       dispatch({ type: 'TRASH_SUCCESS', payload: { path: delPath } })
-      refreshFileTree()
+      void refreshPaths(delPath)
     } catch (err) {
       console.error(err)
     }
-  }, [refreshFileTree, confirmDelete])
+  }, [refreshPaths, confirmDelete])
 
   // --- Показать в проводнике ---
   const showInExplorer = useCallback((path: string) => {
@@ -1603,7 +1666,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
     if (!session) return
     try {
       // Check if already open
-      const existing = state.tabs.find(t => t.articleId === id)
+      const existing = stateRef.current.tabs.find(t => t.articleId === id)
       if (existing) {
         dispatch({ type: 'SET_ACTIVE_TAB', payload: { tabId: existing.id } })
         return
@@ -1636,29 +1699,29 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
         }
       })
     } catch (err) { console.error('Ошибка открытия статьи:', err) }
-  }, [state.tabs, userId])
+  }, [userId])
 
   // saveOnlineArticle defined earlier (before saveActiveFile)
 
   const deleteOnlineArticle = useCallback(async (id: number) => {
     try {
       await articlesApi.delete(id)
-      state.tabs.filter(t => t.articleId === id).forEach(t => {
+      stateRef.current.tabs.filter(t => t.articleId === id).forEach(t => {
         dispatch({ type: 'CLOSE_TAB', payload: { tabId: t.id } })
       })
       await fetchOnlineArticles()
     } catch (err) { console.error('Ошибка удаления статьи:', err) }
-  }, [state.tabs, fetchOnlineArticles])
+  }, [fetchOnlineArticles])
 
   const renameOnlineArticle = useCallback(async (id: number, title: string) => {
     try {
       await articlesApi.update(id, { title })
-      state.tabs.filter(t => t.articleId === id).forEach(t => {
+      stateRef.current.tabs.filter(t => t.articleId === id).forEach(t => {
         dispatch({ type: 'CLOSE_TAB', payload: { tabId: t.id } })
       })
       await fetchOnlineArticles()
     } catch (err) { console.error('Ошибка переименования:', err) }
-  }, [state.tabs, fetchOnlineArticles])
+  }, [fetchOnlineArticles])
 
   const duplicateOnlineArticle = useCallback(async (id: number) => {
     try {
@@ -1678,7 +1741,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
     if (!tab?.articleId) return
     try {
       const { content } = await articlesApi.download(tab.articleId)
-      const result = await window.api.saveFileAs(content, tab.fileName + '.md')
+      const result = await window.api.saveFileAs(refreshMarkdownContents(content), tab.fileName + '.md')
       if (!result) return
     } catch (err) { console.error('Ошибка скачивания:', err) }
   }, [state.tabs])
@@ -1771,8 +1834,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
     }
   }, [fetchOnlineArticles])
 
-  return (
-    <EditorContext.Provider value={{
+  const editor: EditorContextValue = {
       state, dispatch, userRole,
       openFile, saveActiveFile, openFolder,
       hasUnsavedChanges: () => flushEditor().tabs.some(tab => tab.isModified),
@@ -1801,8 +1863,12 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
       setThemeMode, setLightThemeId, setDarkThemeId,
       saveCustomTheme, deleteCustomTheme, exportTheme, importThemes, applyLiveTheme,
       confirmDelete, confirmExit,
-    }}>
-      {children}
+  }
+  const panels = usePanelValue(editor)
+  return (
+    <EditorContext.Provider value={editor}>
+      <TranslationContext.Provider value={t}>
+        <PanelContext.Provider value={panels}>{children}</PanelContext.Provider>
       {diskConflict && <dialog aria-label={t("fileSync.resolve")} className="tc-sync tc-merge" ref={el => { if (el && !el.open) el.showModal() }}
           onCancel={() => setDiskConflict(undefined)}>
         <h2>{diskConflict.tab.fileName}</h2>
@@ -1857,6 +1923,7 @@ export function EditorProvider({ children }: { children: React.ReactNode }) {
           onCancel={() => confirmExitDialog.resolve('cancel')}
         />
       )}
+      </TranslationContext.Provider>
     </EditorContext.Provider>
   )
 }

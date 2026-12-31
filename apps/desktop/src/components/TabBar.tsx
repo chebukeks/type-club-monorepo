@@ -6,10 +6,10 @@ import { useState, useRef, useLayoutEffect } from 'react'
 import { outsideTabBar } from '../utils/tabTransfer'
 import { SyncIndicator } from './SyncIndicator'
 import { FolderKanban } from 'lucide-react'
-import { useEditor } from '../context/EditorContext'
+import { useEditorPanels } from '../context/EditorContext'
 
 export function TabBar() {
-  const { state, dispatch, closeTab, moveTab, t } = useEditor()
+  const { state, dispatch, closeTab, moveTab, t } = useEditorPanels()
   const [dragIndex, setDragIndex] = useState<number | null>(null)
   const [dropIndex, setDropIndex] = useState<number | null>(null)
   const press = useRef<{ x: number, y: number, id: string } | null>(null)

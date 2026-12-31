@@ -10,7 +10,7 @@ import { cloudFolder, folderOf, selectedPath } from '../utils/projectConnection'
 import { recordEvent } from '../utils/syncReport'
 import { cacheImages, cacheMode } from '../utils/syncCache'
 import { sendMarkdown } from '../utils/syncTransfer'
-import { imageData, localImages, projectImages } from '../utils/syncImages'
+import { imageData, inspectImage, localImages, projectImages } from '../utils/syncImages'
 import { useEditor } from '../context/EditorContext'
 import { exchange, markdownText, type CloudFile, type Link, type Review, type Receipt } from '../utils/fileExchange'
 import { notifySyncChange, syncStore, type BufferCopy } from '../utils/syncStore'
@@ -251,11 +251,11 @@ export function useFileSync(account: number, authenticated: boolean) {
         const approved = new Map<string, string>()
         for (const src of localImages(disk)) {
           await guardFile(link, override, src)
-          const { digest, blob } = await imageData(link.path, src)
+          const { digest, size } = await inspectImage(link.path, src)
           if (link.images?.[src]?.digest !== digest) {
             changed.push(src)
             approved.set(src, digest)
-            bytes += blob.size
+            bytes += size
           }
         }
         if (changed.length) {

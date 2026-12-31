@@ -1,3 +1,4 @@
+import type { NoteOptions } from './utils/exportNotes'
 /**
  * type-club — Общие TypeScript-типы
  * Интерфейсы для файловой системы, вкладок и IPC API
@@ -299,7 +300,7 @@ export type AppAction =
   | { type: 'SET_COLLAB_STATUS'; payload: { status: 'connected' | 'connecting' | 'disconnected' | 'idle' } };
 
 
-export interface DocxExportOptions {
+export interface DocxExportOptions extends NoteOptions {
   preset?: 'standard' | 'gost';
   title?: string;
 }
@@ -329,7 +330,8 @@ export interface IElectronAPI {
   localImageUrl?: (fileUrl: string) => string;
   writeFile: (filePath: string, content: string, expectedContent?: string) => Promise<boolean>;
   watchWorkspace: (folder: string | null, files: string[]) => Promise<void>;
-  onWorkspaceChanged: (callback: (change: { tree: boolean; files: string[] }) => void) => () => void;
+  onWorkspaceChanged: (callback: (change: { tree: boolean; files: string[]; paths?: string[] }) => void) => () => void;
+  readBranch: import('./utils/workspaceTree').ReadBranch;
   readDir: (dirPath: string) => Promise<FileEntry[]>;
   exists: (filePath: string) => Promise<boolean>;
   createDir: (dirPath: string) => Promise<void>;
@@ -344,6 +346,7 @@ export interface IElectronAPI {
   copyFileToClipboard: (filePath: string) => Promise<boolean>;
   startFileDrag: (filePath: string) => Promise<boolean>;
   getPathForFile: (file: File) => string;
+  inspectSyncImage: (filePath: string, fileUrl: string) => Promise<{ digest: string; size: number }>;
   readSyncImage: (filePath: string, fileUrl: string) => Promise<string>;
   saveLocalImage: (filePath: string, filename: string, base64: string, folder?: string) => Promise<string | null>;
   confirmDelete: (itemName: string) => Promise<boolean>;
@@ -360,7 +363,7 @@ export interface IElectronAPI {
   onReceiveTab?: (receive: (tab: Tab) => boolean) => () => void;
   closeWindow: () => void;
   openExternal: (url: string) => void;
-  exportSource: (content: string, defaultName: string, format: 'tex' | 'ipynb') => Promise<boolean>;
+  exportSource: (content: string, defaultName: string, format: 'tex' | 'ipynb' | 'fb2' | 'epub') => Promise<boolean>;
   exportTxt: (textContent: string, defaultName: string) => Promise<boolean>;
   exportDocx: (markdownContent: string, defaultName: string, options?: DocxExportOptions) => Promise<boolean>;
   exportHtml: (content: string, defaultName: string) => Promise<boolean>;

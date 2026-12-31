@@ -50,6 +50,9 @@ fn inline(tokens: &[Value]) -> Vec<Value> {
             "strong_close" | "em_close" | "s_close" => {
                 marks.pop();
             }
+            "note_mark" | "note_link" => runs.push(json!({
+                "kind":kind(token),"text":text,"id":token["tag"]
+            })),
             "code_inline" => runs.push(json!({"kind":"code","text":text})),
             "math_inline" | "math_inline_double" => {
                 runs.push(json!({"kind":"math","text":trim(text)}))
@@ -101,6 +104,12 @@ pub fn plan_docx(tokens: serde_json::Value, gost: bool) -> Result<Vec<serde_json
                     title = title.strip_suffix('.').unwrap_or(title);
                 }
                 blocks.push(json!({"kind":"heading","level":level,"text":title}));
+                if let Some(t) = next {
+                    let ch = children(t);
+                    if ch.iter().any(|t| matches!(kind(t), "note_mark" | "note_link")) {
+                        blocks.last_mut().unwrap()["runs"] = Value::Array(inline(ch));
+                    }
+                }
                 i += 2;
             }
             "code_block" | "fence" => {

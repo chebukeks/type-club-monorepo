@@ -2,7 +2,7 @@ use super::{Entry, visible};
 use std::io;
 use std::path::{Path, PathBuf};
 
-fn read_level(dirs: &[(PathBuf, u32)]) -> io::Result<Vec<Entry>> {
+pub(super) fn read_level(dirs: &[(PathBuf, u32)]) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
     for (path, parent) in dirs {
         let start = entries.len();

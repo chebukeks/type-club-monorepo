@@ -164,6 +164,19 @@ async fn read_dir(state: Session<'_>, dir_path: PathBuf) -> Response<Vec<Entry>>
 }
 
 #[tauri::command]
+async fn read_branch(
+    state: Session<'_>, root: PathBuf, relative: PathBuf, recursive: bool,
+) -> Response<Vec<Entry>> {
+    let path = access(&state, |ws| ws.branch(&root, &relative))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        if recursive { files::scan(&path) } else { files::scan_level(path) }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn exists(state: Session<'_>, file_path: PathBuf) -> Response<bool> {
     access(&state, |ws| Ok(ws.exists(&file_path)))
 }
@@ -509,6 +522,7 @@ fn main() {
             printing::export_pdf,
             printing::print_ready,
             printing::print_source,
+            media::inspect_sync_image,
             media::read_sync_image,
             media::read_image,
             media::save_image,
@@ -527,6 +541,7 @@ fn main() {
             read_file,
             write_file,
             read_dir,
+            read_branch,
             exists,
             create_dir,
             rename_item,

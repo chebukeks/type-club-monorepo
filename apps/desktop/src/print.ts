@@ -1,3 +1,4 @@
+import { paginateNotes } from './utils/printNotes'
 import DOMPurify from 'dompurify'
 import 'katex/dist/katex.min.css'
 import { resolveDocumentImageSrc } from './utils/fileUtils'
@@ -67,10 +68,13 @@ async function prepare() {
       img.removeAttribute('src')
     }
   }
+  // The print WebView strips scripts and never runs the HTML beforeprint handler.
+  for (const callout of fragment.querySelectorAll<HTMLDetailsElement>('details.md-callout')) callout.open = true
   document.body.replaceChildren(fragment)
   await renderDiagrams()
   await Promise.all(Array.from(document.images, img => img.decode().catch(() => undefined)))
   await document.fonts.ready
+  if (source.body.dataset.notes === 'page') paginateNotes(options, source.body.dataset.preset === 'gost')
 }
 
 void prepare().then(() => invoke('print_ready', { ready: true }), () => invoke('print_ready', { ready: false }))

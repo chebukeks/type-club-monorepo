@@ -328,8 +328,8 @@ mod tests {
                     let result = render(
                         handle.clone(),
                         Source {
-                            html: concat!("<html><body><h1>Type Club PDF</h1><p>Проверка</p><img width='48' src='./тест%201.png'>",
-                                "<section style='break-before:page'><table><thead><tr><th>Table</th></tr></thead>",
+                            html: concat!("<html><body><nav style='page-break-after:always;break-after:page'><h1>Type Club PDF</h1><a href='#table'>Проверка</a><img width='48' src='./тест%201.png'></nav>",
+                                "<section id='table'><table><thead><tr><th>Table</th></tr></thead>",
                                 "<tbody><tr><td>Ячейка</td></tr></tbody></table>",
                                 "<div class='mermaid'>flowchart LR\nA[Start] --> B[Finish]</div>",
                                 "<div class='mermaid'>invalid-diagram-source</div></section></body></html>")

@@ -11,9 +11,23 @@ pub(super) fn save(path: &Path, tokens: Value, gost: bool) -> Response<bool> {
     if !tokens.is_array() {
         return Err("DOCX_INVALID".into());
     }
-    let blocks = planner::plan_docx(tokens, gost)?;
+    let mut tokens = tokens;
+    let toc = if tokens[0]["type"] == "toc" {
+        tokens.as_array_mut().unwrap().remove(0)
+    } else {
+        Value::Null
+    };
+    let notes = if tokens[0]["type"] == "notes" {
+        tokens.as_array_mut().unwrap().remove(0)
+    } else {
+        Value::Null
+    };
+    let mut blocks = planner::plan_docx(tokens, gost)?;
+    if let Some(title) = toc["content"].as_str() {
+        blocks.insert(0, serde_json::json!({"kind":"toc","text":title}));
+    }
     write_atomic(path, "docx", |file| {
-        package(file, blocks, gost).map_err(|e| e.to_string())
+        package(file, blocks, items(&notes["children"]), gost).map_err(|e| e.to_string())
     })
 }
 
@@ -22,6 +36,7 @@ pub(super) fn save(path: &Path, tokens: Value, gost: bool) -> Response<bool> {
 fn package(
     file: &mut File,
     blocks: Vec<Value>,
+    notes: &[Value],
     gost: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let blank: &[u8] = if gost {
@@ -33,25 +48,86 @@ fn package(
     let mut zip = ZipWriter::new(file);
     const DOC: &str = "word/document.xml";
     const NUM: &str = "word/numbering.xml";
+    const NOTES: &str = "word/footnotes.xml";
     const CORE: &str = "docProps/core.xml";
     for i in 0..template.len() {
         let entry = template.by_index(i)?;
-        if !entry.is_dir() && !matches!(entry.name()?.as_ref(), DOC | NUM | CORE) {
+        if !entry.is_dir() && !matches!(entry.name()?.as_ref(), DOC | NUM | CORE | NOTES) {
             zip.raw_copy_file(entry)?;
         }
     }
     let mut lists = Vec::new();
     let style = Style::new(gost);
-    for name in [DOC, NUM, CORE] {
+    for name in [DOC, NUM, CORE, NOTES] {
         let mut xml = String::new();
         template.by_name(name)?.read_to_string(&mut xml)?;
         zip.start_file(name, SimpleFileOptions::default())?;
         match name {
+            NOTES if !notes.is_empty() => {
+                let (head, _) = xml
+                    .split_once("</w:footnotes>")
+                    .ok_or("Missing footnotes")?;
+                zip.write_all(head.as_bytes())?;
+                for note in notes {
+                    let id = note["tag"].as_str().unwrap_or_default().parse::<u32>()?;
+                    let mark = escape(note["content"].as_str().unwrap_or_default());
+                    write!(
+                        zip,
+                        r#"<w:footnote w:id="{id}"><w:p><w:bookmarkStart w:id="{id}" w:name="TCNote{id}"/><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>{mark}</w:t></w:r><w:bookmarkEnd w:id="{id}"/>"#
+                    )?;
+                    for (i, paragraph) in items(&note["children"]).iter().enumerate() {
+                        if i > 0 {
+                            write!(zip, "</w:p><w:p>")?;
+                        }
+                        Run {
+                            font: style.font,
+                            size: 20,
+                            ..Default::default()
+                        }
+                        .write(
+                            &mut zip,
+                            &format!(" {}", paragraph["content"].as_str().unwrap_or_default()),
+                        )?;
+                    }
+                    write!(zip, "</w:p></w:footnote>")?;
+                }
+                write!(zip, "</w:footnotes>")?;
+            }
             DOC if !blocks.is_empty() => {
                 let (head, tail) = xml.split_once("<w:p/>").ok_or("Missing blank paragraph")?;
                 zip.write_all(head.as_bytes())?;
-                for block in &blocks {
-                    style.block(&mut zip, block, &mut lists)?;
+                let has_toc = blocks[0]["kind"] == "toc";
+                for (index, block) in blocks.iter().enumerate() {
+                    if block["kind"] == "toc" {
+                        write!(
+                            zip,
+                            r#"<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>{}</w:t></w:r></w:p>"#,
+                            escape(block["text"].as_str().unwrap_or_default())
+                        )?;
+                        write!(
+                            zip,
+                            r#"<w:p><w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \o "1-6" \h \z \u </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r></w:p>"#
+                        )?;
+                        for (target, heading) in blocks
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, b)| b["kind"] == "heading")
+                        {
+                            let indent =
+                                heading["level"].as_u64().unwrap_or(1).saturating_sub(1) * 360;
+                            let text = escape(heading["text"].as_str().unwrap_or_default());
+                            write!(
+                                zip,
+                                r#"<w:p><w:pPr><w:ind w:left="{indent}"/></w:pPr><w:hyperlink w:anchor="Section{target}"><w:r><w:t>{text}</w:t></w:r></w:hyperlink></w:p>"#
+                            )?;
+                        }
+                        write!(
+                            zip,
+                            r#"<w:p><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:br w:type="page"/></w:r></w:p>"#
+                        )?;
+                    } else {
+                        style.block(&mut zip, block, &mut lists, has_toc.then_some(index))?;
+                    }
                 }
                 zip.write_all(tail.as_bytes())?;
             }
@@ -209,6 +285,29 @@ impl Style {
             let text = run["text"].as_str().unwrap_or_default();
             let marked = |mark: &str| items(&run["marks"]).iter().any(|m| m == mark);
             match run["kind"].as_str() {
+                Some(kind @ ("note_mark" | "note_link")) => {
+                    let id = run["id"]
+                        .as_str()
+                        .and_then(|s| s.parse::<u32>().ok())
+                        .ok_or(io::ErrorKind::InvalidData)?;
+                    if kind == "note_link" {
+                        write!(out, r#"<w:hyperlink w:anchor="TCNote{id}">"#)?;
+                    }
+                    write!(
+                        out,
+                        r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr>"#
+                    )?;
+                    if kind == "note_mark" {
+                        write!(
+                            out,
+                            r#"<w:footnoteReference w:id="{id}" w:customMarkFollows="1"/>"#
+                        )?;
+                    }
+                    write!(out, "<w:t>{}</w:t></w:r>", escape(text))?;
+                    if kind == "note_link" {
+                        write!(out, "</w:hyperlink>")?;
+                    }
+                }
                 Some("math") => math(out, text)?,
                 Some("code") => Run {
                     font: "Consolas",
@@ -239,7 +338,13 @@ impl Style {
         Ok(())
     }
 
-    fn block(&self, out: &mut impl Write, block: &Value, lists: &mut Vec<u8>) -> io::Result<()> {
+    fn block(
+        &self,
+        out: &mut impl Write,
+        block: &Value,
+        lists: &mut Vec<u8>,
+        bookmark: Option<usize>,
+    ) -> io::Result<()> {
         let kind = block["kind"].as_str().unwrap_or_default();
         let text = block["text"].as_str().unwrap_or_default();
         let gost = self.gost;
@@ -262,15 +367,31 @@ impl Style {
                 if gost && level > 1 {
                     write!(out, r#"<w:ind w:firstLine="709"/>"#)?;
                 }
-                write!(out, r#"<w:jc w:val="{align}"/></w:pPr>"#)?;
-                Run {
-                    font: self.font,
-                    size,
-                    color: Some(color),
-                    bold: Some(true),
-                    ..Default::default()
+                write!(out, r#"<w:jc w:val="{align}"/>"#)?;
+                if let Some(id) = bookmark {
+                    write!(
+                        out,
+                        r#"<w:outlineLvl w:val="{}"/></w:pPr><w:bookmarkStart w:id="{id}" w:name="Section{id}"/>"#,
+                        level.saturating_sub(1)
+                    )?;
+                } else {
+                    write!(out, "</w:pPr>")?;
                 }
-                .write(out, text)?;
+                if block["runs"].is_array() {
+                    self.runs(out, &block["runs"], false, None)?;
+                } else {
+                    Run {
+                        font: self.font,
+                        size,
+                        color: Some(color),
+                        bold: Some(true),
+                        ..Default::default()
+                    }
+                    .write(out, text)?;
+                }
+                if let Some(id) = bookmark {
+                    write!(out, r#"<w:bookmarkEnd w:id="{id}"/>"#)?;
+                }
             }
             "code" => {
                 write!(out, r#"<w:pStyle w:val="CodeBlock"/>"#)?;
@@ -397,6 +518,67 @@ impl Style {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shared_footnote_has_one_definition_and_a_repeat_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.docx");
+        let tokens = serde_json::json!([
+            {"type":"notes","children":[{"tag":"1","content":"[7]","children":[{"content":"A & B"}]}]},
+            {"type":"paragraph_open"},
+            {"type":"inline","children":[{"type":"note_mark","tag":"1","content":"[7]"},
+                {"type":"note_link","tag":"1","content":"[7]"}]},
+            {"type":"paragraph_close"}
+        ]);
+        for gost in [false, true] {
+            save(&path, tokens.clone(), gost).unwrap();
+            let mut archive = ZipArchive::new(File::open(&path).unwrap()).unwrap();
+            let mut xml = String::new();
+            archive
+                .by_name("word/document.xml")
+                .unwrap()
+                .read_to_string(&mut xml)
+                .unwrap();
+            assert_eq!(xml.matches("<w:footnoteReference ").count(), 1);
+            assert!(xml.contains("TCNote1"));
+            xml.clear();
+            archive
+                .by_name("word/footnotes.xml")
+                .unwrap()
+                .read_to_string(&mut xml)
+                .unwrap();
+            assert!(xml.contains("[7]"));
+            assert_eq!(xml.matches("A &amp; B").count(), 1);
+        }
+    }
+
+    #[test]
+    fn contents_field_precedes_heading_on_new_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("contents.docx");
+        let tokens = serde_json::json!([
+            {"type":"toc","content":"Contents"},
+            {"type":"heading_open","tag":"h2"},
+            {"type":"inline","content":"A & B"},
+            {"type":"heading_close"}
+        ]);
+        for gost in [false, true] {
+            save(&path, tokens.clone(), gost).unwrap();
+            let mut xml = String::new();
+            ZipArchive::new(File::open(&path).unwrap())
+                .unwrap()
+                .by_name("word/document.xml")
+                .unwrap()
+                .read_to_string(&mut xml)
+                .unwrap();
+            let (toc, body) = xml.split_once(r#"<w:br w:type="page"/>"#).unwrap();
+            assert!(toc.contains(r#"TOC \o "1-6" \h"#));
+            assert!(toc.contains("A &amp; B"));
+            assert!(body.contains("Heading2"));
+            assert!(toc.contains(r#"w:anchor="Section1""#));
+            assert!(body.contains(r#"w:name="Section1""#));
+        }
+    }
+
     #[test]
     fn escaped_word_text() {
         let dir = tempfile::tempdir().unwrap();

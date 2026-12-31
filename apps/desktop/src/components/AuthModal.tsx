@@ -1,7 +1,7 @@
 import { config } from "../config";
 import React, { useState, useEffect, useRef } from "react";
 import { useAuth } from "../context/AuthContext";
-import { useEditor } from "../context/EditorContext";
+import { useEditorTranslation } from "../context/EditorContext";
 import { QRCodeSection } from "./QRCodeSection";
 
 interface AuthModalProps {
@@ -12,7 +12,7 @@ const NICKNAME_REGEX = /^[a-zA-Z0-9_-]{2,30}$/;
 
 export function AuthModal({ onClose }: AuthModalProps) {
   const { login, register, verifyEmail, resendVerification } = useAuth();
-  const { t } = useEditor();
+  const t = useEditorTranslation();
   const [tab, setTab] = useState<"login" | "register">("login");
   const [step, setStep] = useState<"form" | "verify">("form");
   const [email, setEmail] = useState("");

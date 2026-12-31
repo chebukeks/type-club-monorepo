@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { eventShortcut, findConflict, getBinding, isAssignable, isMac, shortcutIds, shortcuts } from '../shortcuts.ts'
+import { eventShortcut, findConflict, getBinding, isAssignable, isCommandBinding, isMac, shortcutIds, shortcuts } from '../shortcuts.ts'
 
 test('all default shortcuts are distinct and can be reassigned', () => {
   const bindings = shortcutIds.map(id => shortcuts[id][2])
   assert.equal(new Set(bindings).size, bindings.length)
-  assert.ok(bindings.every(isAssignable))
+  assert.ok(shortcutIds.every(id => isCommandBinding(id, shortcuts[id][2])))
 })
 
 test('physical shortcuts are independent of layout and ignore AltGraph and IME', () => {
@@ -43,4 +43,13 @@ test('a transfer leaves the old command unassigned and reset still detects the n
   assert.equal(isAssignable('Enter'), false)
   assert.equal(isAssignable('Tab'), false)
   assert.equal(isAssignable('Mod+KeyC'), false)
+})
+
+test('navigation keys are reserved for the insert menu and footnotes', () => {
+  assert.ok(isCommandBinding('slashPick', 'Tab'))
+  assert.ok(isCommandBinding('slashComplete', 'Mod+KeyJ'))
+  assert.ok(isCommandBinding('noteBack', 'Shift+Enter'))
+  assert.ok(!isCommandBinding('save', 'Tab'))
+  assert.ok(!isCommandBinding('noteBack', 'Enter'))
+  assert.equal(findConflict({}, 'slashPick', 'Tab'), 'slashComplete')
 })

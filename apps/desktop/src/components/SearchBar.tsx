@@ -332,7 +332,7 @@ export function RawSearchBar({ textarea, content, onClose, onMatchChange }: RawS
 // Общая UI-оболочка для обоих режимов
 // ============================================================
 
-import { useEditor } from '../context/EditorContext'
+import { useEditorTranslation } from '../context/EditorContext'
 
 interface SearchBarUIProps {
   inputRef: React.RefObject<HTMLInputElement>
@@ -347,7 +347,7 @@ interface SearchBarUIProps {
 }
 
 function SearchBarUI({ inputRef, query, matchCount, currentIdx, onClose, onChange, onKeyDown, onPrev, onNext }: SearchBarUIProps) {
-  const { t } = useEditor()
+  const t = useEditorTranslation()
   return (
     <div className="search-bar" onKeyDown={onKeyDown}>
       <input

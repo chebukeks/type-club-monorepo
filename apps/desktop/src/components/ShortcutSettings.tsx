@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { useEditor } from '../context/EditorContext'
+import { useEditorTranslation } from '../context/EditorContext'
 import { useShortcuts } from '../context/ShortcutContext'
-import { eventShortcut, findConflict, formatBinding, getBinding, isAssignable, shortcutIds, shortcuts, type ShortcutId, type ShortcutOverrides } from '../utils/shortcuts'
+import { eventShortcut, findConflict, formatBinding, getBinding, isCommandBinding, shortcutIds, shortcuts, type ShortcutId, type ShortcutOverrides } from '../utils/shortcuts'
 
-const groups = ['files', 'view', 'editor'] as const
+const groups = ['files', 'view', 'editor', 'insertMenu'] as const
 
 export function ShortcutSettings() {
-  const { t } = useEditor()
+  const t = useEditorTranslation()
   const { overrides, save } = useShortcuts()
   const [recording, setRecording] = useState<ShortcutId | null>(null)
   const [conflict, setConflict] = useState<{ id: ShortcutId; other: ShortcutId; binding: string; reset?: boolean } | null>(null)
@@ -47,7 +47,7 @@ export function ShortcutSettings() {
       }
       if (event.repeat || ['Control', 'Meta', 'Alt', 'Shift'].includes(event.key)) return
       const binding = eventShortcut(event)
-      if (!isAssignable(binding)) {
+      if (!isCommandBinding(recording, binding)) {
         setError('invalid')
         return
       }

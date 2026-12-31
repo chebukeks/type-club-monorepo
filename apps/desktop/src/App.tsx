@@ -4,7 +4,7 @@
  * Оборачивает всё в EditorProvider для управления состоянием.
  */
 import { useState, useRef, useEffect, useCallback } from 'react'
-import { EditorProvider, useEditor } from './context/EditorContext'
+import { EditorProvider, useEditorPanels } from './context/EditorContext'
 import { ShortcutProvider } from './context/ShortcutContext'
 import { SyncProvider } from './components/SyncCenter'
 import { TitleBar } from './components/TitleBar'
@@ -20,7 +20,7 @@ const MAX_SIDEBAR_WIDTH = 500
 
 /** Внутренний компонент — макет приложения */
 function AppLayout() {
-  const { state } = useEditor()
+  const { state } = useEditorPanels()
   const { user } = useAuth()
   const activeProject = state.tabs.find(tab => tab.id === state.activeTabId)?.projectId
   const projects = useOnlineProjects(user && (state.sidebarMode === 'online' || state.tabs.some(tab => tab.projectId)) ? user.id : undefined)

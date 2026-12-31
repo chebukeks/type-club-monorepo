@@ -1,5 +1,5 @@
 import { BUILTIN_THEMES, parseSingleTheme } from './themePresets'
-import { isAssignable, shortcutIds } from './shortcuts'
+import { isCommandBinding, shortcutIds } from './shortcuts'
 import type { AppTheme } from '../types'
 
 type Settings = Record<string, unknown>
@@ -49,7 +49,7 @@ export function mergeElectronProfile(current: Settings, source: Settings): Setti
   const shortcuts = { ...object(current.keyboardShortcuts) }
   for (const id of shortcutIds) {
     const binding = object(source.keyboardShortcuts)[id]
-    if (!(id in shortcuts) && (binding === null || (typeof binding === 'string' && isAssignable(binding)))) shortcuts[id] = binding
+    if (!(id in shortcuts) && (binding === null || (typeof binding === 'string' && isCommandBinding(id, binding)))) shortcuts[id] = binding
   }
   if (Object.keys(shortcuts).length) next.keyboardShortcuts = shortcuts
 

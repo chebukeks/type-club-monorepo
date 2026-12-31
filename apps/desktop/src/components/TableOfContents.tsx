@@ -1,8 +1,8 @@
-import { useState, useEffect } from "react";
+import { memo, useState, useEffect } from "react";
 import { List, X, BookOpen, MessageSquare, Plus, Minus, FileText } from "lucide-react";
 import type { TocItem, SuggestionItem } from "@type-club/editor";
 import type { TocLayoutMode } from "../types";
-import { useEditor } from "../context/EditorContext";
+import { useEditorPanels } from "../context/EditorContext";
 
 interface TableOfContentsProps {
   toc: TocItem[];
@@ -13,7 +13,7 @@ interface TableOfContentsProps {
   className?: string;
 }
 
-export default function TableOfContents({
+function TableOfContents({
   toc,
   suggestions = [],
   tocLayoutMode = "separate",
@@ -21,7 +21,7 @@ export default function TableOfContents({
   showStats = false,
   className = "",
 }: TableOfContentsProps) {
-  const { t, state } = useEditor();
+  const { t, state } = useEditorPanels();
   const [open, setOpen] = useState(false);
   const [activePos, setActivePos] = useState<number | null>(null);
   useEffect(() => {
@@ -249,3 +249,5 @@ export default function TableOfContents({
     </>
   );
 }
+
+export default memo(TableOfContents)

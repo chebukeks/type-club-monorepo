@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
-import { useEditor } from '../context/EditorContext'
+import { useEditorTranslation } from '../context/EditorContext'
 import { inspectConditions, limits, restricted, selectedLimits, unknown } from '../utils/syncPolicy'
 import { notifySyncChange } from '../utils/syncStore'
 import { cacheMode } from '../utils/syncCache'
 
 export function SyncPreferences({ account, paused, toggle }: { account: number; paused: boolean; toggle: () => void }) {
-  const { t } = useEditor()
+  const t = useEditorTranslation()
   const [state, update] = useState(unknown)
   const [rules, setRules] = useState(selectedLimits)
   const [startup, setStartup] = useState<boolean>()

@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { localImages, projectImages, uploadPath } from '../syncImages'
+import { createHash } from 'node:crypto'
+import { imageData, inspectImage, localImages, projectImages, uploadPath } from '../syncImages'
 import { unknown, restricted } from '../syncPolicy'
 
 test('only Type Club upload paths qualify for the document cache', () => {
@@ -34,5 +35,37 @@ test('only referenced local images are projected and the source is reversible', 
 test('parent traversal, absolute and hidden destinations never authorize an upload', () => {
   for (const path of ['../other.png', 'a/%2e%2e/b.png', 'file:///a.png', '/private.png', '.local/a.png']) {
     assert.throws(() => localImages('![](' + path + ')'))
+  }
+})
+
+test('sync inspection requests only metadata and upload checks the current bytes', async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  const path = 'C:/docs/a.md'
+  const src = 'images/a b.png'
+  let reads = 0
+  let bytes = Buffer.from('iVBORw0KGgo=', 'base64')
+  const api = {
+    async inspectSyncImage(doc: string, url: string) {
+      assert.equal(doc, path)
+      assert.equal(url, 'file:///C:/docs/images/a%20b.png')
+      return { digest: createHash('sha256').update(bytes).digest('hex'), size: bytes.length }
+    },
+    async readSyncImage() {
+      reads++
+      return 'data:image/png;base64,' + bytes.toString('base64')
+    },
+  }
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { api } })
+  try {
+    const info = await inspectImage(path, src)
+    assert.equal(reads, 0)
+    const upload = await imageData(path, src)
+    assert.equal(upload.digest, info.digest)
+    assert.equal(upload.blob.size, info.size)
+    bytes = Buffer.concat([bytes, Buffer.from([1])])
+    assert.notEqual((await imageData(path, src)).digest, info.digest)
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, 'window', descriptor)
+    else Reflect.deleteProperty(globalThis, 'window')
   }
 })

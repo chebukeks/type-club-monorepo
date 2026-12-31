@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
-import { eventShortcut, getBinding, isAssignable, shortcutIds, type ShortcutId, type ShortcutOverrides } from '../utils/shortcuts'
+import { eventShortcut, getBinding, isCommandBinding, shortcutIds, type ShortcutId, type ShortcutOverrides } from '../utils/shortcuts'
 
 const ShortcutContext = createContext<{
   overrides: ShortcutOverrides
@@ -16,7 +16,7 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
       const next: ShortcutOverrides = {}
       for (const id of shortcutIds) {
         const binding = stored[id]
-        if (binding === null || (typeof binding === 'string' && isAssignable(binding))) next[id] = binding
+        if (binding === null || (typeof binding === 'string' && isCommandBinding(id, binding))) next[id] = binding
       }
       setOverrides(next)
     }).catch(() => {})

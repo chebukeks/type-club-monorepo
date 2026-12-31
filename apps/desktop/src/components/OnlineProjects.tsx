@@ -4,7 +4,7 @@ import { ProjectWorkspace, ContextPopup, askConfirmation, showNotice, usePointer
 import { api, getToken, type ArticleListItem } from '../api'
 import { config } from '../config'
 import { useAuth } from '../context/AuthContext'
-import { useEditor } from '../context/EditorContext'
+import { useEditorPanels, useEditorTranslation } from '../context/EditorContext'
 import type { ProjectConnection } from '../utils/projectConnection'
 import { syncStore } from '../utils/syncStore'
 import { useDesktopSync } from './SyncCenter'
@@ -19,7 +19,7 @@ const join = (parent: string, name: string) => parent ? parent + '/' + name : na
 
 function ProjectActions({ project, dismiss }: { project: number; dismiss?: () => void }) {
   const controller = useDesktopSync()
-  const { t } = useEditor()
+  const t = useEditorTranslation()
   const [roots, setRoots] = useState<ProjectConnection[]>()
   useEffect(() => {
     if (!controller || import.meta.env.VITE_PROJECT_SYNC !== 'true') return
@@ -41,7 +41,7 @@ function ProjectActions({ project, dismiss }: { project: number; dismiss?: () =>
 }
 
 export function useOnlineProjects(userId?: number) {
-  const { t, state, dispatch, openOnlineArticle, fetchOnlineArticles, reorderPinnedOnlineArticles } = useEditor()
+  const { t, state, dispatch, openOnlineArticle, fetchOnlineArticles, reorderPinnedOnlineArticles } = useEditorPanels()
   const { user } = useAuth()
   const [rows, setRows] = useState<Project[]>([])
   const [expanded, expand] = useState<Set<string>>(new Set())

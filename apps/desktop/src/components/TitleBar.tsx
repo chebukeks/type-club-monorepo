@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useEffect, useRef, useCallback } from 'react'
+import { type ComponentProps, useMemo, lazy, Suspense, useState, useEffect, useRef, useCallback } from 'react'
 import { FileProposals, publicationLabel } from '@type-club/editor'
 import { api } from '../api'
 import { syncStore } from '../utils/syncStore'
@@ -6,7 +6,7 @@ import { MenuBar } from './MenuBar'
 import { SettingsPopup } from './SettingsPopup'
 import { ArrowDownCircle, Code, Eye, Pencil } from 'lucide-react'
 import { RawModeWarningModal, STORAGE_KEY_HIDE_RAW_WARNING } from './RawModeWarningModal'
-import { useEditor } from '../context/EditorContext'
+import { useEditor, useEditorPanels, useEditorTranslation } from '../context/EditorContext'
 import { useAuth } from '../context/AuthContext'
 import { config } from '../config'
 import { Users, Lightbulb, PanelLeftClose, PanelLeftOpen, PanelTopClose, PanelTopOpen } from 'lucide-react'
@@ -25,7 +25,7 @@ const modes: { key: EditorMode; label: string }[] = [
 ]
 
 function ProfileMenuPopup({ user, logout, onClose }: { user: { nickname: string; id: number }; logout: () => void; onClose: () => void }) {
-  const { t } = useEditor()
+  const t = useEditorTranslation()
   const popupRef = useRef<HTMLDivElement>(null)
   const [closing, setClosing] = useState(false)
 
@@ -105,6 +105,19 @@ function ProfileMenuPopup({ user, logout, onClose }: { user: { nickname: string;
   )
 }
 
+// Only the publication tooltip needs the article body.
+function PublishButton(props: ComponentProps<'button'>) {
+  const { state, t } = useEditor()
+  const tab = state.tabs.find(item => item.id === state.activeTabId)
+  const title = useMemo(() => {
+    const label = t('titlebar.publishSettings')
+    return tab?.articleId && tab.edition
+      ? label + ' · ' + t(publicationLabel(tab.edition, { title: tab.fileName, content: tab.content }))
+      : label
+  }, [t, tab?.articleId, tab?.edition, tab?.fileName, tab?.content])
+  return <button {...props} title={title} />
+}
+
 export function TitleBar() {
   const [showSettings, setShowSettings] = useState(false)
   const [showSettingsModal, setShowSettingsModal] = useState(false)
@@ -132,7 +145,7 @@ export function TitleBar() {
   const [showCollab, setShowCollab] = useState(false)
   const [showRawWarning, setShowRawWarning] = useState(false)
   const [showProfileMenu, setShowProfileMenu] = useState(false)
-  const { state, userRole, dispatch, setEditorMode, toggleSidebar, toggleTabBar, t } = useEditor()
+  const { state, userRole, dispatch, setEditorMode, toggleSidebar, toggleTabBar, t } = useEditorPanels()
   const { user, logout, expired, dismissExpiry } = useAuth()
   const [modeLoading, setModeLoading] = useState(false)
 
@@ -350,7 +363,7 @@ export function TitleBar() {
           {articleId && userRole === 'author' && import.meta.env.VITE_FILE_SYNC === 'true' &&
             <FileProposals key={articleId} article={articleId} api={api} t={t} />}
           {canPublish && (
-            <button
+            <PublishButton
               onPointerDown={e => e.preventDefault()}
               onClick={async () => {
                 window.dispatchEvent(new Event('editor-flush-sync'))
@@ -371,8 +384,6 @@ export function TitleBar() {
                   ? 'text-[var(--accent)] hover:bg-[var(--bg-hover)]'
                   : 'text-[var(--text-dim)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)]'
               }`}
-              title={articleId && activeTab?.edition ? t('titlebar.publishSettings') + ' · ' +
-                t(publicationLabel(activeTab.edition, { title: activeTab.fileName, content: activeTab.content })) : t('titlebar.publishSettings')}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <circle cx="18" cy="5" r="3" />
@@ -381,7 +392,7 @@ export function TitleBar() {
                 <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
                 <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
               </svg>
-            </button>
+            </PublishButton>
           )}
 
           {/* Иконка пользователя / Меню профиля */}

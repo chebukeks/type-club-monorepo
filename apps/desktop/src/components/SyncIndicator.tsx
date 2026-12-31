@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { CloudAlert, CloudCheck, CloudOff, Clock, RefreshCw } from 'lucide-react'
-import { useEditor } from '../context/EditorContext'
+import { useEditorTranslation } from '../context/EditorContext'
 import type { Link } from '../utils/fileExchange'
 
 export type Status = 'paused' | 'busy' | 'waiting' | 'modified' | 'reviewNeeded' | 'synced' | 'failed' | 'unavailable' | 'offline'
@@ -33,7 +33,7 @@ function isProblem(status: Status) {
 
 export function SyncIndicator({ path, tab }: { path: string; tab?: boolean }) {
   const badge = useSyncExternalStore(subscribe, () => badges.get(path))
-  const { t } = useEditor()
+  const t = useEditorTranslation()
   if (!badge) return null
   const { status, mode, article } = badge
   const visibility = localStorage.getItem('sync-indicators')

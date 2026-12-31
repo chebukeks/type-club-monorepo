@@ -64,6 +64,10 @@ export function projectImages(source: string, images: ImageMap = {}, incoming = 
   return imageDestinations(source, src => map.get(src) ?? src)
 }
 
+export function inspectImage(path: string, src: string) {
+  return window.api.inspectSyncImage(path, resolveDocumentImageSrc(src, path))
+}
+
 export async function imageData(path: string, src: string) {
   const url = resolveDocumentImageSrc(src, path)
   const data = await window.api.readSyncImage(path, url)

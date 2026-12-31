@@ -5,7 +5,7 @@
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { AlertTriangle, FileText } from 'lucide-react'
-import { useEditor } from '../context/EditorContext'
+import { useEditorTranslation } from '../context/EditorContext'
 
 interface ConfirmExitModalProps {
   isOpen: boolean
@@ -22,7 +22,7 @@ export function ConfirmExitModal({
   onDiscard,
   onCancel,
 }: ConfirmExitModalProps) {
-  const { t } = useEditor()
+  const t = useEditorTranslation()
   const modalRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {

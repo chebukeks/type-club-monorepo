@@ -5,7 +5,7 @@ import { desktopPaths } from './utils/desktopPaths'
 import { mergeThemeImport } from './utils/themePresets'
 import { readLocalizedReleaseNotes, readReleaseNotes } from './utils/releaseNotes'
 
-type WorkspaceChange = { tree: boolean; files: string[] }
+type WorkspaceChange = { tree: boolean; files: string[]; paths?: string[] }
 declare global {
   interface Window {
     __TYPECLUB_MIGRATE__?: boolean
@@ -101,16 +101,22 @@ function highlight(row: HTMLElement | null = null) {
 }
 function onWorkspaceChanged(callback: (change: WorkspaceChange) => void) {
   const files = new Set<string>()
+  const paths = new Set<string>()
+  let full = false
   let tree = false
   let disposed = false
   let timer: ReturnType<typeof setTimeout> | undefined
   const listener = window.__TAURI__.event.listen<WorkspaceChange>('workspace-change', ({ payload }) => {
     if (disposed) return
     tree ||= payload.tree
+    if (payload.tree && !payload.paths?.length) full = true
+    payload.paths?.forEach(path => paths.add(path))
     payload.files.forEach(path => files.add(path))
     timer ??= setTimeout(() => {
       timer = undefined
-      const change = { tree, files: [...files] }
+      const change = { tree, files: [...files], paths: full ? undefined : [...paths] }
+      paths.clear()
+      full = false
       files.clear()
       tree = false
       callback(change)
@@ -165,6 +171,10 @@ const api: IElectronAPI = {
     : file<string>('read_file', { filePath }),
   writeFile: (filePath, content, expectedContent) => file('write_file', { filePath, content, expectedContent }),
   exists: filePath => invoke('exists', { filePath }),
+  readBranch: async (root, relative, recursive) => {
+    const entries = await invoke<ScanEntry[]>('read_branch', { root, relative, recursive })
+    return buildTree(relative ? api.joinPath(root, ...relative.split('/')) : root, entries, api.joinPath)
+  },
   readDir: async dirPath => buildTree(dirPath, await invoke<ScanEntry[]>('read_dir', { dirPath }), api.joinPath),
   createDir: dirPath => file('create_dir', { dirPath }),
   renameItem: (oldPath, newPath) => file('rename_item', { oldPath, newPath }),
@@ -289,6 +299,8 @@ const api: IElectronAPI = {
   onContextMenuInfo: inactive,
   localImageUrl: url => window.__TAURI__.core.convertFileSrc('image', 'typeclub-image') + '?file=' + encodeURIComponent(url),
   readLocalImageAsDataUrl: fileUrl => file('read_image', { fileUrl }),
+  // Background checks report failures through file sync without opening a modal.
+  inspectSyncImage: (filePath, fileUrl) => invoke('inspect_sync_image', { filePath, fileUrl }),
   readSyncImage: (filePath, fileUrl) => file('read_sync_image', { filePath, fileUrl }),
   saveLocalImage: (filePath, filename, base64, folder) => file('save_image', { filePath, filename, base64, folder }),
   // EditorContext uses the shared React confirmation dialog before deleteItem.
@@ -328,7 +340,7 @@ const api: IElectronAPI = {
     const [{ docxTokens }, cleaned] = await Promise.all([
       import('./utils/docxTokens'), invoke<string>('clean_export_markdown', { markdown }),
     ])
-    return file<boolean>('export_docx', { tokens: docxTokens(cleaned), defaultName, gost: options.preset === 'gost' })
+    return file<boolean>('export_docx', { tokens: docxTokens(cleaned, options), defaultName, gost: options.preset === 'gost' })
   },
   exportHtml: (content, defaultName) => file('export_file', { content, defaultName, format: 'html' }),
   exportPdf: (html, defaultName, options = {}) => file('export_pdf', { html, defaultName, options }),

@@ -1,4 +1,5 @@
 use crate::{Response, Session, access, files::Workspace};
+use sha2::{Digest, Sha256};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -26,6 +27,10 @@ fn mime(path: &Path, bytes: &[u8]) -> io::Result<&'static str> {
 }
 
 fn read(ws: &Workspace, url: &str) -> io::Result<(&'static str, Vec<u8>)> {
+    read_asset(ws, url, false)
+}
+
+fn read_asset(ws: &Workspace, url: &str, preview: bool) -> io::Result<(&'static str, Vec<u8>)> {
     let path = Url::parse(url)
         .ok()
         .filter(|url| url.scheme() == "file" && url.host().is_none())
@@ -40,6 +45,16 @@ fn read(ws: &Workspace, url: &str) -> io::Result<(&'static str, Vec<u8>)> {
     file.take(MAX_IMAGE as u64 + 1).read_to_end(&mut bytes)?;
     if bytes.len() > MAX_IMAGE {
         return Err(io::ErrorKind::InvalidData.into());
+    }
+    // Only serve SVG through the sandboxed, nosniff image protocol. Keep
+    // save, clipboard and sync restricted to the existing raster formats.
+    if preview && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("svg")) {
+        let xml = std::str::from_utf8(&bytes).map_err(|_| io::ErrorKind::InvalidData)?;
+        let doc = roxmltree::Document::parse(xml).map_err(|_| io::ErrorKind::InvalidData)?;
+        if !doc.root_element().has_tag_name(("http://www.w3.org/2000/svg", "svg")) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        return Ok(("image/svg+xml", bytes));
     }
     Ok((mime(&path, &bytes)?, bytes))
 }
@@ -100,7 +115,7 @@ pub fn protocol(
         .header("Content-Security-Policy", "default-src 'none'; sandbox")
         .header("X-Content-Type-Options", "nosniff");
     if let Some(url) = url
-        && let Ok((mime, bytes)) = access(&ctx.app_handle().state(), |ws| read(ws, &url))
+        && let Ok((mime, bytes)) = access(&ctx.app_handle().state(), |ws| read_asset(ws, &url, true))
     {
         return response.header("Content-Type", mime).body(bytes).unwrap();
     }
@@ -113,28 +128,66 @@ pub async fn read_image(state: Session<'_>, file_url: String) -> Response<String
     Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
 }
 
+const SYNC_LIMIT: u64 = 10 * 1024 * 1024;
+
+fn open_sync_image(ws: &Workspace, doc: &Path, url: &str) -> io::Result<(PathBuf, std::fs::File)> {
+    let doc = ws.document(doc)?;
+    let parent = doc.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let path = Url::parse(url)
+        .ok()
+        .filter(|url| url.scheme() == "file" && url.host().is_none())
+        .and_then(|url| url.to_file_path().ok())
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    let path = ws.image_path(&path)?;
+    let relative = path.strip_prefix(parent).map_err(|_| io::ErrorKind::PermissionDenied)?;
+    if relative.iter().any(|name| name.to_string_lossy().starts_with('.') || name == "node_modules") {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let file = std::fs::File::open(&path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() > SYNC_LIMIT {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok((path, file))
+}
+
+fn sync_bytes((path, file): (PathBuf, std::fs::File)) -> io::Result<(&'static str, Vec<u8>)> {
+    let mut bytes = Vec::new();
+    file.take(SYNC_LIMIT + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > SYNC_LIMIT {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok((mime(&path, &bytes)?, bytes))
+}
+
+#[derive(serde::Serialize)]
+pub struct ImageInfo {
+    size: usize,
+    digest: String,
+}
+
+fn image_info(bytes: &[u8]) -> ImageInfo {
+    ImageInfo { size: bytes.len(), digest: format!("{:x}", Sha256::digest(bytes)) }
+}
+
+#[tauri::command]
+pub async fn inspect_sync_image(
+    state: Session<'_>, file_path: PathBuf, file_url: String,
+) -> Response<ImageInfo> {
+    let file = access(&state, |ws| open_sync_image(ws, &file_path, &file_url))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        sync_bytes(file).map(|(_, bytes)| image_info(&bytes))
+    }).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn read_sync_image(
-    state: Session<'_>,
-    file_path: PathBuf,
-    file_url: String,
+    state: Session<'_>, file_path: PathBuf, file_url: String,
 ) -> Response<String> {
-    let (mime, bytes) = access(&state, |ws| {
-        let doc = ws.document(&file_path)?;
-        let parent = doc.parent().ok_or(io::ErrorKind::InvalidInput)?;
-        let path = Url::parse(&file_url)
-            .ok()
-            .filter(|url| url.scheme() == "file" && url.host().is_none())
-            .and_then(|url| url.to_file_path().ok())
-            .ok_or(io::ErrorKind::InvalidInput)?;
-        let relative = crate::files::resolved(&path)?;
-        let relative = relative.strip_prefix(parent).map_err(|_| io::ErrorKind::PermissionDenied)?;
-        if relative.iter().any(|name| name.to_string_lossy().starts_with('.') || name == "node_modules") {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
-        read(ws, &file_url)
-    })?;
-    Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+    let file = access(&state, |ws| open_sync_image(ws, &file_path, &file_url))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        sync_bytes(file).map(|(mime, bytes)| format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+    }).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -154,6 +207,55 @@ mod tests {
     fn save(ws: &Workspace, doc: &Path, name: &str, data: &str) -> io::Result<String> {
         super::save(ws, doc, name, data, "")
     }
+    #[test]
+    fn inspection_matches_upload_bytes_and_enforces_document_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("notes");
+        std::fs::create_dir(&folder).unwrap();
+        let doc = folder.join("doc.md");
+        std::fs::write(&doc, "").unwrap();
+        let mut ws = Workspace::default();
+        ws.select_folder(dir.path()).unwrap();
+        let image = folder.join("test.png");
+        let inspect = |path: &Path| {
+            let url = Url::from_file_path(path).unwrap();
+            sync_bytes(open_sync_image(&ws, &doc, url.as_str())?)
+        };
+        let png = b"\x89PNG\r\n\x1a\n";
+        std::fs::write(&image, png).unwrap();
+        let (kind, bytes) = inspect(&image).unwrap();
+        assert_eq!(kind, "image/png");
+        let info = image_info(&bytes);
+        assert_eq!(info.size, png.len());
+        assert_eq!(info.digest, "4c4b6a3be1314ab86138bef4314dde022e600960d8689a2c8f8631802d20dab6");
+        std::fs::write(&image, [png.as_slice(), b"changed"].concat()).unwrap();
+        assert_ne!(info.digest, image_info(&inspect(&image).unwrap().1).digest);
+        for path in [folder.join(".hidden.png"), dir.path().join("outside.png")] {
+            std::fs::write(&path, png).unwrap();
+            assert!(inspect(&path).is_err());
+        }
+        std::fs::write(&image, "not a png").unwrap();
+        assert!(inspect(&image).is_err());
+        std::fs::write(&image, png).unwrap();
+        std::fs::OpenOptions::new().write(true).open(&image).unwrap().set_len(SYNC_LIMIT + 1).unwrap();
+        assert!(inspect(&image).is_err());
+    }
+
+    #[test]
+    fn svg_is_only_available_to_authorized_previews() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("logo.svg");
+        let url = Url::from_file_path(&path).unwrap();
+        let mut ws = Workspace::default();
+        std::fs::write(&path, r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#).unwrap();
+        assert!(read_asset(&ws, url.as_str(), true).is_err());
+        ws.select_file(&dir.path().join("README.md")).unwrap();
+        assert!(read(&ws, url.as_str()).is_err());
+        assert_eq!(read_asset(&ws, url.as_str(), true).unwrap().0, "image/svg+xml");
+        std::fs::write(&path, "<html/>").unwrap();
+        assert!(read_asset(&ws, url.as_str(), true).is_err());
+    }
+
     #[test]
     fn images_stay_beside_granted_documents() {
         let dir = tempfile::tempdir().unwrap();

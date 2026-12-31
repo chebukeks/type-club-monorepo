@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { collaborationApi, type Collaborator, type ShareLink } from '../api';
 import { UserAutocompleteInput } from './UserAutocompleteInput';
-import { useEditor } from '../context/EditorContext';
+import { useEditorTranslation } from '../context/EditorContext';
 import { X, Copy, Check, Trash2, Link } from 'lucide-react';
 
 interface Props {
@@ -10,7 +10,7 @@ interface Props {
 }
 
 export function CollaborationModal({ articleId, onClose }: Props) {
-  const { t } = useEditor();
+  const t = useEditorTranslation();
   const [editors, setEditors] = useState<Collaborator[]>([]);
   const [coauthors, setCoauthors] = useState<Collaborator[]>([]);
   const [shareLink, setShareLink] = useState<ShareLink | null>(null);

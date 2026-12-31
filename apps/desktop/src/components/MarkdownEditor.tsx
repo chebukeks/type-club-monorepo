@@ -1,3 +1,4 @@
+import { documentEdit, editMarkdown, openInsertMenu, type Typography } from "@type-club/editor"
 import { selectionDrag } from '../selectionDrag'
 import { ContextPopup, clearInlineAction, isMarkdownFile } from '@type-club/editor'
 import { rawDocument } from '../utils/rawDocument'
@@ -566,6 +567,20 @@ export function MarkdownEditor() {
   }, [editorView, overrides, state.textZoom, state.documentZoom, setTextZoom, setDocumentZoom, showZoomToast])
 
   const activeTabId = activeTab?.id
+  useEffect(() => {
+    if (!editorView || isReadOnly || state.editorMode !== 'seamless' || suggestionModeActive ||
+        (articleId != null && userRole === 'editor')) return
+    const edit = (event: Event) => {
+      const { action, activeTabId: id } = (event as CustomEvent<{ action: Typography | 'toc' | 'removeToc', activeTabId: string }>).detail
+      if (id !== activeTabId || editorView.isDestroyed || !editorView.editable) return
+      const tr = documentEdit(editorView.state, action, state.language)
+      if (tr.docChanged) editorView.dispatch(tr)
+      editorView.focus()
+      if (action === 'toc') editorView.dom.scrollIntoView({ block: 'start' })
+    }
+    window.addEventListener('typeclub-document-edit', edit)
+    return () => window.removeEventListener('typeclub-document-edit', edit)
+  }, [editorView, isReadOnly, state.editorMode, state.language, suggestionModeActive, userRole, articleId, activeTabId])
   // ── Content handlers ──
   const handleChange = useCallback((md: string) => {
     if (!activeTabId) {
@@ -1197,6 +1212,8 @@ export function MarkdownEditor() {
   }
 
   const formatItems = [
+    { label: t('md.sup'), hotkey: 'Ctrl+Shift+/', command: 'sup' },
+    { label: t('md.sub'), hotkey: 'Ctrl+Shift+,', command: 'sub' },
     { label: t('editor.format.bold'), hotkey: formatBinding(getBinding(overrides, 'bold')), command: 'strong' },
     { label: t('editor.format.italic'), hotkey: formatBinding(getBinding(overrides, 'italic')), command: 'em' },
     { label: t('editor.format.code'), hotkey: formatBinding(getBinding(overrides, 'inlineCode')), command: 'code' },
@@ -1361,6 +1378,11 @@ export function MarkdownEditor() {
         sharedTasks={activeTab?.edition?.shared_tasks}
         onChange={state.editorMode === 'raw' ? handleRawChange : handleChange}
         useDefaultCommandShortcuts={false}
+        menuShortcut={(id, event) => {
+          const binding = getBinding(overrides, id as ShortcutId)
+          if (event && eventShortcut(event) !== binding) return ''
+          return formatBinding(binding)
+        }}
         textZoom={state.textZoom}
         documentZoom={state.documentZoom}
         readOnly={isReadOnly}
@@ -1376,7 +1398,12 @@ export function MarkdownEditor() {
         focusMode={state.focusMode}
         onTocUpdate={(tocItems, sugItems) => {
           handleTocUpdate(tocItems)
-          if (sugItems) setSuggestions(sugItems)
+          if (sugItems) setSuggestions(previous =>
+            previous.length === sugItems.length && sugItems.every((item, index) => {
+              const old = previous[index]
+              return item.id === old.id && item.type === old.type && item.authorName === old.authorName &&
+                item.text === old.text && item.pos === old.pos && item.toPos === old.toPos
+            }) ? previous : sugItems)
         }}
         extraPlugins={[typewriterPlugin, searchPlugin, ...(window.__TAURI__ ? [selectionDrag] : [])]}
         resolveImageSrc={resolveImageSrc}
@@ -1409,6 +1436,7 @@ export function MarkdownEditor() {
           {ctxMenuItem(t('editor.table.copy'), undefined, handleTableCopy)}
           {!isSuggestionActive && (
             <>
+              {ctxMenuItem(t('md.edit'), undefined, () => { closeCtxMenu(); if (editorView) editMarkdown(editorView, ctxMenu) })}
               {ctxMenuItem(t('editor.table.cut'), undefined, handleTableCut)}
               {ctxMenuItem(t('editor.table.edit'), undefined, handleTableEdit)}
               {ctxMenuItem(t('editor.table.delete'), undefined, handleTableDelete)}
@@ -1458,6 +1486,8 @@ export function MarkdownEditor() {
           {!isSuggestionActive && (
             <>
               {sep}
+              {ctxMenuItem(t('md.insert'), '/', () => { closeCtxMenu(); openInsertMenu(editorView) })}
+              {ctxMenuItem(t('md.edit'), undefined, () => { closeCtxMenu(); if (editorView) editMarkdown(editorView, ctxMenu) })}
               {formatItems.map((item) => (
                 <div
                   key={item.command}

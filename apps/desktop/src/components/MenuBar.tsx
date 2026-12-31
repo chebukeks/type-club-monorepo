@@ -5,7 +5,7 @@ import { ChevronRight } from 'lucide-react'
 import { runShortcut, useShortcuts } from '../context/ShortcutContext'
 import { formatBinding, getBinding, shortcuts } from '../utils/shortcuts'
 import { useEditor } from '../context/EditorContext'
-import { Locale } from '@type-club/editor'
+import { Locale, splitContents } from '@type-club/editor'
 import type { Tab, ThemeMode, FocusMode } from '../types'
 
 const ExportModal = lazy(() => import('./ExportModal').then(m => ({ default: m.ExportModal })))
@@ -80,7 +80,7 @@ const tourKey = 'typeclub.tour.offered'
 export function MenuBar() {
   const { overrides } = useShortcuts()
   const {
-    state, dispatch,
+    state, dispatch, userRole,
     saveActiveFile, openFolder, openFile,
     openFileViaDialog, importFileViaDialog, saveActiveFileAs,
     startCreating, startRenaming,
@@ -115,6 +115,13 @@ export function MenuBar() {
   const activeTab = activeTabId ? tabs.find((t: Tab) => t.id === activeTabId) : null
 
   const documentOpen = !!activeTab && !activeTab.projectId
+  const canEdit = documentOpen && state.editorMode === 'seamless' && !activeTab.suggestionMode &&
+    (!activeTab.articleId || (!!userRole && userRole !== 'editor'))
+  const hasToc = openMenu === 'edit' && !!splitContents(activeTab?.content || '').title
+  const editDocument = (action: string) => {
+    closeMenu()
+    window.dispatchEvent(new CustomEvent('typeclub-document-edit', { detail: { action, activeTabId } }))
+  }
 
   // Закрытие меню при клике вне
   useEffect(() => {
@@ -383,7 +390,15 @@ export function MenuBar() {
       <div className="relative">
         <button onClick={() => toggleMenu('edit')} className={menuBtnCls('edit')} style={{ padding: '2px 12px' }}>{t('menu.edit')}</button>
         <AnimatedMenu isOpen={openMenu === 'edit'} className="absolute top-full left-0 mt-1 w-48 py-1 bg-[var(--bg-elevated)] backdrop-blur-xl border border-[var(--border-strong)] rounded-xl shadow-2xl z-50">
-          <div className="text-[12px] text-[var(--text-dim)] text-center italic" style={{ padding: "12px 16px" }}>{t('menu.edit.empty')}</div>
+          <button className={itemCls(canEdit)} disabled={!canEdit} onPointerDown={e => e.preventDefault()}
+            onClick={() => editDocument(hasToc ? 'removeToc' : 'toc')}>{t(hasToc ? 'menu.edit.removeToc' : 'menu.edit.toc')}</button>
+          <div className="border-t border-[var(--border-default)] text-[11px] text-[var(--text-dim)]" style={{ padding: '8px 12px' }}>
+            {t('menu.edit.typography')}
+          </div>
+          {(['ru', 'en', 'es', 'de'] as const).map(lang =>
+            <button key={lang} className={itemCls(canEdit)} disabled={!canEdit} onPointerDown={e => e.preventDefault()}
+              onClick={() => editDocument(lang)}>{t(`menu.edit.${lang}`)}</button>
+          )}
         </AnimatedMenu>
       </div>
 

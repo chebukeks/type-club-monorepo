@@ -1,7 +1,7 @@
 import { useState, useRef, useLayoutEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { AlertTriangle, X } from 'lucide-react'
-import { useEditor } from '../context/EditorContext'
+import { useEditorTranslation } from '../context/EditorContext'
 
 interface RawModeWarningModalProps {
   onConfirm: () => void
@@ -11,7 +11,7 @@ interface RawModeWarningModalProps {
 export const STORAGE_KEY_HIDE_RAW_WARNING = 'typeclub_hide_raw_collab_warning'
 
 export function RawModeWarningModal({ onConfirm, onCancel }: RawModeWarningModalProps) {
-  const { t } = useEditor()
+  const t = useEditorTranslation()
   const [dontShowAgain, setDontShowAgain] = useState(false)
   const dialogRef = useRef<HTMLDialogElement>(null)
 

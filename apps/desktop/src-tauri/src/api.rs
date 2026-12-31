@@ -132,6 +132,30 @@ mod tests {
     }
 
     #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    #[ignore = "requires a system WebView and the bundled desktop UI"]
+    fn workspace_and_image_ipc() {
+        let result = webview_probe(None, r#"
+          window.addEventListener('DOMContentLoaded', async () => {
+            try {
+              const invoke = window.__TAURI__.core.invoke
+              const root = window.probeFolder
+              const level = await invoke('read_branch', { root, relative: '', recursive: false })
+              const child = await invoke('read_branch', { root, relative: 'personal', recursive: true })
+              if (level.some(entry => entry.parent !== 0) || child[0]?.name !== 'skip.md') throw Error('tree')
+              const args = { filePath: root + '/INTRO.MD', fileUrl: window.probeImage }
+              const info = await invoke('inspect_sync_image', args)
+              const uri = await invoke('read_sync_image', args)
+              if (uri !== 'data:image/png;base64,iVBORw0KGgo=' || info.size !== 8 ||
+                  info.digest !== '4c4b6a3be1314ab86138bef4314dde022e600960d8689a2c8f8631802d20dab6') throw Error('image')
+              document.title = 'probe-ok'
+            } catch (error) { document.title = 'probe-' + String(error) }
+          })
+        "#);
+        assert_eq!(result, "probe-ok");
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
     fn webview_probe(port: Option<u16>, script: &str) -> String {
         use tauri::{WebviewUrl, WebviewWindowBuilder};
         let profile = tempfile::tempdir().unwrap();
@@ -152,7 +176,11 @@ mod tests {
         std::fs::write(root.join("guide.markdown"), "guide").unwrap();
         let mut workspace = crate::files::Workspace::default();
         workspace.select_folder(root).unwrap();
-        let script = format!("window.probeFolder = {};\n{}", serde_json::to_string(root).unwrap(), script);
+        let image = root.join("image.png");
+        std::fs::write(&image, b"\x89PNG\r\n\x1a\n").unwrap();
+        let image_url = tauri::Url::from_file_path(image).unwrap();
+        let script = format!("window.probeFolder = {}; window.probeImage = {};\n{}",
+            serde_json::to_string(root).unwrap(), serde_json::to_string(image_url.as_str()).unwrap(), script);
         let builder = tauri::Builder::default().any_thread();
         let builder = if let Some(port) = port {
             let _ = client().unwrap();
@@ -170,7 +198,8 @@ mod tests {
         let app = builder
             .manage(std::sync::Mutex::new(workspace))
             .invoke_handler(tauri::generate_handler![
-                api_request, crate::read_dir, crate::read_file, crate::write_file,
+                api_request, crate::read_dir, crate::read_branch, crate::read_file, crate::write_file,
+                crate::media::inspect_sync_image, crate::media::read_sync_image,
                 crate::project_sync::sync_root, crate::project_sync::sync_sizes,
                 crate::background::sync_conditions,
                 crate::project_sync::sync_create,

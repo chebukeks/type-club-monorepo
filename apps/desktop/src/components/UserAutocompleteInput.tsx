@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, type KeyboardEvent } from 'react';
 import { usersApi, type UserSearchResult } from '../api';
 import { Search } from 'lucide-react';
-import { useEditor } from '../context/EditorContext';
+import { useEditorTranslation } from '../context/EditorContext';
 
 interface Props {
   placeholder?: string;
@@ -9,7 +9,7 @@ interface Props {
 }
 
 export function UserAutocompleteInput({ placeholder, onSelect }: Props) {
-  const { t } = useEditor();
+  const t = useEditorTranslation();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<UserSearchResult[]>([]);
   const [showDropdown, setShowDropdown] = useState(false);

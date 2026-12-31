@@ -3,11 +3,11 @@ import { QRCodeSVG } from "qrcode.react";
 import { RefreshCw, CheckCircle2, QrCode } from "lucide-react";
 import { authApi } from "../api";
 import { useAuth } from "../context/AuthContext";
-import { useEditor } from "../context/EditorContext";
+import { useEditorTranslation } from "../context/EditorContext";
 
 export function QRCodeSection({ onApproved, rememberMe = true }: { onApproved?: () => void; rememberMe?: boolean }) {
   const { loginWithToken } = useAuth();
-  const { t } = useEditor();
+  const t = useEditorTranslation();
   const [session, setSession] = useState<{ id: string; url: string } | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "expired" | "approved" | "error">("loading");
   const pollTimerRef = useRef<any>(null);

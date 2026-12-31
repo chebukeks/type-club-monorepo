@@ -2,7 +2,7 @@ import { handleSendKey } from '@type-club/editor'
 import React, { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { MessageCircleMore, X } from "lucide-react";
-import { useEditor } from "../context/EditorContext";
+import { useEditorTranslation } from "../context/EditorContext";
 
 interface AddNoteModalProps {
   isOpen: boolean;
@@ -11,7 +11,7 @@ interface AddNoteModalProps {
 }
 
 export function AddNoteModal({ isOpen, onClose, onSubmit }: AddNoteModalProps) {
-  const { t } = useEditor();
+  const t = useEditorTranslation();
   const [text, setText] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const overlayMouseDownRef = useRef(false);

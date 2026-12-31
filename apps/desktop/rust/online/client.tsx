@@ -156,7 +156,10 @@ async function run() {
   step = 'list'
   check((await articlesApi.myListPaged({ q: 'Проверка' })).some(a => a.id === id))
   step = 'update'
-  await articlesApi.update(id, { title: 'Новый заголовок', access_state: 'public' })
+  await articlesApi.update(id, {
+    title: 'Новый заголовок', access_state: 'public',
+    publication: { download_roles: ['co_author', 'editor'], checkbox_mode: 'disabled', auto_update: false },
+  })
   check((await articlesApi.get(id)).access_state === 'public')
   step = 'local-note-publication'
   const original = (await articlesApi.download(id)).content
@@ -444,10 +447,13 @@ async function run() {
   await api.post(path + '/folders/change', {path:'Мир', name:'Atlas'})
   await api.post(path + '/visibility?listed=true')
   type Page = {articles:{id:number;folder:string;title:string;access_state:string}[]}
-  check(!(await api.get<Page>(path + '/public')).articles.length)
+  const { reader_token } = await api.get<{reader_token: string}>(path)
+  check(!!reader_token)
+  const readerPath = '/projects/' + reader_token + '/public'
+  check(!(await api.get<Page>(readerPath)).articles.length)
   await api.post(path + '/visibility?listed=true&include_links=true')
   setToken(null)
-  const page = await api.get<Page>(path + '/public')
+  const page = await api.get<Page>(readerPath)
   check(page.articles.length === 1 && page.articles[0].folder === 'Atlas' &&
     page.articles[0].title === 'Lake 2' && page.articles[0].access_state === 'link')
   setToken(partner.access_token)

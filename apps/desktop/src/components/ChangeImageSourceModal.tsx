@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { X, Link as LinkIcon, Upload, Image as ImageIcon } from "lucide-react";
-import { useEditor } from "../context/EditorContext";
+import { useEditorTranslation } from "../context/EditorContext";
 
 interface ChangeImageSourceModalProps {
   currentSrc: string;
@@ -13,7 +13,7 @@ export function ChangeImageSourceModal({
   onClose,
   onApply,
 }: ChangeImageSourceModalProps) {
-  const { t } = useEditor();
+  const t = useEditorTranslation();
   const [tab, setTab] = useState<"url" | "file">("url");
   const [url, setUrl] = useState(currentSrc.startsWith("data:") ? "" : currentSrc);
   const [previewSrc, setPreviewSrc] = useState<string | null>(null);

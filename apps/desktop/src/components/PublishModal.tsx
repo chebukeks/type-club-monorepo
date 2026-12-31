@@ -3,7 +3,7 @@ import { syncStore } from "../utils/syncStore";
 import { projectImages } from "../utils/syncImages";
 import { markdownText } from "../utils/fileExchange";
 import { useOffline } from "../utils/offlineMode";
-import { PublicationNotice, usePublicationForm } from "@type-club/editor";
+import { PublicationNotice, refreshMarkdownContents, usePublicationForm } from "@type-club/editor";
 import { useState, useEffect, useRef } from "react";
 import { Link2 } from "lucide-react";
 import { config } from "../config";
@@ -276,7 +276,7 @@ export function PublishModal({ onClose, linked, linkedFile }: PublishModalProps)
                 previous={edition?.published_snapshot} date={edition?.publication_updated_at}
                 t={t} interactive={publication.checkbox_mode !== 'disabled'}
                 tasks={publication.checkbox_mode === 'document' ? edition?.shared_tasks : null}
-                saveCopy={async () => { await window.api.saveFileAs(articleContent, finalSlug + '-draft.md'); }}
+                saveCopy={async () => { await window.api.saveFileAs(refreshMarkdownContents(articleContent), finalSlug + '-draft.md'); }}
                 restore={verified && !form.offline && articleId && edition?.published_snapshot ? async () => {
                   await api.post('/articles/' + articleId + '/restore-publication', {
                     working_content: articleContent, published_content: edition.published_snapshot!.content,
@@ -376,7 +376,7 @@ export function PublishModal({ onClose, linked, linkedFile }: PublishModalProps)
                 <ArticleDownload key={articleId} t={t} disabled={status === "publishing"}
                   onDownload={async includeNotes => {
                     const { content } = await articlesApi.download(articleId, includeNotes)
-                    await window.api.saveFileAs(content, (title.trim() || defaultFn) + ".md")
+                    await window.api.saveFileAs(refreshMarkdownContents(content), (title.trim() || defaultFn) + ".md")
                   }}/>
               )}
             </>

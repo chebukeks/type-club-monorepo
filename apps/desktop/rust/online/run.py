@@ -85,11 +85,13 @@ async def run(work, database):
         )
         from app.auth import hash_password
         from app.database import engine, async_session
+        from app.instance import initialize_instance
         from app.models import Base, User
         from app.routers import articles, auth, file_sync, images, projects, notifications, trash
 
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            await initialize_instance(conn, existing=False)
         async with engine.begin() as conn:
             await verify_publication_migration(conn)
         async with async_session() as db:

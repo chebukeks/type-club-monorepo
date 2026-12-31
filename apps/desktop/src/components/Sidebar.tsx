@@ -1,11 +1,11 @@
 import { useArticleSearch } from '../hooks/useArticleSearch'
 import { api } from '../api'
 import { SyncIndicator } from './SyncIndicator'
-import { ArticleTrash, ContextPopup } from '@type-club/editor'
+import { ArticleTrash, ContextPopup, refreshMarkdownContents } from '@type-club/editor'
 import { SidebarRows } from './SidebarRows'
 import { folderOpen, isRenameTarget, sidebarRows } from '../utils/sidebarRows'
 import { memo, useState, useEffect, useRef, useCallback, useMemo } from 'react'
-import { useEditor } from '../context/EditorContext'
+import { useEditorPanels, useEditorTranslation } from '../context/EditorContext'
 import type { useOnlineProjects } from './OnlineProjects'
 import { useDesktopSync, SyncMenu, SyncDelete } from './SyncCenter'
 import { config } from '../config'
@@ -97,7 +97,7 @@ export function Sidebar({ width, projects }: { width: number; projects: ReturnTy
     unpinOnlineArticle,
     createOnlineArticle,
     t,
-  } = useEditor()
+  } = useEditorPanels()
   const [copied, setCopied] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedRoles, setSelectedRoles] = useState<('author' | 'co_author' | 'editor')[]>(['author', 'co_author', 'editor'])
@@ -440,7 +440,7 @@ export function Sidebar({ width, projects }: { width: number; projects: ReturnTy
 
 
               <button
-                onClick={refreshFileTree}
+                onClick={() => void refreshFileTree()}
                 className="sidebar-icon-button"
                 title={t('common.refresh')}
               >
@@ -1086,7 +1086,7 @@ export function Sidebar({ width, projects }: { width: number; projects: ReturnTy
                 const { articlesApi } = await import('../api')
                 const article = await articlesApi.download(menu.article.id)
                 await window.api.saveFileAs(
-                  article.content,
+                  refreshMarkdownContents(article.content),
                   menu.article.title + '.md'
                 )
               } catch (err) {
@@ -1185,7 +1185,7 @@ function OnlineArticleItem({ article, activeTabArticleId, activeToc, onOpen, onC
   onContextMenu: (e: React.MouseEvent) => void
   onRename: (title: string) => void
 }) {
-  const { state, dispatch, t } = useEditor()
+  const { state, dispatch, t } = useEditorPanels()
   const isActive = activeTabArticleId === article.id
   const isRenaming = state.renaming?.path === `__online__/${article.id}`
   const [isTocOpen, setIsTocOpen] = useState(true)
@@ -1265,7 +1265,7 @@ function OnlineArticleItem({ article, activeTabArticleId, activeToc, onOpen, onC
 function OnlineCreateInput({ onSubmit, onCancel }: {
   onSubmit: (name: string) => void; onCancel: () => void
 }) {
-  const { t } = useEditor()
+  const t = useEditorTranslation()
   const inputRef = useRef<HTMLInputElement>(null)
   useEffect(() => { inputRef.current?.focus() }, [])
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -1294,7 +1294,7 @@ function EmptyState({ onOpenFolder, onCreateFile, isFolderOpen, isOnline, onCrea
   onOpenFolder?: () => void; onCreateFile?: () => void; isFolderOpen?: boolean;
   isOnline?: boolean; onCreateArticle?: () => void;
 }) {
-  const { t } = useEditor()
+  const t = useEditorTranslation()
   if (isOnline) {
     return (
       <div className="flex flex-col items-center justify-center h-full text-center" style={{ gap: '20px', padding: '0 24px' }}>
@@ -1390,7 +1390,7 @@ function InlineRenameInput({ initialValue, depth, iconType = 'file', onSubmit, o
 function InlineCreateInput({ type, depth, onSubmit, onCancel }: {
   type: 'file' | 'folder'; depth: number; onSubmit: (name: string) => void; onCancel: () => void
 }) {
-  const { t } = useEditor()
+  const t = useEditorTranslation()
   const inputRef = useRef<HTMLInputElement>(null)
   useEffect(() => { inputRef.current?.focus() }, [])
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -1422,14 +1422,14 @@ const FileTreeItem = memo(function FileTreeItem({
   entry, depth, onFileClick, onContextMenu, isActiveFile, activeToc = [], expandedFolders,
   toggleFolderExpanded, isPinned = false, isFolderActive, creating, isRenaming,
   dispatch, createFile, createFolder, setActiveExplorerPath, renameItem, moveItem,
-}: Pick<ReturnType<typeof useEditor>, 'dispatch' | 'createFile' | 'createFolder' | 'setActiveExplorerPath' | 'renameItem' | 'moveItem'> & {
+}: Pick<ReturnType<typeof useEditorPanels>, 'dispatch' | 'createFile' | 'createFolder' | 'setActiveExplorerPath' | 'renameItem' | 'moveItem'> & {
   entry: FileEntry; depth: number;
   onFileClick: (filePath: string, fileName: string) => void;
   onContextMenu: (e: React.MouseEvent, path: string, type: 'file' | 'folder', name: string) => void;
   isActiveFile: boolean;
   isFolderActive: boolean;
   isRenaming: boolean;
-  creating: ReturnType<typeof useEditor>['state']['creating'];
+  creating: ReturnType<typeof useEditorPanels>['state']['creating'];
   activeToc?: TocItem[];
   expandedFolders: Record<string, boolean>;
   toggleFolderExpanded: (path: string, defaultOpen: boolean) => void;

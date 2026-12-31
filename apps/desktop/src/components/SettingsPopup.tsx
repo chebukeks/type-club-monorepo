@@ -5,7 +5,7 @@
  */
 import { useState, useEffect, useRef } from 'react'
 import { spellcheckService } from '@type-club/editor'
-import { useEditor } from '../context/EditorContext'
+import { useEditorPanels } from '../context/EditorContext'
 
 interface SettingsPopupProps {
   onClose: () => void
@@ -13,7 +13,7 @@ interface SettingsPopupProps {
 }
 
 export function SettingsPopup({ onClose, onOpenSettingsModal }: SettingsPopupProps) {
-  const { state, setAutosave, setShowStats, setTypewriterMode, t } = useEditor()
+  const { state, setAutosave, setShowStats, setTypewriterMode, t } = useEditorPanels()
   const [spellcheck, setSpellcheckState] = useState(true)
   const popupRef = useRef<HTMLDivElement>(null)
 

@@ -19,6 +19,10 @@ fn visible(name: &str, directory: bool) -> bool {
 mod tree;
 pub(crate) use tree::scan;
 
+pub fn scan_level(path: PathBuf) -> io::Result<Vec<Entry>> {
+    tree::read_level(&[(path, 0)])
+}
+
 #[derive(Serialize)]
 pub struct Entry {
     parent: u32,
@@ -210,6 +214,29 @@ impl Workspace {
         Ok(root)
     }
 
+    pub fn branch(&self, root: &Path, relative: &Path) -> io::Result<PathBuf> {
+        let root = self.root(root)?;
+        if relative.as_os_str().is_empty() {
+            return Ok(root);
+        }
+        let mut path = root.clone();
+        for part in relative.components() {
+            let Component::Normal(name) = part else { return Err(denied()) };
+            if !visible(name.to_str().ok_or_else(denied)?, true) {
+                return Err(denied());
+            }
+            path.push(name);
+            if !fs::symlink_metadata(&path)?.is_dir() {
+                return Err(denied());
+            }
+        }
+        let target = resolved(&path)?;
+        if !target.starts_with(root) {
+            return Err(denied());
+        }
+        Ok(target)
+    }
+
     #[cfg(test)]
     pub fn list(&self, path: &Path) -> io::Result<Vec<Entry>> {
         tree::scan(&self.root(path)?)
@@ -247,6 +274,26 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn branch_reads_stay_inside_the_selected_visible_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("book/part")).unwrap();
+        fs::create_dir(root.join(".private")).unwrap();
+        fs::write(root.join("book/part/chapter.md"), "text").unwrap();
+        fs::write(root.join("book/notes.MARKDOWN"), "").unwrap();
+        let mut ws = Workspace::default();
+        assert!(ws.branch(root, Path::new("book")).is_err());
+        ws.select_folder(root).unwrap();
+        let book = ws.branch(root, Path::new("book")).unwrap();
+        assert_eq!(scan_level(book.clone()).unwrap().len(), 2);
+        assert_eq!(scan(&book).unwrap().len(), 3);
+        assert!(ws.branch(root, Path::new("../")).is_err());
+        assert!(ws.branch(root, Path::new(".private")).is_err());
+        assert!(ws.branch(root, root).is_err());
+    }
+
     #[test]
     #[ignore = "moves one temporary Markdown file to the system recycle bin"]
     fn recycle_test_note() {

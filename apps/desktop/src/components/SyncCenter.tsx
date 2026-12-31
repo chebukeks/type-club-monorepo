@@ -9,7 +9,7 @@ import { syncStore, type SavedReview } from '../utils/syncStore'
 import { assetsFolder } from '../utils/syncImages'
 import { cacheImages } from '../utils/syncCache'
 import { useOffline, setOffline } from '../utils/offlineMode'
-import { useEditor } from '../context/EditorContext'
+import { useEditor, useEditorTranslation } from '../context/EditorContext'
 import { cloudFile, useFileSync } from '../hooks/useFileSync'
 import { markdownText, type Link, type Mode, type Review } from '../utils/fileExchange'
 import { ProjectSync } from './ProjectSync'
@@ -365,7 +365,7 @@ export function SyncCenter({ account, children }: { account: number; children?: 
 
 export function SyncInventory() {
   const { account, sync, busy, blocked, request, action } = useDesktopSync()!
-  const { t } = useEditor()
+  const t = useEditorTranslation()
   const [roots, setRoots] = useState<import('../utils/projectConnection').ProjectConnection[]>([])
   const refresh = async () => setRoots(await syncStore.projects(account))
   useEffect(() => { void refresh().catch(() => sync.setError(t('fileSync.storage'))) }, [account, sync.links])

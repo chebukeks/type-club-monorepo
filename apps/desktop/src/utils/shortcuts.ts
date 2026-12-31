@@ -28,6 +28,15 @@ export const shortcuts = {
   inlineCode: ['editor', 'editor.format.code', 'Mod+KeyE'],
   strike: ['editor', 'editor.format.strikethrough', 'Mod+Shift+KeyX'],
   highlight: ['editor', 'editor.format.highlight', 'Mod+Shift+KeyH'],
+  sup: ['editor', 'md.sup', 'Mod+Shift+Slash'],
+  sub: ['editor', 'md.sub', 'Mod+Shift+Comma'],
+  noteBack: ['insertMenu', 'settings.shortcuts.noteBack', 'Shift+Enter'],
+  slashUp: ['insertMenu', 'settings.shortcuts.slashUp', 'ArrowUp'],
+  slashDown: ['insertMenu', 'settings.shortcuts.slashDown', 'ArrowDown'],
+  slashPick: ['insertMenu', 'settings.shortcuts.slashPick', 'Enter'],
+  slashComplete: ['insertMenu', 'settings.shortcuts.slashComplete', 'Tab'],
+  slashClose: ['insertMenu', 'settings.shortcuts.slashClose', 'Escape'],
+  slashSpace: ['insertMenu', 'settings.shortcuts.slashSpace', 'Space'],
   quote: ['editor', 'settings.shortcuts.quote', 'Mod+Shift+Period'],
   heading1: ['editor', 'settings.shortcuts.heading1', 'Mod+Digit1'],
   heading2: ['editor', 'settings.shortcuts.heading2', 'Mod+Digit2'],
@@ -39,7 +48,7 @@ export const shortcuts = {
   redo: ['editor', 'settings.shortcuts.redo', 'Mod+Shift+KeyZ'],
   redoAlternate: ['editor', 'settings.shortcuts.redoAlternate', 'Mod+KeyY'],
   note: ['editor', 'editor.menu.createNote', 'Mod+KeyQ'],
-} as const satisfies Record<string, readonly ['files' | 'view' | 'editor', TranslationKey, string]>
+} as const satisfies Record<string, readonly ['files' | 'view' | 'editor' | 'insertMenu', TranslationKey, string]>
 
 export type ShortcutId = keyof typeof shortcuts
 export type ShortcutOverrides = Partial<Record<ShortcutId, string | null>>
@@ -52,7 +61,7 @@ const symbols: Record<string, string> = {
   Semicolon: ';', Quote: "'", BracketLeft: '[', BracketRight: ']', Backquote: '`',
   ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→',
 }
-const supportedCode = /^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-2])|Tab|Space|Numpad[1-9])$/
+const supportedCode = /^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-2])|Tab|Space|Enter|Escape|Numpad[1-9])$/
 const reserved = new Set([
   'F12', 'Alt+F4', 'Alt+Tab', 'Alt+Shift+Tab',
   'Mod+KeyA', 'Mod+KeyC', 'Mod+KeyV', 'Mod+KeyX', 'Mod+Shift+KeyV',
@@ -80,6 +89,16 @@ export function isAssignable(binding: string): boolean {
   if (!supportedCode.test(code) && !Object.prototype.hasOwnProperty.call(symbols, code)) return false
   if (other === 'Meta+') return false
   return Boolean(mod || other || alt || /^F\d+$/.test(code))
+}
+
+// Unmodified navigation keys must never become global application shortcuts.
+export function isCommandBinding(id: ShortcutId, binding: string): boolean {
+  if (shortcuts[id][0] === 'insertMenu') {
+    if (id === 'noteBack') return binding === 'Shift+Enter' || isAssignable(binding)
+    if (/^(Shift\+)?(Enter|Tab|ArrowUp|ArrowDown|Escape)$/.test(binding)) return true
+    if (binding === 'Space') return id === 'slashSpace'
+  }
+  return isAssignable(binding)
 }
 
 export function getBinding(overrides: ShortcutOverrides, id: ShortcutId): string | null {

@@ -8,6 +8,7 @@ use std::sync::{Arc, RwLock};
 #[derive(Default, Debug, Clone, Serialize)]
 pub struct Change {
     tree: bool,
+    paths: Vec<PathBuf>,
     files: Vec<PathBuf>,
 }
 
@@ -35,18 +36,21 @@ impl Targets {
                 | EventKind::Any
                 | EventKind::Other
         );
-        let tree = structural
-            && self.root.as_ref().is_some_and(|root| {
-                event.paths.iter().any(|path| {
-                    path.strip_prefix(root).is_ok_and(|relative| {
-                        rules::refresh_tree(
-                            "rename".into(),
-                            relative.to_string_lossy().into_owned(),
-                        )
+        let mut paths = Vec::new();
+        if structural && let Some(root) = &self.root {
+            for path in &event.paths {
+                if let Ok(relative) = path.strip_prefix(root) {
+                    if relative.as_os_str().is_empty() {
+                        return self.all();
+                    }
+                    if rules::refresh_tree("rename".into(), relative.to_string_lossy().into_owned())
                         .unwrap_or(true)
-                    })
-                })
-            });
+                    {
+                        paths.push(relative.to_owned());
+                    }
+                }
+            }
+        }
         let files = self
             .files
             .iter()
@@ -70,12 +74,13 @@ impl Targets {
             })
             .map(|(_, original)| original.clone())
             .collect();
-        Change { tree, files }
+        Change { tree: !paths.is_empty(), paths, files }
     }
 
     fn all(&self) -> Change {
         Change {
             tree: self.root.is_some(),
+            paths: vec![],
             files: self.files.iter().map(|(_, file)| file.clone()).collect(),
         }
     }
@@ -212,6 +217,12 @@ mod tests {
         let hidden = Event::new(EventKind::Create(notify::event::CreateKind::File))
             .add_path(root.join(".tmp"));
         assert!(!targets.filter(Ok(hidden)).tree);
+        let rename = Event::new(EventKind::Modify(ModifyKind::Name(notify::event::RenameMode::Both)))
+            .add_path(root.join("one/a.md")).add_path(root.join("two/b.md"));
+        let moved = targets.filter(Ok(rename));
+        assert_eq!(moved.paths, vec![PathBuf::from("one/a.md"), PathBuf::from("two/b.md")]);
+        assert!(targets.all().paths.is_empty());
+        assert!(targets.all().tree);
     }
 
     #[test]

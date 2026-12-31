@@ -778,3 +778,58 @@ button.menu-item { width: calc(100% - 6px); text-align: left; }
 }
 .workspace-sidebar .role-badge { color: var(--text-primary); }
 .menu-item.enabled:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+
+.export-formats { overflow-x: auto; scrollbar-width: thin }
+.export-formats button { justify-content: center; flex: 1 0 auto; white-space: nowrap }
+.export-body, .export-canvas, .export-preview { min-width: 0; min-height: 0 }
+.export-settings {
+  display: flex;
+  flex: 0 0 clamp(272px, 26vw, 308px);
+  flex-direction: column;
+  gap: 18px;
+  padding: 20px;
+  overflow: auto;
+  border-right: 1px solid var(--border-default);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.export-settings > * { flex: none; min-width: 0 }
+.export-settings p { color: var(--text-secondary); font-size: 12px; font-weight: 400; line-height: 1.6 }
+.export-settings p:not(:first-child) { margin-top: 7px }
+.export-settings > p:not(:first-child) { margin-top: -10px }
+.export-settings .export-field, .export-segments {
+  display: block;
+  width: 100%;
+  margin-top: 7px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 9px;
+  color: var(--text-primary);
+  background: var(--bg-base);
+  font: inherit;
+}
+.export-settings :is(input, select, button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.export-settings label:has(input[type=checkbox]) { display: flex; align-items: center; gap: 9px; cursor: pointer }
+.export-settings input[type=checkbox] { width: 16px; height: 16px; flex: none; accent-color: var(--accent); cursor: pointer }
+.export-segments { display: flex; padding: 3px; gap: 3px }
+.export-segments button { flex: 1; padding: 6px 2px; font-size: 12px; color: var(--text-secondary); border-radius: 6px; cursor: pointer }
+.export-segments button:hover { background: var(--bg-hover) }
+.export-segments button[aria-pressed=true] { color: var(--text-primary); background: var(--bg-elevated); box-shadow: 0 1px 3px #0002, inset 0 0 0 1px var(--border-strong); font-weight: 600 }
+.export-canvas > * { min-width: 0; overflow-wrap: anywhere }
+.export-canvas article { padding: clamp(18px, 4vw, 44px); font: 16px/1.65 Georgia, serif }
+.export-canvas article small { color: #64748b; font: 12px system-ui }
+.export-canvas article h2 { margin: 10px 0; font-size: 1.55em }
+.export-canvas article p { margin-top: 18px }
+@media (max-width: 780px) {
+  .export-formats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) }
+  .export-formats button { min-width: 0 }
+}
+@media (max-width: 480px) {
+  .export-formats button svg { display: none }
+}
+@media (max-width: 740px) {
+  .export-body { flex-direction: column }
+  .export-settings { flex-basis: 38%; border-right: none; border-bottom: 1px solid var(--border-default); padding: 12px 16px; gap: 14px }
+}

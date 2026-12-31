@@ -5,7 +5,7 @@
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { Trash2, AlertCircle } from 'lucide-react'
-import { useEditor } from '../context/EditorContext'
+import { useEditorTranslation } from '../context/EditorContext'
 
 interface ConfirmDeleteModalProps {
   isOpen: boolean
@@ -22,7 +22,7 @@ export function ConfirmDeleteModal({
   onConfirm,
   onCancel,
 }: ConfirmDeleteModalProps) {
-  const { t } = useEditor()
+  const t = useEditorTranslation()
   const modalRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {

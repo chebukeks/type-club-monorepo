@@ -1,4 +1,6 @@
+import { parseNotes, type NoteOptions } from './exportNotes'
 import MarkdownIt from 'markdown-it'
+import { splitContents } from '../../../../packages/editor/src/editor/documentTools'
 import texmath from 'markdown-it-texmath'
 import katex from 'katex'
 import { fencedCode } from './notebook'
@@ -15,69 +17,122 @@ const wrappers: Record<string, string> = {
   bullet_list: 'itemize', ordered_list: 'enumerate', blockquote: 'quote',
 }
 
-export function exportLatex(markdown: string): string {
+export interface TexOptions extends NoteOptions {
+  paper: 'a4paper' | 'letterpaper'
+  size: '10pt' | '11pt' | '12pt'
+  numbered: boolean
+}
+
+export function exportLatex(markdown: string, options?: TexOptions): string {
   const md = new MarkdownIt().use(texmath, { engine: katex, delimiters: 'dollars' })
-  const blocks = md.parse(markdown, {})
-  let body = ''
-  let column = 0
-  for (const [index, token] of blocks.entries()) {
-    const kind = token.type.replace(/_(open|close)$/, '')
-    if (wrappers[kind]) {
-      body += (token.nesting === 1 ? '\\begin{' : '\\end{') + wrappers[kind] + '}\n'
-      continue
-    }
-    switch (token.type) {
-      case 'heading_open': body += '\\' + sections[Math.min(4, Number(token.tag.slice(1)) - 1)] + '*{'; break
-      case 'heading_close': body += '}\n\n'; break
-      case 'paragraph_close': body += token.hidden ? '\n' : '\n\n'; break
-      case 'list_item_open': body += '\\item '; break
-      case 'hr': body += '\\hrule\n\n'; break
-      case 'fence':
-      case 'code_block':
-        if (token.content.includes('\\end{verbatim}')) throw new Error('VERBATIM_END')
-        body += '\\begin{verbatim}\n' + token.content + '\\end{verbatim}\n\n'
-        break
-      case 'math_block':
-      case 'math_block_eqno': body += '\\[\n' + token.content.trim() + '\n\\]\n\n'; break
-      case 'thead_open': {
-        let columns = 0
-        for (let i = index + 1; i < blocks.length && blocks[i].type !== 'thead_close'; i++) {
-          if (blocks[i].type === 'th_open') columns++
-        }
-        body += '\\begin{tabular}{' + 'l'.repeat(columns) + '}\n'
-        break
+  const contents = splitContents(markdown)
+  const { tokens: blocks, notes } = parseNotes(md, contents.body)
+  const toc = contents.title && blocks.some(block => block.type === 'heading_open')
+  const placed = new Set<number>()
+  function render(items: typeof blocks, insideNote = false) {
+    let body = ''
+    let column = 0
+    let inHeading = false, inTable = false
+    let deferred = ''
+    for (const [index, token] of items.entries()) {
+      const kind = token.type.replace(/_(open|close)$/, '')
+      if (wrappers[kind]) {
+        body += (token.nesting === 1 ? '\\begin{' : '\\end{') + wrappers[kind] + '}\n'
+        continue
       }
-      case 'tr_open': column = 0; break
-      case 'td_open':
-      case 'th_open': if (column++) body += ' & '; break
-      case 'tr_close': body += ' \\\\\n'; break
-      case 'thead_close': body += '\\hline\n'; break
-      case 'table_close': body += '\\end{tabular}\n\n'; break
-      case 'inline':
-        for (const t of token.children ?? []) {
-          switch (t.type) {
-            case 'strong_open': body += '\\textbf{'; break
-            case 'em_open': body += '\\emph{'; break
-            case 'link_open': body += '\\href{' + escapeTex(t.attrGet('href') || '') + '}{'; break
-            case 'link_close':
-            case 'em_close':
-            case 'strong_close': body += '}'; break
-            case 'code_inline': body += '\\texttt{' + escapeTex(t.content) + '}'; break
-            case 'math_inline':
-            case 'math_inline_double': body += '$' + t.content + '$'; break
-            case 'hardbreak': body += '\\\\\n'; break
-            case 'softbreak': body += '\n'; break
-            case 'image': body += '\\href{' + escapeTex(t.attrGet('src') || '') + '}{' + escapeTex(t.content || 'Image') + '}'; break
-            default: body += escapeTex(t.content)
+      switch (token.type) {
+        case 'table_open': inTable = true; break
+        case 'heading_open': inHeading = true; body += '\\' + sections[Math.min(4, Number(token.tag.slice(1)) - 1)] + (toc || options?.numbered ? '{' : '*{'); break
+        case 'heading_close': inHeading = false; body += '}\n\n'; break
+        case 'paragraph_close': body += token.hidden ? '\n' : '\n\n'; break
+        case 'list_item_open': body += '\\item '; break
+        case 'hr': body += '\\hrule\n\n'; break
+        case 'fence':
+        case 'code_block':
+          if (insideNote) { body += '\\texttt{' + escapeTex(token.content.trimEnd()) + '}'; break }
+          if (token.content.includes('\\end{verbatim}')) throw new Error('VERBATIM_END')
+          body += '\\begin{verbatim}\n' + token.content + '\\end{verbatim}\n\n'
+          break
+        case 'math_block':
+        case 'math_block_eqno': body += '\\[\n' + token.content.trim() + '\n\\]\n\n'; break
+        case 'thead_open': {
+          let columns = 0
+          for (let i = index + 1; i < items.length && items[i].type !== 'thead_close'; i++) {
+            if (items[i].type === 'th_open') columns++
           }
+          body += '\\begin{tabular}{' + 'l'.repeat(columns) + '}\n'
+          break
         }
-        break
+        case 'tr_open': column = 0; break
+        case 'td_open':
+        case 'th_open': if (column++) body += ' & '; break
+        case 'tr_close': body += ' \\\\\n'; break
+        case 'thead_close': body += '\\hline\n'; break
+        case 'table_close': inTable = false; body += '\\end{tabular}\n\n'; break
+        case 'inline':
+          for (const t of token.children ?? []) {
+            switch (t.type) {
+              case 'footnote_ref': {
+                const note = notes.get(t.meta.label)
+                const mark = escapeTex('[' + t.meta.label + ']')
+                if (!note || insideNote) { body += mark; break }
+                const target = 'tcNote' + note.id
+                const link = '\\hyperlink{' + target + '}{\\textsuperscript{' + mark + '}}'
+                if (options?.notes !== 'page' || placed.has(note.id)) {
+                  body += link
+                  break
+                }
+                placed.add(note.id)
+                const prefix = '{\\renewcommand{\\thefootnote}{' + mark + '}'
+                const text = '{\\hypertarget{' + target + '}{}' + render(note.blocks, true).trim() + '}}'
+                // A section title is a moving argument and tabular traps footnote inserts.
+                if (inTable || inHeading) {
+                  body += link
+                  deferred += prefix + '\\footnotetext' + text
+                } else body += prefix + '\\footnote' + text
+                break
+              }
+              case 'strong_open': body += '\\textbf{'; break
+              case 'em_open': body += '\\emph{'; break
+              case 'link_open': body += '\\href{' + escapeTex(t.attrGet('href') || '') + '}{'; break
+              case 'link_close':
+              case 'em_close':
+              case 'strong_close': body += '}'; break
+              case 'code_inline': body += '\\texttt{' + escapeTex(t.content) + '}'; break
+              case 'math_inline':
+              case 'math_inline_double': body += '$' + t.content + '$'; break
+              case 'hardbreak': body += '\\\\\n'; break
+              case 'softbreak': body += '\n'; break
+              case 'image': body += '\\href{' + escapeTex(t.attrGet('src') || '') + '}{' + escapeTex(t.content || 'Image') + '}'; break
+              default: body += escapeTex(t.content)
+            }
+          }
+          break
+      }
+      if (deferred && !inTable && !inHeading) {
+        body = body.trimEnd() + deferred + '\n\n'
+        deferred = ''
+      }
+    }
+    return body
+  }
+  let body = render(blocks)
+  const end = [...notes].filter(([, note]) => !placed.has(note.id))
+  if (end.length) {
+    body += '\n\\section*{' + escapeTex(options?.referencesTitle || 'References') + '}\n'
+    for (const [label, note] of end) {
+      body += '\\noindent\\hypertarget{tcNote' + note.id + '}{[' + escapeTex(label) + ']} ' +
+        render(note.blocks, true).trim() + '\\par\n'
     }
   }
   return [
-    '\\documentclass{article}', '\\usepackage[T2A,T1]{fontenc}', '\\usepackage[utf8]{inputenc}',
+    '\\documentclass' + (options ? '[' + options.paper + ',' + options.size + ']' : '') + '{article}',
+    '\\usepackage[T2A,T1]{fontenc}', '\\usepackage[utf8]{inputenc}',
     '\\usepackage[english,russian]{babel}', '\\usepackage{amsmath,amssymb,hyperref}',
-    '\\begin{document}', body.trim(), '\\end{document}', '',
+    '\\begin{document}',
+    ...(toc || options?.numbered ? ['\\setcounter{secnumdepth}{' + (options?.numbered ? 5 : -1) + '}'] : []),
+    ...(toc ? ['\\setcounter{tocdepth}{5}', '\\renewcommand{\\contentsname}{' + contents.title + '}', '\\tableofcontents', '\\clearpage'] : []),
+    body.trim(), '\\end{document}', '',
   ].join('\n')
 }
 
