@@ -1,5 +1,7 @@
 import { Plugin, PluginKey } from 'prosemirror-state'
 import { headingToSlug } from './headingView'
+import { contentsEntries } from './documentTools'
+import { expandHeadingAncestors } from './foldingPlugin'
 
 function openUrl(url: string) {
   const electronApi = (window as any).api
@@ -53,15 +55,23 @@ export const interactivePlugin = new Plugin({
 
             // Внутренние ссылки на заголовки (#заголовок / #anchor)
             if (rawHref.startsWith('#')) {
-              const hash = decodeURIComponent(rawHref.slice(1)).trim().toLowerCase()
+              let hash: string
+              try {
+                hash = decodeURIComponent(rawHref.slice(1)).trim().toLowerCase()
+              } catch {
+                return true
+              }
               if (!hash) return true
 
               const container = view.dom.closest('.editor-content') || view.dom.parentElement || document
-              let targetEl: HTMLElement | null = null
+              // Markdown links copied from the contents use GitHub's duplicate suffixes.
+              const entry = contentsEntries(view.state.doc).find(item => item.anchor === hash)
+              if (entry) expandHeadingAncestors(view, entry.pos)
+              let targetEl = entry ? view.nodeDOM(entry.pos) as HTMLElement | null : null
 
               // 1. По id
               try {
-                targetEl = container.querySelector(`#${CSS.escape(hash)}`) as HTMLElement
+                targetEl ??= container.querySelector(`#${CSS.escape(hash)}`) as HTMLElement
               } catch {}
 
               // 2. По data-heading-slug

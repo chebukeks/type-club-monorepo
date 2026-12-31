@@ -1,3 +1,6 @@
+import { enabled } from './autoformat'
+import { closeHistory } from 'prosemirror-history'
+import { undoInputRule } from 'prosemirror-inputrules'
 /**
  * keymap.ts — Горячие клавиши для ProseMirror
  */
@@ -95,7 +98,8 @@ export const universalExitCommand: Command = (state, dispatch) => {
     const node = $head.node(d)
     const name = node.type.name
 
-    if (name === 'table' || name === 'code_block' || name === 'math_block' || name === 'blockquote') {
+    if (name === 'table' || name === 'code_block' || name === 'math_block' || name === 'blockquote' ||
+        name === 'callout' || name === 'definition_list' || name === 'footnote') {
       if (dispatch) {
         const endPos = $head.after(d)
         const tr = state.tr
@@ -147,6 +151,7 @@ const exitBlockByEsc: Command = universalExitCommand
 
 // Команда: автосоздание таблицы при вводе |col1|col2| и нажатии Enter
 const createTableOnEnter: Command = (state, dispatch) => {
+  if (!enabled('styles')) return false
   const { $head } = state.selection
   if ($head.parent.type.name !== 'paragraph') return false
   
@@ -183,7 +188,7 @@ const createTableOnEnter: Command = (state, dispatch) => {
     const targetPos = $head.before() + 1 + table.firstChild!.nodeSize + 1
     tr.setSelection(TextSelection.near(tr.doc.resolve(targetPos)))
     
-    dispatch(tr)
+    dispatch(closeHistory(tr))
   }
   return true
 }
@@ -230,6 +235,7 @@ const tableBackspaceCommand: Command = (state, dispatch) => {
 
 // Команда: автосоздание математического блока по $$ + Enter
 const createMathBlockOnEnter: Command = (state, dispatch) => {
+  if (!enabled('math')) return false
   const { $head } = state.selection
   if ($head.parent.type.name !== 'paragraph') return false
   
@@ -239,7 +245,7 @@ const createMathBlockOnEnter: Command = (state, dispatch) => {
       const end = $head.after()
       const tr = state.tr.replaceWith(start, end, schema.nodes.math_block.create())
       tr.setSelection(TextSelection.near(tr.doc.resolve(start + 1)))
-      dispatch(tr)
+      dispatch(closeHistory(tr))
     }
     return true
   }
@@ -248,6 +254,7 @@ const createMathBlockOnEnter: Command = (state, dispatch) => {
 
 // Команда: автосоздание блока кода по ``` + Enter
 const createCodeBlockOnEnter: Command = (state, dispatch) => {
+  if (!enabled('styles')) return false
   const { $head } = state.selection
   if ($head.parent.type.name !== 'paragraph') return false
   
@@ -260,7 +267,7 @@ const createCodeBlockOnEnter: Command = (state, dispatch) => {
       const params = match[1]
       const tr = state.tr.replaceWith(start, end, schema.nodes.code_block.create({ params }))
       tr.setSelection(TextSelection.near(tr.doc.resolve(start + 1)))
-      dispatch(tr)
+      dispatch(closeHistory(tr))
     }
     return true
   }
@@ -644,6 +651,8 @@ const editKeys = {
 }
 
 export const editorShortcutCommands = {
+  sub: toggleMark(schema.marks.sub),
+  sup: toggleMark(schema.marks.sup),
   bold: toggleMark(schema.marks.strong),
   italic: toggleMark(schema.marks.em),
   inlineCode: toggleMark(schema.marks.code),
@@ -656,7 +665,7 @@ export const editorShortcutCommands = {
   heading4: setHeadingLevel(4),
   heading5: setHeadingLevel(5),
   heading6: setHeadingLevel(6),
-  undo: chainCommands(pmUndo, yUndo),
+  undo: chainCommands(undoInputRule, pmUndo, yUndo),
   redo: chainCommands(pmRedo, yRedo),
   redoAlternate: chainCommands(pmRedo, yRedo),
 
@@ -673,6 +682,8 @@ export const editorShortcutCommands = {
 
 const customKeymap = keymap({
   ...editKeys,
+  'Mod-Shift-,': editorShortcutCommands.sub,
+  'Mod-Shift-/': editorShortcutCommands.sup,
   'Mod-b': editorShortcutCommands.bold,
   'Mod-i': editorShortcutCommands.italic,
   'Mod-e': editorShortcutCommands.inlineCode,
@@ -808,7 +819,7 @@ export function getKeymapPlugins(useDefaultCommands = true): Plugin[] {
   return [useDefaultCommands ? customKeymap : editKeymap, bracketKeymap, baseKeys, codeInput]
 }
 
-export const undoCommand: Command = chainCommands(pmUndo, yUndo)
+export const undoCommand: Command = chainCommands(undoInputRule, pmUndo, yUndo)
 export const redoCommand: Command = chainCommands(pmRedo, yRedo)
 export const indentListCommand: Command = sinkListItem(schema.nodes.list_item)
 export const outdentListCommand: Command = liftListItem(schema.nodes.list_item)
@@ -854,6 +865,9 @@ export function isInExitableBlock(state: EditorState): boolean {
       name === 'math_block' ||
       name === 'math_inline' ||
       name === 'blockquote' ||
+      name === 'definition_list' ||
+      name === 'footnote' ||
+      name === 'callout' ||
       name === 'list_item'
     ) {
       return true

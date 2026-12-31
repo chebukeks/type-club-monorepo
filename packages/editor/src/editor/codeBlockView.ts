@@ -3,7 +3,8 @@ import { EditorView, NodeView } from 'prosemirror-view'
 import { suggestionPluginKey } from './suggestionPlugin'
 
 import { ImageLightbox } from './ImageLightbox'
-import { getTranslation, type Locale, type TranslationKey } from '../i18n'
+import { getTranslation, type Locale } from '../i18n'
+import { openBlockMenu, type BlockAction } from './blockMenu'
 import { serializeMarkdown } from './markdownConfig'
 
 function getLocale(): Locale {
@@ -228,35 +229,7 @@ export class CodeBlockView implements NodeView {
   }
 
   private openHeaderMenu(event: MouseEvent) {
-    event.preventDefault()
-    event.stopPropagation()
     this.closeHeaderMenu?.()
-    const menu = document.createElement('div')
-    menu.className = 'code-block-menu'
-    menu.setAttribute('role', 'menu')
-    const close = () => {
-      menu.remove()
-      document.removeEventListener('pointerdown', dismiss, true)
-      document.removeEventListener('keydown', onKeyDown, true)
-      window.removeEventListener('blur', close)
-      this.closeHeaderMenu = undefined
-    }
-    const dismiss = (e: PointerEvent) => {
-      if (!menu.contains(e.target as Node)) close()
-    }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (!['Escape', 'ArrowUp', 'ArrowDown'].includes(e.key)) return
-      e.preventDefault()
-      e.stopPropagation()
-      if (e.key === 'Escape') {
-        close()
-        if (!this.view.isDestroyed) this.view.focus()
-        return
-      }
-      const items = Array.from(menu.querySelectorAll('button'))
-      const index = items.indexOf(document.activeElement as HTMLButtonElement)
-      items[(index + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus()
-    }
     const remove = () => {
       if (this.view.isDestroyed || !this.isSeamlessEditable()) return
       const pos = this.getPos()
@@ -268,40 +241,27 @@ export class CodeBlockView implements NodeView {
       const text = serializeMarkdown(this.node.type.schema.topNodeType.createChecked(null, this.node))
       return navigator.clipboard.writeText(text)
     }
-    const addAction = (key: TranslationKey, action: () => void, destructive = false) => {
-      const button = document.createElement('button')
-      button.type = 'button'
-      button.setAttribute('role', 'menuitem')
-      button.classList.toggle('destructive', destructive)
-      button.textContent = getTranslation(getLocale(), key)
-      button.addEventListener('pointerdown', e => e.preventDefault())
-      button.addEventListener('click', () => {
-        close()
-        action()
-      })
-      menu.appendChild(button)
-    }
-    addAction('editor.code.copyBlock', () => {
-      void writeBlock().catch(console.error)
-      this.view.focus()
-    })
+    const actions: BlockAction[] = [{
+      key: 'editor.code.copyBlock',
+      run: () => {
+        void writeBlock().catch(console.error)
+        this.view.focus()
+      },
+    }]
     if (this.isSeamlessEditable()) {
-      addAction('editor.code.cutBlock', () => {
-        const copiedNode = this.node
-        void writeBlock().then(() => {
-          if (this.node === copiedNode) remove()
-        }).catch(console.error)
-      })
-      addAction('editor.code.deleteBlock', remove, true)
+      actions.push({
+        key: 'editor.code.cutBlock',
+        run: () => {
+          const copiedNode = this.node
+          void writeBlock().then(() => {
+            if (this.node === copiedNode) remove()
+          }).catch(console.error)
+        },
+      }, { key: 'editor.code.deleteBlock', run: remove, destructive: true })
     }
-    document.body.appendChild(menu)
-    menu.style.left = `${Math.max(4, Math.min(event.clientX, window.innerWidth - menu.offsetWidth - 4))}px`
-    menu.style.top = `${Math.max(4, Math.min(event.clientY, window.innerHeight - menu.offsetHeight - 4))}px`
-    menu.querySelector('button')?.focus()
-    document.addEventListener('pointerdown', dismiss, true)
-    document.addEventListener('keydown', onKeyDown, true)
-    window.addEventListener('blur', close)
-    this.closeHeaderMenu = close
+    this.closeHeaderMenu = openBlockMenu(event, actions, () => {
+      if (!this.view.isDestroyed) this.view.focus()
+    })
   }
 
   private updateLangBadgeState() {
@@ -336,6 +296,8 @@ export class CodeBlockView implements NodeView {
   }
 
   private setupMermaidUI() {
+    this.dom.classList.add('is-mermaid')
+    this.dom.classList.toggle('mermaid-preview', this.isPreview())
     let dark = this.isDarkTheme()
     this.themeObserver = new MutationObserver(() => {
       const next = this.isDarkTheme()
@@ -491,7 +453,7 @@ export class CodeBlockView implements NodeView {
   }
 
   update(node: PMNode): boolean {
-    if (node.type !== this.node.type) return false
+    if (node.type !== this.node.type || node.attrs.rawHtml) return false
     const oldParams = this.node.attrs.params
     const oldText = this.node.textContent
     this.node = node
@@ -537,6 +499,7 @@ export class CodeBlockView implements NodeView {
   }
 
   private stopMermaid() {
+    this.dom.classList.remove('is-mermaid', 'mermaid-preview')
     this.themeObserver?.disconnect()
     this.themeObserver = undefined
     this.renderCounter++

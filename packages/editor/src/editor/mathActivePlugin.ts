@@ -1,4 +1,5 @@
-import { Plugin, PluginKey, NodeSelection, TextSelection } from 'prosemirror-state'
+import { changedRange, type BlockRange } from './changedRange'
+import { Plugin, PluginKey, NodeSelection, TextSelection, type EditorState } from 'prosemirror-state'
 import { Decoration, DecorationSet } from 'prosemirror-view'
 import type { EditorView } from 'prosemirror-view'
 import katex from 'katex'
@@ -9,14 +10,20 @@ const mathActiveKey = new PluginKey('mathActive')
 /**
  * Плагин добавляет `is-active` / `is-inactive` и рендерит виджеты KaTeX для math_inline.
  */
-export const mathActivePlugin = new Plugin({
+export const mathActivePlugin = new Plugin<DecorationSet>({
   key: mathActiveKey,
   state: {
     init(_, state) {
       return buildDecorations(state)
     },
     apply(tr, oldDecos, oldState, newState) {
-      if (!tr.selectionSet && !tr.docChanged && oldState.doc === newState.doc && !tr.getMeta('forceUpdate')) return oldDecos
+      if (tr.getMeta('forceUpdate')) return buildDecorations(newState)
+      const before = activeFormula(oldState)
+      const after = activeFormula(newState)
+      if (!tr.docChanged && before === after) return oldDecos
+      if (before < 0 && after < 0) {
+        return buildDecorations(newState, changedRange(tr), oldDecos.map(tr.mapping, tr.doc))
+      }
       return buildDecorations(newState)
     }
   },
@@ -61,9 +68,8 @@ function placeCaret(view: EditorView, pos: number): true {
   return true
 }
 
-function buildDecorations(state: any): DecorationSet {
+function activeFormula(state: EditorState) {
   const isSuggestion = suggestionPluginKey.getState(state)?.active
-  const decos: Decoration[] = []
   const { selection } = state
 
   let activePos = -1
@@ -83,7 +89,14 @@ function buildDecorations(state: any): DecorationSet {
     }
   }
 
-  state.doc.descendants((node: any, pos: number) => {
+  return activePos
+}
+
+function buildDecorations(state: EditorState, range?: BlockRange, previous = DecorationSet.empty): DecorationSet {
+  const activePos = activeFormula(state)
+  const decos: Decoration[] = []
+  const { from, to } = range ?? { from: 0, to: state.doc.content.size }
+  state.doc.nodesBetween(from, to, (node, pos) => {
     if (node.type.name === 'math_inline') {
       const isActive = pos === activePos
       
@@ -125,5 +138,6 @@ function buildDecorations(state: any): DecorationSet {
     }
   })
 
-  return DecorationSet.create(state.doc, decos)
+  if (!range) return DecorationSet.create(state.doc, decos)
+  return previous.remove(previous.find(from, to)).add(state.doc, decos)
 }

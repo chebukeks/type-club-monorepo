@@ -348,6 +348,18 @@ describe('Keyboard clipboard input', () => {
   const plugin = pastePlugin()
   const handle = plugin.props.handleDOMEvents!.beforeinput!.bind(plugin)
 
+  it('pastes a heading fragment as a link and preserves selected link text', () => {
+    const anchor = '#глава-1'
+    for (const label of ['', 'text']) {
+      const view = editor(label)
+      if (label) view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, 5)))
+      assert.equal(handle(view, beforeInput('insertFromPaste', anchor) as InputEvent), true)
+      assert.equal(view.state.doc.textContent, label || anchor)
+      assert.equal(view.state.doc.firstChild!.firstChild!.marks[0].attrs.href, anchor)
+    }
+    assert.equal(handle(editor(''), beforeInput('insertText', '# Heading') as InputEvent), false)
+  })
+
   it('linkifies an entire URL committed as text and embeds video on an empty line', () => {
     const view = editor('')
     const event = beforeInput('insertText', url)

@@ -1,3 +1,4 @@
+import { enabled } from './autoformat'
 /**
  * pastePlugin.ts — Умная вставка из буфера обмена
  *
@@ -18,6 +19,7 @@ import { Slice, Fragment } from 'prosemirror-model'
 import type { Node as PMNode, ResolvedPos } from 'prosemirror-model'
 import type { EditorView } from 'prosemirror-view'
 import { parseMarkdown } from './markdownConfig'
+import { htmlStart } from './htmlBlocks'
 import { isVideoUrl } from './videoUtils'
 import { htmlToMarkdown, isMeaningfulHtml } from './htmlToMarkdown'
 import { PASTE_IMAGE_FILES_EVENT, type PasteImageFilesDetail } from './imageInsert'
@@ -33,10 +35,11 @@ export const BLOCK_PASTE_NODES = new Set([
   'horizontal_rule',
 ])
 
-/** Проверка, является ли строка валидным HTTP(S) URL */
+/** HTTP(S) URLs and standalone heading fragments share the same paste behavior. */
 function isUrl(text: string): boolean {
   if (!text) return false
   const trimmed = text.trim()
+  if (/^#(?:[\p{L}\p{M}\p{N}_-]|%[a-f\d]{2})+$/iu.test(trimmed)) return true
   if (!/^https?:\/\/\S+$/i.test(trimmed)) return false
   try {
     const url = new URL(trimmed)
@@ -120,7 +123,7 @@ function normalizePastedMath(text: string): string {
   return text.replace(
     /(\x60+|~{3,})[\s\S]*?\1|(?<!\\)\\\[([\s\S]+?)\\\]|(?<!\\)\\\(([^\r\n]+?)\\\)/g,
     (match, code, display, inline) => {
-      if (code || !(display ?? inline).trim()) return match
+      if (code || /^\^[^\s\[\]]+$/.test(display || '') || !(display ?? inline).trim()) return match
       if (display) return '\n\n$$\n' + display.trim() + '\n$$\n\n'
       return '$' + inline.trim() + '$'
     },
@@ -130,6 +133,8 @@ function normalizePastedMath(text: string): string {
 /** Проверка: содержит ли текст явные маркеры Markdown-синтаксиса */
 export function hasMarkdownSyntax(text: string): boolean {
   if (!text) return false
+
+  if (/\[\^[^\s\[\]]+\]|:[\w+-]+:|\^[^\s^]+\^|~[^\s~]+~|^: +\S|^(?:\d+\.|[-+*]) +\S/m.test(text)) return true
 
   // Fenced code blocks: ```lang ... ``` или ```
   if (/```[\s\S]*?```/.test(text) || /^```[a-zA-Z0-9_-]*\s*$/m.test(text)) return true
@@ -268,7 +273,12 @@ function pasteContent(view: EditorView, plainText: string, htmlText: string, sli
   if (isUrl(trimmedText)) return pasteUrl(view, trimmedText)
 
   const normalized = normalizePastedMath(plainText)
-  let markdownToParse = normalized !== plainText ? normalized : ''
+  let markdownToParse = htmlStart.test(trimmedText) ? plainText : normalized !== plainText ? normalized : ''
+  // A rich clipboard can contain a plain list as well as a formatted HTML tree.
+  // Prefer it for formatting, except when the HTML merely wraps raw Markdown.
+  if (!markdownToParse && hasMarkdownSyntax(plainText) && !/<(?:table|pre|ul|ol|dl|blockquote|sup|sub)\b|class=["'][^"']*katex/i.test(htmlText)) {
+    markdownToParse = plainText
+  }
 
   if (!markdownToParse && htmlText && isMeaningfulHtml(htmlText)) {
     const converted = htmlToMarkdown(htmlText)
@@ -342,6 +352,7 @@ function pasteContent(view: EditorView, plainText: string, htmlText: string, sli
 }
 
 export function pastePlugin(): Plugin {
+  let plainPaste = false
   return new Plugin({
     key: pastePluginKey,
     props: {
@@ -352,7 +363,14 @@ export function pastePlugin(): Plugin {
         return slice
       },
       handleDOMEvents: {
+        keydown(_view, event) {
+          plainPaste = (event.ctrlKey || event.metaKey) && event.shiftKey && event.code === 'KeyV'
+          return false
+        },
+        keyup() { plainPaste = false; return false },
+        blur() { plainPaste = false; return false },
         beforeinput(view, event) {
+          if (plainPaste || !enabled('paste')) return false
           if (!view.editable || !event.cancelable || event.isComposing) return false
           const type = event.inputType
           const explicitPaste = type === 'insertFromPaste'
@@ -370,7 +388,7 @@ export function pastePlugin(): Plugin {
       },
       handleTextInput(view, from, to, text) {
         const url = text.trim()
-        if (!view.editable || view.composing || !isUrl(url)) return false
+        if (!enabled('paste') || !view.editable || view.composing || !isUrl(url)) return false
         const { doc } = view.state
         const $from = doc.resolve(from)
         if (isRawPasteContext($from)) return false
@@ -410,6 +428,18 @@ export function pastePlugin(): Plugin {
           return true
         }
 
+        if (plainText && (plainPaste || !enabled('paste'))) {
+          plainPaste = false
+          if (isRawPasteContext(view.state.selection.$from)) {
+            view.dispatch(view.state.tr.insertText(plainText).scrollIntoView())
+          } else {
+            const { schema, tr } = view.state
+            const lines = plainText.split(/\r?\n/).map(line =>
+              schema.nodes.paragraph.create(null, line ? schema.text(line) : null))
+            view.dispatch(tr.replaceSelection(Slice.maxOpen(Fragment.from(lines))).scrollIntoView())
+          }
+          return true
+        }
         return pasteContent(view, plainText, htmlText, slice)
       },
     },

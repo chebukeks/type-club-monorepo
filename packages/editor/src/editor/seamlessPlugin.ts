@@ -141,6 +141,8 @@ function getMarkSyntax(mark: import('prosemirror-model').Mark): { open: string, 
     case 'em': return { open: '*', close: '*' }
     case 'code': return { open: '`', close: '`' }
     case 's': return { open: '~~', close: '~~' }
+    case 'sup': return { open: '^', close: '^' }
+    case 'sub': return { open: '~', close: '~' }
     case 'highlight': return { open: '==', close: '==' }
     case 'spoiler': return { open: '||', close: '||' }
     case 'link': {

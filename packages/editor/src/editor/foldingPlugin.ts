@@ -1,7 +1,21 @@
 import { Plugin, PluginKey } from 'prosemirror-state'
-import { Decoration, DecorationSet } from 'prosemirror-view'
+import { Decoration, DecorationSet, type EditorView } from 'prosemirror-view'
 
 export const foldingPluginKey = new PluginKey('folding')
+
+export function expandHeadingAncestors(view: EditorView, pos: number) {
+  const folded = foldingPluginKey.getState(view.state) as Set<number> | undefined
+  if (!folded?.size) return
+  const ancestors: number[] = []
+  view.state.doc.forEach((node, offset) => {
+    if (offset > pos || node.type.name !== 'heading') return
+    ancestors.length = node.attrs.level
+    ancestors[node.attrs.level - 1] = offset
+  })
+  ancestors.forEach(offset => {
+    if (offset < pos && folded.has(offset)) view.dispatch(view.state.tr.setMeta('toggleFold', offset))
+  })
+}
 
 export const foldingPlugin = new Plugin({
   key: foldingPluginKey,

@@ -1,3 +1,5 @@
+import { enabled, observeOptions } from './autoformat'
+import { callouts, emojis } from './extendedMarkdown'
 /**
  * inputRules.ts — Правила автоматического форматирования при вводе
  *
@@ -109,11 +111,13 @@ function markInputRule(
   return new InputRule(regexp, (state, match, start, end) => {
     const textContent = match[1]
 
-    if (!textContent) return null
+    if (!textContent || textContent.includes('\ufffc')) return null
+    if (state.doc.resolve(start).parent.type === schema.nodes.math_inline) return null
+    if (state.doc.rangeHasMark(start, end, schema.marks.code)) return null
 
     const tr = state.tr
     const mark = markType.create()
-    const textNode = state.schema.text(textContent, [mark])
+    const textNode = state.schema.text(textContent, mark.addToSet(state.doc.resolve(start).marks()))
 
     // Заменяем весь match (включая синтаксис) на текст с маркой
     tr.replaceWith(start, end, textNode)
@@ -190,63 +194,81 @@ function mathBlockRule(): InputRule {
 // Экспорт
 // ============================================================
 
+function activeRules() {
+  const rules: InputRule[] = []
+  if (enabled('lists')) rules.push(
+    headingRule(schema.nodes.heading, 6), blockQuoteRule(schema.nodes.blockquote),
+    bulletListRule(schema.nodes.bullet_list), orderedListRule(schema.nodes.ordered_list), taskListRule(),
+    new InputRule(/^: $/, (state, _match, start) => {
+      const cursor = state.doc.resolve(start)
+      if (cursor.depth !== 1 || cursor.parent.type !== schema.nodes.paragraph || cursor.parent.content.size !== 1) return null
+      const previous = state.doc.resolve(cursor.before()).nodeBefore
+      if (!previous || previous.type !== schema.nodes.paragraph || !previous.content.size) return null
+      const list = schema.nodes.definition_list.create(null, [
+        schema.nodes.term.create(null, previous.content), schema.nodes.definition.createAndFill()!,
+      ])
+      const from = cursor.before() - previous.nodeSize
+      const tr = state.tr.replaceWith(from, cursor.after(), list)
+      return tr.setSelection(TextSelection.create(tr.doc, from + list.nodeSize - 3))
+    }),
+  )
+  if (enabled('styles')) rules.push(
+    hrRule(schema.nodes.horizontal_rule), codeBlockRule(schema.nodes.code_block),
+    markInputRule(/(?<!\\)\*\*([^*]+)\*\*$/, schema.marks.strong),
+    markInputRule(/(?<![\\*])\*([^*]+)\*$/, schema.marks.em),
+    markInputRule(/(?<!\\)\x60([^\x60]+)\x60$/, schema.marks.code),
+    markInputRule(/(?<!\\)~~([^~]+)~~$/, schema.marks.s),
+    markInputRule(/(?<!\\)==([^=]+)==$/, schema.marks.highlight),
+    markInputRule(/(?<!\\)\|\|([^|]+)\|\|$/, schema.marks.spoiler),
+    imageRule(), linkRule(),
+  )
+  if (enabled('math')) rules.push(mathBlockRule(), singleMathInlineRule())
+  if (enabled('scripts')) rules.push(
+    markInputRule(/(?<![\\^\[])\^([^\s^\ufffc]+)\^$/, schema.marks.sup),
+    markInputRule(/(?<![\\~])~([^\s~\ufffc]+)~$/, schema.marks.sub),
+  )
+  if (enabled('emoji')) rules.push(new InputRule(/(?<!\\):([\w+-]+):$/, (state, match, start, end) => {
+    const value = emojis[match[1]]
+    if (!value || state.selection.$from.parent.type === schema.nodes.math_inline) return null
+    return state.tr.insertText(value, start, end)
+  }))
+  if (enabled('notes')) rules.push(
+    // After typing a reference at the start of a line, ": " turns it into a definition.
+    new InputRule(/^\ufffc: $/, (state, _match, start, end) => {
+      const cursor = state.doc.resolve(start)
+      const ref = cursor.parent.firstChild
+      if (cursor.depth !== 1 || ref?.type !== schema.nodes.footnote_ref || cursor.parent.type !== schema.nodes.paragraph) return null
+      const paragraph = schema.nodes.paragraph.create(null, cursor.parent.content.cut(end - start))
+      const note = schema.nodes.footnote.create({ label: ref.attrs.label }, paragraph)
+      const tr = state.tr.replaceWith(cursor.before(), cursor.after(), note)
+      return tr.setSelection(TextSelection.create(tr.doc, cursor.before() + 2))
+    }),
+    new InputRule(/(?<!\\)\[\^([^\s\[\]]+)\]$/, (state, match, start, end) => {
+      if (state.selection.$from.parent.type === schema.nodes.math_inline) return null
+      return state.tr.replaceWith(start, end, schema.nodes.footnote_ref.create({ label: match[1] }))
+    }),
+  )
+  if (enabled('callouts')) rules.push(new InputRule(/^(> )?\[!([a-z]+)\]([+-]?) $/i, (state, match, start, end) => {
+    const cursor = state.doc.resolve(start)
+    const kind = match[2].toUpperCase()
+    if (!Object.prototype.hasOwnProperty.call(callouts, kind) || cursor.parent.type !== schema.nodes.paragraph) return null
+    const attrs = { kind, fold: match[3] }
+    if (!match[1]) {
+      if (cursor.depth < 2 || cursor.node(-1).type !== schema.nodes.blockquote || cursor.index(-1)) return null
+      return state.tr.delete(start, end).setNodeMarkup(cursor.before(-1), schema.nodes.callout, attrs)
+    }
+    const tr = state.tr.delete(start, end)
+    const range = tr.doc.resolve(start).blockRange()
+    return range ? tr.wrap(range, [{ type: schema.nodes.callout, attrs }]) : null
+  }))
+  return rules
+}
+
 export function getInputRulesPlugin(): Plugin {
-  return inputRules({
-    rules: [
-      // Блочные
-      mathBlockRule(),
-      headingRule(schema.nodes.heading, 6),
-      hrRule(schema.nodes.horizontal_rule),
-      codeBlockRule(schema.nodes.code_block),
-      blockQuoteRule(schema.nodes.blockquote),
-      bulletListRule(schema.nodes.bullet_list),
-      orderedListRule(schema.nodes.ordered_list),
-
-      // Чекбоксы в списках (вводим [ ] или [x] внутри списка)
-      taskListRule(),
-
-      // Инлайн: **text** → bold
-      markInputRule(
-        /\*\*([^*]+)\*\*$/,
-        schema.marks.strong
-      ),
-
-      // Инлайн: *text* → italic (не ловить **)
-      markInputRule(
-        /(?<!\*)\*([^*]+)\*$/,
-        schema.marks.em
-      ),
-
-      // Инлайн: `text` → code
-      markInputRule(
-        /`([^`]+)`$/,
-        schema.marks.code
-      ),
-
-      // Инлайн: ~~text~~ → strikethrough
-      markInputRule(
-        /~~([^~]+)~~$/,
-        schema.marks.s
-      ),
-
-      // Инлайн: ==text== → highlight
-      markInputRule(
-        /==([^=]+)==$/,
-        schema.marks.highlight
-      ),
-
-      // Инлайн: ||text|| → spoiler
-      markInputRule(
-        /\|\|([^|]+)\|\|$/,
-        schema.marks.spoiler
-      ),
-
-      // Формулы
-      singleMathInlineRule(),
-
-      // Ссылки и картинки
-      imageRule(),
-      linkRule(),
-    ],
+  const rules = activeRules()
+  const plugin = inputRules({ rules })
+  plugin.spec.view = () => ({
+    destroy: observeOptions(() => rules.splice(0, rules.length, ...activeRules())),
   })
+  return plugin
 }

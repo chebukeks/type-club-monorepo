@@ -1,3 +1,6 @@
+import { extendedBlock } from './editor/extendedBlock'
+import { htmlBlockView, htmlSourcePlugin } from './editor/htmlBlockView'
+import { markdownMenu } from './editor/markdownMenu'
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import "katex/dist/katex.min.css";
 import katex from "katex";
@@ -107,9 +110,11 @@ export function EditorCore({
   textZoom = 100,
   documentZoom = 100,
   readOnly = false,
+  articleUrl,
   nativeTextAssistance = false,
   onEditorView,
   useDefaultCommandShortcuts = true,
+  menuShortcut,
   onRawTextarea,
   rawSearchMatch,
   interactiveTasks,
@@ -134,6 +139,8 @@ export function EditorCore({
   const scrollContainerRef = useRef<HTMLElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const menuShortcutRef = useRef(menuShortcut)
+  menuShortcutRef.current = menuShortcut
   const rawHighlightRef = useRef<HTMLDivElement | null>(null);
   const setRawTextarea = useCallback((el: HTMLTextAreaElement | null) => {
     textareaRef.current = el;
@@ -356,7 +363,7 @@ export function EditorCore({
     });
 
     const plugins: Plugin[] = isPreview
-      ? [...historyPlugins, dropCursor(), gapCursor(), syncPlugin, foldingPlugin, interactivePlugin, syntaxHighlightPlugin, typographyPlugin(), focusModePlugin(() => focusModeRef.current || 'none'), tocPlugin((toc, sug) => onTocUpdateRef.current?.(toc, sug)), customColumnResizing({}), selectionTrackingPlugin,
+      ? [...historyPlugins, dropCursor(), gapCursor(), syncPlugin, foldingPlugin, interactivePlugin, syntaxHighlightPlugin, typographyPlugin(), focusModePlugin(() => focusModeRef.current || 'none'), tocPlugin((toc, sug) => onTocUpdateRef.current?.(toc, sug), articleUrl), customColumnResizing({}), selectionTrackingPlugin,
           ...(interactiveTasks || sharedTasks ? [taskProgressPlugin(taskProgressKey, onSaveTask, sharedTasks, !interactiveTasks)] : []),
           ...collabPlugins, ...(extraPlugins || [])]
       : [
@@ -381,12 +388,15 @@ export function EditorCore({
           typographyPlugin(),
           tableEditPlugin(),
           focusModePlugin(() => focusModeRef.current || 'none'),
-          tocPlugin((toc, sug) => onTocUpdateRef.current?.(toc, sug)),
+          tocPlugin((toc, sug) => onTocUpdateRef.current?.(toc, sug), articleUrl),
           createMobileTypewriterPlugin(),
           ...collabPlugins,
           ...(extraPlugins || []),
         ];
 
+    const canEditBlocks = !isPreview && !isSuggestionActive
+    if (canEditBlocks) plugins.unshift(htmlSourcePlugin)
+    plugins.unshift(markdownMenu(canEditBlocks, useDefaultCommandShortcuts ? undefined : (id, event) => menuShortcutRef.current?.(id, event)))
     const editorState = EditorState.create({ doc, plugins });
 
     const view = new EditorView(editorRef.current, {
@@ -398,9 +408,13 @@ export function EditorCore({
         autocapitalize: 'off',
       },
       nodeViews: {
+        callout: (node, view, getPos) => extendedBlock(node, view, getPos, canEditBlocks),
+        footnote: (node, view, getPos) => extendedBlock(node, view, getPos, canEditBlocks),
         table: (node) => new TableView(node, 100),
-        heading: (node, view, getPos) => new HeadingView(node, view, getPos),
-        code_block: (node, view, getPos) => new CodeBlockView(node, view, getPos),
+        heading: (node, view, getPos) => new HeadingView(node, view, getPos, articleUrl),
+        code_block: (node, view, getPos) => node.attrs.rawHtml
+          ? htmlBlockView(node, view, getPos, canEditBlocks, resolveImageSrc)
+          : new CodeBlockView(node, view, getPos),
         math_block: (node, view, getPos) => new MathBlockView(node, view, getPos),
         image: (node, view, getPos) => new ImageView(node, view, getPos, resolveImageSrc),
         suggestion_note: (node, view, getPos) => new SuggestionNoteView(node, view, getPos, userId, userNickname, userRole === "author"),
@@ -428,7 +442,7 @@ export function EditorCore({
       view.destroy();
       viewRef.current = null;
     };
-  }, [editorMode, readOnly, nativeTextAssistance, collaboration, userRole, userId, userNickname, suggestionModeActive, resolveImageSrc, interactiveTasks, sharedTasks, taskProgressKey, onSaveTask, useDefaultCommandShortcuts]);
+  }, [editorMode, readOnly, articleUrl, nativeTextAssistance, collaboration, userRole, userId, userNickname, suggestionModeActive, resolveImageSrc, interactiveTasks, sharedTasks, taskProgressKey, onSaveTask, useDefaultCommandShortcuts]);
 
   useEffect(() => {
     const handleFlushSync = () => {
@@ -510,6 +524,8 @@ export function EditorCore({
   if (editorMode === "raw") {
     const rawText = collaboration ? (rawBufferRef.current ?? content) : content;
     const rawTextStyle: React.CSSProperties = {
+      boxSizing: "border-box",
+      padding: "16px clamp(14px, 3vw, 24px)",
       fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, monospace",
       fontSize: `${14 * (textZoom / 100)}px`,
       lineHeight: "1.6",
@@ -524,7 +540,7 @@ export function EditorCore({
             <div
               ref={rawHighlightRef}
               aria-hidden="true"
-              className="absolute inset-0 p-6 overflow-hidden pointer-events-none text-transparent"
+              className="absolute inset-0 overflow-hidden pointer-events-none text-transparent"
               style={rawTextStyle}
             >
               {rawText.slice(0, rawSearchMatch.from)}
@@ -552,7 +568,7 @@ export function EditorCore({
             spellCheck={false}
             autoCorrect="off"
             autoCapitalize="off"
-            className="relative w-full flex-1 resize-none outline-none bg-transparent text-[var(--editor-text)] p-6"
+            className="relative w-full flex-1 resize-none outline-none bg-transparent text-[var(--editor-text)]"
             style={rawTextStyle}
             value={rawText}
             onChange={(e) => {

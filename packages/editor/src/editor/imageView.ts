@@ -12,6 +12,8 @@ import { Node as PMNode } from 'prosemirror-model'
 import { EditorView, NodeView } from 'prosemirror-view'
 
 import { ImageLightbox } from './ImageLightbox'
+import { actionButton } from './actionButton'
+import { getTranslation } from '../i18n'
 import { parseVideoEmbed, isVideoUrl, parseYouTubeUrl } from './videoUtils'
 export { parseYouTubeUrl, parseVideoEmbed, isVideoUrl }
 
@@ -190,11 +192,7 @@ export class ImageView implements NodeView {
         this.mediaContainer.addEventListener('contextmenu', handleContextMenu)
 
         // Кнопка `···` для действий с картинкой (стиль сайта, защита от выделения)
-        const actionBtn = document.createElement('button')
-        actionBtn.className = 'image-action-btn'
-        actionBtn.type = 'button'
-        actionBtn.setAttribute('aria-label', 'Image actions')
-        actionBtn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>'
+        const actionBtn = actionButton(getTranslation(document.documentElement.lang.startsWith('ru') ? 'ru' : 'en', 'toolbar.imageActions'))
 
         const onActionTrigger = (e: Event) => {
           e.preventDefault()
@@ -208,10 +206,6 @@ export class ImageView implements NodeView {
 
         actionBtn.addEventListener('click', onActionTrigger)
         actionBtn.addEventListener('touchstart', onActionTrigger, { passive: false })
-        actionBtn.addEventListener('pointerdown', (e) => {
-          e.preventDefault()
-          e.stopPropagation()
-        })
         actionBtn.addEventListener('mousedown', (e) => {
           e.preventDefault()
           e.stopPropagation()

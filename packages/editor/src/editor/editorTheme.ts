@@ -1,3 +1,4 @@
+import { markdownStyles } from './markdownStyles'
 /**
  * editorTheme.ts — CSS-стили для ProseMirror-редактора.
  * Все цвета через CSS-переменные для поддержки тем.
@@ -5,6 +6,7 @@
 
 export function getEditorStyles(): string {
   return `
+${markdownStyles}
 /* ==========================================
    Базовые стили ProseMirror
    ========================================== */
@@ -534,9 +536,9 @@ html[data-lang="ru"] figure[data-sug-delete]::after {
 /* Сворачивание заголовков */
 .editor-heading {
   position: relative;
+  padding-inline-end: 30px;
 }
-
-.heading-fold-btn {
+.heading-fold-btn, .heading-anchor-btn {
   position: absolute;
   left: -24px;
   top: 50%;
@@ -556,11 +558,20 @@ html[data-lang="ru"] figure[data-sug-delete]::after {
   padding: 0;
 }
 
-.editor-heading:hover .heading-fold-btn {
+.heading-anchor-btn {
+  left: auto;
+  right: 0;
+  width: 26px;
+  height: 26px;
+}
+.editor-heading:not([id]) .heading-anchor-btn { display: none; }
+.editor-heading:hover :is(.heading-fold-btn, .heading-anchor-btn),
+.editor-heading :is(.heading-fold-btn, .heading-anchor-btn):focus-visible,
+.heading-anchor-btn.has-feedback {
   opacity: 1;
 }
 
-.heading-fold-btn:hover {
+.heading-fold-btn:hover, .heading-anchor-btn:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
@@ -664,6 +675,95 @@ html[data-lang="ru"] figure[data-sug-delete]::after {
   border: 1px solid var(--codeblock-border);
   position: relative;
 }
+.code-block-wrapper.is-mermaid,
+.code-block-wrapper.is-mermaid .mermaid-render-wrapper { background: transparent; }
+.code-block-wrapper.is-mermaid .mermaid-render-wrapper { padding: 8px 0; }
+.ProseMirror .code-block-wrapper.is-mermaid.mermaid-preview { border: none; }
+.mermaid-preview .code-block-header { display: none; }
+
+.ProseMirror .html-insertion { margin: .65em 0; min-width: 0; }
+.ProseMirror .html-insertion > pre,
+.ProseMirror .html-insertion > .code-block-header { display: none; }
+.ProseMirror .html-insertion.html-editing {
+  border: 1px solid var(--codeblock-border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.ProseMirror .html-editing > .code-block-header {
+  display: flex;
+  padding: 4px 8px 4px 14px;
+  gap: 4px;
+}
+.ProseMirror .html-editing .code-block-lang {
+  margin-right: auto;
+  padding: 0;
+  text-transform: none;
+}
+.ProseMirror .html-editing .code-block-copy {
+  width: 30px;
+  height: 30px;
+  color: var(--codeblock-lang);
+}
+.ProseMirror .html-editing .code-block-copy:focus-visible {
+  outline: 2px solid var(--editor-link);
+}
+.ProseMirror .html-editing .html-copy-status {
+  color: var(--codeblock-lang);
+  font-size: 12px;
+}
+.ProseMirror .html-editing > .html-preview {
+  padding: .8em 1em;
+  border-top: 1px solid var(--codeblock-border);
+}
+.ProseMirror .html-insertion.html-editing > pre {
+  display: block;
+  background: var(--codeblock-bg);
+  color: var(--codeblock-text);
+  margin: 0;
+  padding: .8em 1em;
+  border-radius: 0;
+  max-height: 45vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: .9em/1.55 'JetBrains Mono', Consolas, monospace;
+}
+.ProseMirror .html-insertion > pre code { display: block; min-height: 1.55em; }
+.ProseMirror .html-preview {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow-x: auto;
+  display: flow-root;
+  min-height: 1em;
+}
+.ProseMirror .html-preview.editable, .ProseMirror .html-preview.editable a { cursor: text; }
+.ProseMirror .html-preview [align=center], .ProseMirror .html-preview center { text-align: center; }
+.ProseMirror .html-preview [align=right] { text-align: right; }
+.ProseMirror .html-preview [align=left] { text-align: left; }
+.ProseMirror .html-preview [valign=middle] { vertical-align: middle; }
+.ProseMirror .html-preview :is(p,h1,h2,h3,h4,h5,h6):first-child { margin-top: 0; }
+.ProseMirror .html-preview :is(p,h1,h2,h3,h4,h5,h6):last-child { margin-bottom: 0; }
+.ProseMirror .html-preview img {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  margin: 0;
+  vertical-align: middle;
+  border-radius: 0;
+  border: none;
+  cursor: inherit;
+}
+.ProseMirror .html-preview picture { display: inline; }
+.ProseMirror .html-preview summary { display: list-item; cursor: pointer; }
+.ProseMirror .html-preview table { margin: 0; }
+.ProseMirror .html-preview pre { white-space: pre-wrap; }
+.ProseMirror .html-preview kbd {
+  font: .87em monospace;
+  padding: .1em .35em;
+  border-radius: 4px;
+  border: 1px solid var(--table-border);
+  background: var(--codeblock-bg);
+}
 .code-block-header {
   display: flex;
   justify-content: space-between;
@@ -700,10 +800,16 @@ html[data-lang="ru"] figure[data-sug-delete]::after {
   color: var(--text-primary, #fff);
 }
 
+.ProseMirror.preview-mode .toc-menu-trigger { display: none; }
+@media (hover: none) {
+  .heading-anchor-btn { opacity: 1; }
+}
 .code-block-menu {
   position: fixed;
-  z-index: 100;
-  min-width: 170px;
+  z-index: 100000;
+  box-sizing: border-box;
+  overflow: auto;
+  min-width: min(170px, 90vw);
   padding: 4px;
   border: 1px solid var(--border-default);
   border-radius: 8px;

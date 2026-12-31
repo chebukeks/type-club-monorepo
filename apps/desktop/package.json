@@ -41,6 +41,7 @@
     "docx": "^9.15.3",
     "dompurify": "^3.5.0",
     "electron-store": "^11.0.2",
+    "fflate": "^0.8.3",
     "highlight.js": "^11.11.1",
     "katex": "^0.18.0",
     "lucide-react": "^1.6.0",

@@ -14,6 +14,8 @@ export function isMeaningfulHtml(html: string): boolean {
   if (!html || typeof html !== 'string') return false
   const lower = html.toLowerCase()
   return (
+    lower.includes('<dl') ||
+    lower.includes('md-callout') ||
     lower.includes('<table') ||
     lower.includes('<pre') ||
     lower.includes('<code') ||
@@ -284,6 +286,23 @@ function serializeNode(node: Node, insideList = false): string {
     return `\n\n\`\`\`${lang}\n${code}\n\`\`\`\n\n`
   }
 
+  if (el.classList.contains('md-callout') && el.dataset.kind) {
+    const heading = el.querySelector('.md-callout-title')
+    const title = el.dataset.title ?? heading?.querySelector('span')?.textContent ??
+      heading?.textContent?.replace(/^\S+\s+/, '') ?? ''
+    const fold = el.dataset.fold ?? (tagName === 'details' ? (el.hasAttribute('open') ? '+' : '-') : '')
+    const content = el.cloneNode(true) as HTMLElement
+    content.querySelector(':scope > .md-block-header, :scope > .md-callout-title')?.remove()
+    return '\n\n> [!' + el.dataset.kind + ']' + fold + (title ? ' ' + title : '') + '\n> ' +
+      serializeChildren(content).trim().replace(/\n/g, '\n> ') + '\n\n'
+  }
+  if (el.dataset.shortcode) return ':' + el.dataset.shortcode + ':'
+  if (el.classList.contains('md-ref') && el.dataset.label) return '[^' + el.dataset.label + ']'
+  if (el.classList.contains('md-note') && el.dataset.label) {
+    const body = el.querySelector<HTMLElement>(':scope > div') || el
+    return '\n\n[^' + el.dataset.label + ']: ' + serializeChildren(body).trim().replace(/\n/g, '\n    ') + '\n\n'
+  }
+
   // 2. Стандартные теги
   switch (tagName) {
     // --- Заголовки ---
@@ -307,6 +326,14 @@ function serializeNode(node: Node, insideList = false): string {
     case 'hr':
       return '\n\n---\n\n'
 
+    case 'sup':
+    case 'sub': {
+      const delimiter = tagName === 'sup' ? '^' : '~'
+      return delimiter + (el.textContent || '').replace(/[\\ ^~]/g, '\\$&') + delimiter
+    }
+    case 'dl': return '\n\n' + Array.from(el.children).map(child => serializeNode(child)).join('').trim() + '\n\n'
+    case 'dt': return '\n\n' + serializeChildren(el).trim() + '\n'
+    case 'dd': return ': ' + serializeChildren(el).trim().replace(/\n/g, '\n  ') + '\n'
     case 'blockquote': {
       const inner = serializeChildren(el).trim()
       const quoted = inner

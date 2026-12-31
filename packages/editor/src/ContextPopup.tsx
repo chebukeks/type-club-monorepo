@@ -46,7 +46,7 @@ export function clearInlineAction(view: EditorView | null, point: { x: number, y
   const hit = view.posAtCoords({ left: point.x, top: point.y })
   if (!hit) return null
   let { from, to } = selection
-  const marks = ['link', 'strong', 'em', 'code', 's', 'highlight', 'spoiler'].map(name => view.state.schema.marks[name])
+  const marks = ['link', 'strong', 'em', 'code', 's', 'highlight', 'spoiler', 'sup', 'sub'].map(name => view.state.schema.marks[name])
   if (selection.empty || hit.pos < from || hit.pos > to) {
     const pos = doc.resolve(hit.pos)
     const child = pos.parent.childAfter(pos.parentOffset)

@@ -1,3 +1,7 @@
+import hljs from './codeLanguages'
+import { htmlBlocks } from './htmlBlocks'
+import { markdownStyles } from './markdownStyles'
+import { extendedMarkdown } from './extendedMarkdown'
 /**
  * markdownConfig.ts — Markdown ↔ ProseMirror конвертация
  *
@@ -19,7 +23,9 @@ import markPlugin from 'markdown-it-mark'
 import texmath from 'markdown-it-texmath'
 import katex from 'katex'
 import { schema } from './schema'
-import { headingToSlug } from './headingView'
+// Use the same heading anchors with or without a generated contents list.
+import GithubSlugger from 'github-slugger'
+import { contentsTitle, markdownContents, splitContents } from './documentTools'
 // @ts-ignore
 import taskListsPlugin from 'markdown-it-task-lists'
 
@@ -28,23 +34,15 @@ function taskListPlugin(md: MarkdownIt) {
   md.core.ruler.after('inline', 'task_lists', (state: any) => {
     const tokens = state.tokens
     for (let i = 2; i < tokens.length; i++) {
-      if (tokens[i].type === 'inline') {
-        const content = tokens[i].content
-        if (content.startsWith('[ ] ') || content.toLowerCase().startsWith('[x] ')) {
-          // Ищем предыдущий list_item_open
-          for (let j = i - 1; j >= 0; j--) {
-            if (tokens[j].type === 'list_item_open') {
-              tokens[j].attrSet('checked', content.toLowerCase().startsWith('[x] ') ? 'true' : 'false')
-              // Удаляем синтаксис чекбокса из текста
-              tokens[i].content = content.slice(4)
-              if (tokens[i].children && tokens[i].children[0].type === 'text') {
-                tokens[i].children[0].content = tokens[i].children[0].content.slice(4)
-              }
-              break
-            }
-          }
-        }
-      }
+      const item = tokens[i - 2]
+      const inline = tokens[i]
+      if (item.type !== 'list_item_open' || inline.type !== 'inline') continue
+      const match = /^\[([ xX])\][ \t]+/.exec(inline.content)
+      const first = inline.children?.[0]
+      if (!match || first?.type !== 'text') continue
+      item.attrSet('checked', String(match[1] !== ' '))
+      inline.content = inline.content.slice(match[0].length)
+      first.content = first.content.slice(match[0].length)
     }
   })
 }
@@ -132,12 +130,12 @@ function spoilerInlinePlugin(md: MarkdownIt) {
     tokenOpen.attrs = [['class', 'pm-spoiler']]
     
     // Рекурсивно парсим внутренний контент, чтобы поддерживать вложенные марки
-    state.md.inline.parse(
-      state.src.slice(start + 2, end),
-      state.md,
-      state.env,
-      state.tokens
-    )
+    // Parsing into the parent token array invalidates pending delimiter offsets.
+    const children: typeof state.tokens = []
+    state.md.inline.parse(state.src.slice(start + 2, end), state.md, state.env, children)
+    for (const child of children) {
+      Object.assign(state.push(child.type, child.tag, child.nesting), child)
+    }
 
     const tokenClose = state.push('spoiler_close', 'span', -1)
     tokenClose.markup = '||'
@@ -288,7 +286,8 @@ const md = new MarkdownIt('default', { html: true })
   .use(taskListPlugin)
   .use(texmath, { engine: katex, delimiters: 'dollars' })
   .use(texmathFixPlugin)
-  .use(spoilerInlinePlugin)
+  .use(spoilerInlinePlugin).use(extendedMarkdown)
+  .use(htmlBlocks)
   .use(suggestionHtmlPlugin)
 
 /**
@@ -312,6 +311,15 @@ function getTokenAttr(tok: any, name: string): string {
 
 export const markdownParser = new MarkdownParser(schema, md, {
   // Блочные ноды
+  callout: { block: 'callout', getAttrs: token => token.meta },
+  dl: { block: 'definition_list' },
+  dt: { block: 'term' },
+  dd: { block: 'definition' },
+  footnote: { block: 'footnote', getAttrs: token => token.meta },
+  footnote_ref: { node: 'footnote_ref', getAttrs: token => token.meta },
+  shortcode: { node: 'shortcode', getAttrs: token => token.meta },
+  sup: { mark: 'sup' },
+  sub: { mark: 'sub' },
   blockquote: { block: 'blockquote' },
   paragraph: { block: 'paragraph' },
   heading: {
@@ -347,6 +355,7 @@ export const markdownParser = new MarkdownParser(schema, md, {
   spoiler: { mark: 'spoiler' },
 
   // Игнорируемые токены (не в MVP)
+  readme_html: { block: 'code_block', attrs: { params: 'html', rawHtml: true }, noCloseToken: true },
   code_block: { block: 'code_block', noCloseToken: true },
   fence: { block: 'code_block', getAttrs: tok => ({ params: tok.info || '' }), noCloseToken: true },
   
@@ -399,16 +408,16 @@ export const markdownParser = new MarkdownParser(schema, md, {
 const handlers = (markdownParser as any).tokenHandlers || (markdownParser as any).handlers
 
 if (handlers) {
-  handlers.th_open = (state: any) => {
-    state.openNode(schema.nodes.table_header)
+  handlers.th_open = (state: any, token: any) => {
+    state.openNode(schema.nodes.table_header, { alignment: getTokenAttr(token, 'style').split(':')[1] || null })
     state.openNode(schema.nodes.paragraph)
   }
   handlers.th_close = (state: any) => {
     state.closeNode() // close paragraph
     state.closeNode() // close table_header
   }
-  handlers.td_open = (state: any) => {
-    state.openNode(schema.nodes.table_cell)
+  handlers.td_open = (state: any, token: any) => {
+    state.openNode(schema.nodes.table_cell, { alignment: getTokenAttr(token, 'style').split(':')[1] || null })
     state.openNode(schema.nodes.paragraph)
   }
   handlers.td_close = (state: any) => {
@@ -449,6 +458,10 @@ if (handlers) {
   // Обработчики для inline и блочного HTML (не относящегося к suggestion-разметке):
   // Сохраняем их как обычный текст, чтобы такие теги как <term>, <topic>, <br> и т.д. не ломали парсер
   handlers.html_inline = (state: any, tok: any) => {
+    if (/^<br\s*\/?>$/i.test(tok.content) && state.stack.some((entry: any) => entry.type?.name === 'table_row')) {
+      state.addNode(schema.nodes.hard_break)
+      return
+    }
     state.addText(tok.content)
   }
   handlers.html_block = (state: any, tok: any) => {
@@ -474,11 +487,44 @@ export const markdownSerializer = new MarkdownSerializer(
       state.renderContent(node)
     },
 
-    paragraph(state, node) {
-      state.renderInline(node)
+    table_of_contents(state, node, parent) {
+      state.text(markdownContents(parent, contentsTitle(node)), false)
       state.closeBlock(node)
     },
 
+    paragraph(state, node, parent, index) {
+      const title = index === 0 && parent.type === schema.nodes.doc && contentsTitle(node)
+      if (title) state.text(markdownContents(parent, title), false)
+      else state.renderInline(node)
+      state.closeBlock(node)
+    },
+
+    callout(state, node) {
+      const { kind, title, fold } = node.attrs
+      state.wrapBlock('> ', null, node, () => {
+        state.write('[!' + kind + ']' + fold + (title ? ' ' + title : '') + '\n')
+        state.renderContent(node)
+      })
+    },
+    footnote_ref(state, node) { state.write('[^' + node.attrs.label + ']') },
+    shortcode(state, node) { state.write(':' + node.attrs.label + ':') },
+    footnote(state, node) {
+      state.wrapBlock('    ', '[^' + node.attrs.label + ']: ', node, () => state.renderContent(node))
+    },
+    definition_list(state, node) {
+      state.renderContent(node)
+      state.closeBlock(node)
+    },
+    term(state, node, _parent, index) {
+      if (index) state.write('\n')
+      state.renderInline(node)
+      state.ensureNewLine()
+    },
+    definition(state, node) {
+      const body = markdownSerializer.serialize(node)
+      state.write(': ' + body.replace(/\n/g, '\n  '))
+      state.ensureNewLine()
+    },
     blockquote(state, node) {
       state.wrapBlock('> ', null, node, () => state.renderContent(node))
     },
@@ -490,6 +536,11 @@ export const markdownSerializer = new MarkdownSerializer(
     },
 
     code_block(state, node) {
+      if (node.attrs.rawHtml) {
+        state.text(node.textContent, false)
+        state.closeBlock(node)
+        return
+      }
       let fenceLength = 3
       for (const match of node.textContent.matchAll(/`{3,}/g)) fenceLength = Math.max(fenceLength, match[0].length + 1)
       const fence = '`'.repeat(fenceLength)
@@ -531,7 +582,11 @@ export const markdownSerializer = new MarkdownSerializer(
     },
 
     text(state, node) {
-      state.text(node.text || '')
+      if (node.marks.some(mark => mark.type === schema.marks.sup || mark.type === schema.marks.sub)) {
+        state.write((node.text || '').replace(/[\\ ^~]/g, '\\$&'))
+      } else {
+        state.text(node.text || '')
+      }
     },
 
     // --- Таблицы ---
@@ -550,7 +605,7 @@ export const markdownSerializer = new MarkdownSerializer(
       for (const row of rows) {
         let col = 0
         row.forEach(cell => {
-          const text = cellText(state, cell)
+          const text = cellText(cell)
           const currentMax = colWidths[col] || 3
           colWidths[col] = Math.max(currentMax, text.length)
           col++
@@ -565,7 +620,7 @@ export const markdownSerializer = new MarkdownSerializer(
         let col = 0
         let rowStr = '|'
         row.forEach(cell => {
-          const text = cellText(state, cell)
+          const text = cellText(cell)
           const width = colWidths[col] || 3
           rowStr += ` ${text.padEnd(width, ' ')} |`
           col++
@@ -582,7 +637,10 @@ export const markdownSerializer = new MarkdownSerializer(
           let sepStr = '|'
           for (let i = 0; i < maxCols; i++) {
             const width = colWidths[i] || 3
-            sepStr += `-${'-'.repeat(width)}-|`
+            const align = rows[0].maybeChild(i)?.attrs.alignment
+            const left = align === 'left' || align === 'center' ? ':' : '-'
+            const right = align === 'right' || align === 'center' ? ':' : '-'
+            sepStr += left + '-'.repeat(width) + right + '|'
           }
           state.write(sepStr + '\n')
         }
@@ -624,6 +682,8 @@ export const markdownSerializer = new MarkdownSerializer(
     },
   },
   {
+    sup: { open: '^', close: '^', expelEnclosingWhitespace: true },
+    sub: { open: '~', close: '~', expelEnclosingWhitespace: true },
     // --- Marks ---
     link: {
       open: '[',
@@ -683,7 +743,8 @@ export const markdownSerializer = new MarkdownSerializer(
       },
       close: '</span>',
     },
-  }
+  },
+  { escapeExtraCharacters: /\^(?=[^\s^]+\^)|:(?=[\w+-]+:)|\$(?=[^\n$]+\$)|=(?==[^=\n]+==)|\|(?=\|[^|\n]+\|\|)/g }
 )
 
 // ============================================================
@@ -691,61 +752,8 @@ export const markdownSerializer = new MarkdownSerializer(
 // ============================================================
 
 /** Получить текстовое содержимое ячейки (с марками) */
-function cellText(_state: unknown, cell: PMNode): string {
-  // Создаём временный сериализатор для рендера содержимого ячейки
-  let result = ''
-
-  /** Обернуть текст марками */
-  function applyMarks(text: string, marks: readonly import('prosemirror-model').Mark[]): string {
-    for (const mark of marks) {
-      switch (mark.type.name) {
-        case 'strong': text = `**${text}**`; break
-        case 'em': text = `*${text}*`; break
-        case 'code': text = `\`${text}\``; break
-        case 's': text = `~~${text}~~`; break
-        case 'highlight': text = `==${text}==`; break
-        case 'spoiler': text = `||${text}||`; break
-        case 'link': {
-          const href = mark.attrs.href || ''
-          const title = mark.attrs.title ? ` "${mark.attrs.title.replace(/"/g, '\\"')}"` : ''
-          text = `[${text}](${href}${title})`
-          break
-        }
-        case 'suggestion_insert': {
-          const a = mark.attrs
-          text = `<span class="suggestion-insert" data-od-id="${a.odId || ''}" data-sug-author-id="${a.sugAuthorId || 0}" data-sug-author-name="${a.sugAuthorName || ''}" data-sug-created-at="${a.sugCreatedAt || ''}" style="--sug-color: ${a.sugColor || '#3b82f6'}">${text}</span>`
-          break
-        }
-        case 'suggestion_delete': {
-          const a = mark.attrs
-          text = `<span class="suggestion-delete" data-od-id="${a.odId || ''}" data-sug-author-id="${a.sugAuthorId || 0}" data-sug-author-name="${a.sugAuthorName || ''}" data-sug-created-at="${a.sugCreatedAt || ''}" style="--sug-color: ${a.sugColor || '#ef4444'}">${text}</span>`
-          break
-        }
-      }
-    }
-    return text
-  }
-
-  function renderInline(node: PMNode) {
-    if (node.isText) {
-      result += applyMarks(node.text || '', node.marks)
-    } else if (node.type.name === 'suggestion_note') {
-      const a = node.attrs
-      const attrStr = noteAttributes(a)
-      result += `<span class="suggestion-note" ${attrStr}></span>`
-    }
-  }
-
-  cell.forEach(child => {
-    if (child.isText || child.type.name === 'suggestion_note') {
-      renderInline(child)
-    } else if (child.type.name === 'paragraph') {
-      child.forEach(inline => {
-        renderInline(inline)
-      })
-    }
-  })
-  return result
+function cellText(cell: PMNode): string {
+  return markdownSerializer.serialize(cell).replace(/\|/g, '\\|').replace(/\\?\n/g, '<br>')
 }
 
 // ============================================================
@@ -759,40 +767,39 @@ export function parseMarkdown(markdown: string): PMNode {
     // заменяем их на короткие плейсхолдеры перед парсингом markdown-it.
     // Это сокращает строку с 32+ МБ до нескольких КБ и радикально ускоряет токенизацию.
     const dataUriMap: Map<string, string> = new Map()
-    let processedMarkdown = markdown
+    const { title, body } = splitContents(markdown)
+    let processedMarkdown = body
 
     if (markdown.includes('data:image/')) {
-      let idx = 0
-      processedMarkdown = markdown.replace(
-        /data:image\/[a-zA-Z+]+;base64,[A-Za-z0-9+/=\s]+/g,
-        (match) => {
-          const placeholder = `__DATAURI_${idx++}__`
-          dataUriMap.set(placeholder, match.trim())
+      let prefix = 'tc-image-placeholder-'
+      while (markdown.includes(prefix)) prefix += 'x'
+      processedMarkdown = body.replace(
+        /data:image\/[a-zA-Z+]+;base64,[A-Za-z0-9+/=]+/g,
+        match => {
+          const placeholder = prefix + dataUriMap.size + '-end'
+          dataUriMap.set(placeholder, match)
           return placeholder
         }
       )
     }
 
-    const doc = markdownParser.parse(processedMarkdown)
-    if (!doc) {
-      return schema.node('doc', null, [schema.node('paragraph')])
+    const parsed = markdownParser.parse(processedMarkdown)
+    const doc = title ? parsed.copy(parsed.content.addToStart(
+      schema.nodes.table_of_contents.create({ language: title === 'Оглавление' ? 'ru' : 'en' })
+    )) : parsed
+    if (!dataUriMap.size) return doc
+    // Restore data URIs in code, links and literal examples as well as images.
+    // Keep the large payload out of both the tokenizer and JSON serialization.
+    const restore = (value: string) => value.replace(/tc-image-placeholder-x*\d+-end/g, key => dataUriMap.get(key) ?? key)
+    const json = doc.toJSON()
+    function restoreStrings(record: Record<string, unknown>) {
+      for (const [key, value] of Object.entries(record)) {
+        if (typeof value === 'string' && value.includes('tc-image-placeholder-')) record[key] = restore(value)
+        else if (typeof value === 'object' && value) restoreStrings(value as Record<string, unknown>)
+      }
     }
-
-    // Восстанавливаем оригинальные data: URI в атрибутах image нод
-    if (dataUriMap.size > 0) {
-      doc.descendants((node) => {
-        if (node.type.name === 'image' && node.attrs.src) {
-          const original = dataUriMap.get(node.attrs.src)
-          if (original) {
-            // attrs мутабельны на этапе после парсинга, до помещения в EditorState
-            ;(node.attrs as Record<string, unknown>).src = original
-          }
-        }
-        return true
-      })
-    }
-
-    return doc
+    restoreStrings(json)
+    return schema.nodeFromJSON(json)
   } catch (error: any) {
     console.error('Markdown parse error:', error)
     return schema.node('doc', null, [
@@ -806,14 +813,50 @@ export function parseMarkdown(markdown: string): PMNode {
   }
 }
 
+// prosemirror-markdown checks the end of its output on every block close.
+// On long documents this repeatedly flattens the entire string. Keep the
+// same state (including pending closes, list tightness and parent indexes)
+// and buffer completed output. The renderer only looks back for a newline
+// or an unescaped "!" before a link, so two trailing characters suffice.
+function serializeLargeDocument(doc: PMNode): string {
+  const chunks: string[] = []
+  const { nodes, marks, options } = markdownSerializer
+  const buffered = { ...nodes }
+  for (const [name, render] of Object.entries(nodes)) {
+    if (!schema.nodes[name]?.isBlock) continue
+    buffered[name] = (state, node, parent, index) => {
+      render(state, node, parent, index)
+      // out is internal. If the library stops exposing it, keep the full
+      // output of serialize() instead. Nested lists also flush per block.
+      if ('out' in state && typeof state.out === 'string' && state.out.length >= 4096) {
+        chunks.push(state.out.slice(0, -2))
+        state.out = state.out.slice(-2)
+      }
+    }
+  }
+  const tail = new MarkdownSerializer(buffered, marks, options).serialize(doc)
+  chunks.push(tail)
+  return chunks.join('')
+}
+
 /** ProseMirror document → Markdown string */
 export function serializeMarkdown(doc: PMNode): string {
   try {
-    return markdownSerializer.serialize(doc)
+    return doc.content.size >= 4096 ? serializeLargeDocument(doc) : markdownSerializer.serialize(doc)
   } catch (err) {
     console.error('Ошибка сериализации Markdown:', err)
     return ''
   }
+}
+
+// Raw mode and unedited imports must keep the original body byte-for-byte.
+export function refreshMarkdownContents(source: string): string {
+  const { title, body } = splitContents(source)
+  if (!title) return source
+  const newline = source.includes('\r\n') ? '\r\n' : '\n'
+  const bom = source.startsWith('\uFEFF') ? '\uFEFF' : ''
+  const contents = markdownContents(parseMarkdown(body), title).replace(/\n/g, newline)
+  return bom + contents + (body ? newline + newline + body : '')
 }
 
 function escapeHtml(str: string): string {
@@ -826,6 +869,8 @@ function escapeHtml(str: string): string {
 }
 
 export interface ExportHtmlOptions {
+  notes?: 'page' | 'end'
+  referencesTitle?: string
   theme?: 'dark' | 'light';
   preset?: 'standard' | 'gost';
   title?: string;
@@ -848,41 +893,67 @@ export function generateExportHtml(markdown: string, themeOrOptions: 'dark' | 'l
     html: true,
     breaks: true,
     linkify: true,
+    highlight(text, lang) {
+      if (!lang || !hljs.getLanguage(lang)) return ''
+      return hljs.highlight(text, { language: lang, ignoreIllegals: true }).value
+    },
   })
     .disable('code')
     .use(texmath, { engine: katex, delimiters: 'dollars' })
     .use(taskListsPlugin, { enabled: true, label: true })
     .use(markPlugin)
-    .use(spoilerInlinePlugin)
+    .use(spoilerInlinePlugin).use(extendedMarkdown)
 
   const defaultFence = exportMd.renderer.rules.fence
   exportMd.renderer.rules.fence = (tokens, idx, options, env, self) => {
     const token = tokens[idx]
     if (token.info.trim() === 'mermaid') {
-      return `<div class="mermaid" style="text-align: center; margin: 24px 0;">${token.content}</div>`
+      return `<div class="mermaid" style="text-align: center; margin: 24px 0;">${escapeHtml(token.content)}</div>`
     }
     return defaultFence ? defaultFence(tokens, idx, options, env, self) : self.renderToken(tokens, idx, options)
   }
 
   const defaultHeadingOpen = exportMd.renderer.rules.heading_open || ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options))
+  const contents = splitContents(markdown)
+  const links: string[] = []
+  const slugger = new GithubSlugger()
   exportMd.renderer.rules.heading_open = (tokens, idx, options, env, self) => {
     const nextToken = tokens[idx + 1]
     if (nextToken && nextToken.type === 'inline') {
-      const slug = headingToSlug(nextToken.content)
-      if (slug) {
-        tokens[idx].attrSet('id', slug)
-      }
+      const label = nextToken.children?.map(child => child.content).join('') || nextToken.content
+      const slug = slugger.slug(label.trim()) || slugger.slug('section')
+      tokens[idx].attrSet('id', slug)
+      const indent = Number(tokens[idx].tag.slice(1)) - 1
+      if (contents.title && label.trim()) links.push(`<a style="display:block;padding-left:${indent}em" href="#${slug}">${escapeHtml(label)}</a>`)
     }
     return defaultHeadingOpen(tokens, idx, options, env, self)
   }
 
   // Нормализуем относительные ссылки на загруженные картинки Type Club для внешних программ и экспорта в HTML/PDF
-  const normalizedMarkdown = markdown
+  const normalizedMarkdown = contents.body
     .replace(/(\]\()\/uploads\//g, '$1https://type-club.ru/uploads/')
     .replace(/(src=["'])\/uploads\//g, '$1https://type-club.ru/uploads/')
 
   // Конвертируем Markdown в HTML тело
-  const bodyHtml = exportMd.render(normalizedMarkdown)
+  const env = {}
+  const blocks = exportMd.parse(normalizedMarkdown, env)
+  const definitions: typeof blocks = []
+  let inDefinition = false
+  const main = opts.notes ? blocks.filter(token => {
+    if (token.type === 'footnote_open' && token.level === 0) inDefinition = true
+    if (!inDefinition) return true
+    definitions.push(token)
+    if (token.type === 'footnote_close' && token.level === 0) inDefinition = false
+    return false
+  }) : blocks
+  let rendered = exportMd.renderer.render(main, exportMd.options, env)
+  if (definitions.length) {
+    if (opts.notes === 'end') rendered += '<h2>' + escapeHtml(opts.referencesTitle || 'References') + '</h2>'
+    rendered += exportMd.renderer.render(definitions, exportMd.options, env)
+  }
+  const bodyHtml = contents.title && links.length
+    ? `<nav style="page-break-after:always;break-after:page"><strong>${contents.title}</strong>${links.join('')}</nav>${rendered}`
+    : rendered
   
   // Стили повторяют CSS-переменные из index.css и стили из editorTheme.ts,
   // чтобы экспорт выглядел идентично Preview режиму в редакторе.
@@ -907,6 +978,15 @@ export function generateExportHtml(markdown: string, themeOrOptions: 'dark' | 'l
   </script>
   
   <style>
+    pre .hljs-keyword, pre .hljs-selector-tag { color: #b574cf }
+    pre .hljs-string, pre .hljs-regexp { color: #70af60 }
+    pre .hljs-title, pre .hljs-name { color: #549cdc }
+    pre .hljs-number, pre .hljs-literal { color: #d59948 }
+    pre .hljs-comment { color: #89909d; font-style: italic }
+    [data-theme="light"] pre .hljs-keyword { color: #92208c }
+    [data-theme="light"] pre .hljs-string { color: #337431 }
+    [data-theme="light"] pre .hljs-title { color: #2464a7 }
+    [data-theme="light"] pre .hljs-number { color: #885707 }
     /* === Тёмная тема (по умолчанию) === */
     :root,
     [data-theme="dark"] {
@@ -1123,6 +1203,14 @@ export function generateExportHtml(markdown: string, themeOrOptions: 'dark' | 'l
       margin: 12px auto;
     }
 
+    :is([align], picture, td, th) img {
+      display: inline-block;
+      vertical-align: middle;
+      margin: 0;
+      height: auto;
+      border-radius: 0;
+    }
+
     /* Спойлеры (отображаются открытыми в экспорте) */
     .pm-spoiler {
       background: var(--bg-hover);
@@ -1263,10 +1351,25 @@ export function generateExportHtml(markdown: string, themeOrOptions: 'dark' | 'l
       border: 1px solid #cccccc !important;
     }
     ` : ''}
+  ${markdownStyles}
   </style>
 </head>
-<body>
+<body${opts.notes === 'page' ? ' data-notes="page" data-preset="' + (preset === 'gost' ? 'gost' : 'standard') + '"' : ''}>
   ${bodyHtml}
+  <script>
+    window.addEventListener('beforeprint', () => {
+      document.querySelectorAll('details.md-callout:not([open])').forEach(element => {
+        element.dataset.printOpened = 'true'
+        element.open = true
+      })
+    })
+    window.addEventListener('afterprint', () => {
+      document.querySelectorAll('[data-print-opened]').forEach(element => {
+        element.open = false
+        delete element.dataset.printOpened
+      })
+    })
+  </script>
 </body>
 </html>
   `.trim()

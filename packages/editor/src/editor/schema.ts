@@ -1,3 +1,4 @@
+import { emojis } from './extendedMarkdown'
 /**
  * schema.ts — ProseMirror Schema для Type Club
  *
@@ -46,6 +47,54 @@ export const schema = new Schema({
       parseDOM: [{ tag: 'p' }],
       toDOM() { return ['p', 0] },
     },
+    table_of_contents: {
+      group: 'block',
+      atom: true,
+      selectable: false,
+      attrs: { language: { default: 'en' } },
+      toDOM: node => ['nav', node.attrs.language === 'ru' ? 'Оглавление' : 'Contents'],
+    },
+    callout: {
+      group: 'block', content: 'block+', defining: true,
+      attrs: { kind: { default: 'NOTE' }, title: { default: '' }, fold: { default: '' } },
+      parseDOM: [{ tag: 'aside.md-callout', getAttrs: el => ({
+        kind: el.dataset.kind, title: el.dataset.title, fold: el.dataset.fold,
+      }) }],
+      toDOM: node => ['aside', {
+        class: 'md-callout', 'data-kind': node.attrs.kind,
+        'data-title': node.attrs.title, 'data-fold': node.attrs.fold,
+      }, 0],
+    },
+    definition_list: {
+      group: 'block', content: '(term definition+)+',
+      parseDOM: [{ tag: 'dl' }], toDOM: () => ['dl', 0],
+    },
+    term: {
+      content: 'inline*', defining: true,
+      parseDOM: [{ tag: 'dt' }], toDOM: () => ['dt', 0],
+    },
+    definition: {
+      content: 'block+', defining: true,
+      parseDOM: [{ tag: 'dd' }], toDOM: () => ['dd', 0],
+    },
+    footnote: {
+      group: 'block', content: 'block+', defining: true,
+      attrs: { label: {} },
+      parseDOM: [{ tag: 'aside.md-note', getAttrs: el => ({ label: el.dataset.label }) }],
+      toDOM: node => ['aside', { class: 'md-note', 'data-label': node.attrs.label }, 0],
+    },
+    footnote_ref: {
+      group: 'inline', inline: true, atom: true, attrs: { label: {} },
+      parseDOM: [{ tag: 'sup.md-ref', priority: 60, getAttrs: el => ({ label: el.dataset.label }) }],
+      toDOM: node => ['sup', { class: 'md-ref', 'data-label': node.attrs.label, role: 'link', tabindex: '0' }, '[' + node.attrs.label + ']'],
+      leafText: node => '[^' + node.attrs.label + ']',
+    },
+    shortcode: {
+      group: 'inline', inline: true, atom: true, attrs: { label: {} },
+      parseDOM: [{ tag: 'span[data-shortcode]', getAttrs: el => ({ label: el.dataset.shortcode }) }],
+      toDOM: node => ['span', { 'data-shortcode': node.attrs.label, title: ':' + node.attrs.label + ':' }, emojis[node.attrs.label] || ':' + node.attrs.label + ':'],
+      leafText: node => emojis[node.attrs.label] || ':' + node.attrs.label + ':',
+    },
     blockquote: {
       content: 'block+',
       group: 'block',
@@ -74,7 +123,7 @@ export const schema = new Schema({
       group: 'block',
       code: true,
       defining: true,
-      attrs: { params: { default: '' } },
+      attrs: { params: { default: '' }, rawHtml: { default: false } },
       parseDOM: [
         {
           tag: 'pre',
@@ -245,12 +294,21 @@ export const schema = new Schema({
       toDOM() { return ['em', 0] },
     },
     code: {
+      code: true,
       parseDOM: [{ tag: 'code' }],
       toDOM() { return ['code', 0] },
     },
     s: {
       parseDOM: [{ tag: 's' }, { tag: 'del' }, { tag: 'strike' }, { style: 'text-decoration=line-through' }],
       toDOM() { return ['s', 0] },
+    },
+    sup: {
+      excludes: 'sub sup', inclusive: false,
+      parseDOM: [{ tag: 'sup' }], toDOM: () => ['sup', 0],
+    },
+    sub: {
+      excludes: 'sup sub', inclusive: false,
+      parseDOM: [{ tag: 'sub' }], toDOM: () => ['sub', 0],
     },
     highlight: {
       parseDOM: [{ tag: 'mark' }],

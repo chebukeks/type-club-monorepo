@@ -31,9 +31,11 @@ export interface EditorProps {
   textZoom?: number
   documentZoom?: number
   readOnly?: boolean
+  articleUrl?: string
   nativeTextAssistance?: boolean
   onEditorView?: (view: EditorView) => void
   useDefaultCommandShortcuts?: boolean
+  menuShortcut?: (id: string, event?: KeyboardEvent) => string | undefined
   onRawTextarea?: (textarea: HTMLTextAreaElement | null) => void
   rawSearchMatch?: { from: number; to: number } | null
   interactiveTasks?: boolean

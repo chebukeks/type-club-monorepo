@@ -1,11 +1,18 @@
-import { Plugin, PluginKey } from 'prosemirror-state'
+import { changedRange, type BlockRange } from './changedRange'
+import { Plugin, PluginKey, type EditorState } from 'prosemirror-state'
 import { Decoration, DecorationSet } from 'prosemirror-view'
 import { Node as PMNode } from 'prosemirror-model'
 import { spellcheckService } from './spellcheckService'
 
 export const spellcheckPluginKey = new PluginKey('spellcheck')
 
-function getSpellcheckDecorations(doc: PMNode, uncachedWords?: Set<string>): DecorationSet {
+// Track the unchecked range independently for each editor state. Keep the
+// public plugin state a DecorationSet for existing spellcheck integrations.
+const pending = new WeakMap<EditorState, BlockRange>()
+
+function getSpellcheckDecorations(
+  doc: PMNode, uncachedWords?: Set<string>, range?: BlockRange, previous = DecorationSet.empty,
+): DecorationSet {
   if (!spellcheckService.getEnabled()) {
     return DecorationSet.empty
   }
@@ -14,7 +21,8 @@ function getSpellcheckDecorations(doc: PMNode, uncachedWords?: Set<string>): Dec
   const statuses = new Map<string, boolean | undefined>()
   const wordRegex = /[\p{L}\p{N}'_-]+/gu
 
-  doc.descendants((node, pos) => {
+  const { from, to } = range ?? { from: 0, to: doc.content.size }
+  doc.nodesBetween(from, to, (node, pos) => {
     if (
       node.type.name === 'code_block' ||
       node.type.name === 'math_block' ||
@@ -55,22 +63,31 @@ function getSpellcheckDecorations(doc: PMNode, uncachedWords?: Set<string>): Dec
     }
   })
 
-  return DecorationSet.create(doc, decorations)
+  if (!range) return DecorationSet.create(doc, decorations)
+  return previous.remove(previous.find(from, to)).add(doc, decorations)
 }
 
-export const spellcheckPlugin = new Plugin({
+export const spellcheckPlugin = new Plugin<DecorationSet>({
   key: spellcheckPluginKey,
   state: {
     init(_, instance) {
+      pending.set(instance, { from: 0, to: instance.doc.content.size })
       if (spellcheckService.getProvider()?.initialDelayMs) return DecorationSet.empty
       return getSpellcheckDecorations(instance.doc)
     },
     apply(tr, oldDecorations, _oldState, newState) {
       const refresh = tr.getMeta('spellcheckRefresh')
-      if (refresh instanceof DecorationSet) return refresh
+      if (refresh instanceof DecorationSet) {
+        if (tr.getMeta('spellcheckRetry')) pending.set(newState, { from: 0, to: newState.doc.content.size })
+        return refresh
+      }
       if (refresh) {
+        pending.set(newState, { from: 0, to: newState.doc.content.size })
         return getSpellcheckDecorations(newState.doc)
       }
+      const dirty = pending.get(_oldState)
+      if (tr.docChanged) pending.set(newState, changedRange(tr, dirty))
+      else if (dirty) pending.set(newState, dirty)
       return oldDecorations.map(tr.mapping, newState.doc)
     },
   },
@@ -88,14 +105,20 @@ export const spellcheckPlugin = new Plugin({
       if (debounceTimer) clearTimeout(debounceTimer)
       if (!spellcheckService.getProvider() || !spellcheckService.getEnabled()) return
       debounceTimer = setTimeout(async () => {
-        const doc = editorView.state.doc
-        const uncachedWords = new Set<string>()
-        const cached = getSpellcheckDecorations(doc, uncachedWords)
-        if (uncachedWords.size) await spellcheckService.checkWords([...uncachedWords])
-        if (request === revision && !editorView.isDestroyed && editorView.state.doc === doc) {
-          // A warm dictionary already produced the final decorations in one pass.
-          editorView.dispatch(editorView.state.tr.setMeta('spellcheckRefresh', uncachedWords.size ? true : cached))
+        const state = editorView.state
+        const range = pending.get(state)
+        const previous = spellcheckPlugin.getState(state)
+        const missing = new Set<string>()
+        let result = getSpellcheckDecorations(state.doc, missing, range, previous)
+        if (missing.size) {
+          await spellcheckService.checkWords([...missing])
+          if (request !== revision || editorView.isDestroyed || editorView.state.doc !== state.doc) return
+          missing.clear()
+          result = getSpellcheckDecorations(state.doc, missing, range, previous)
         }
+        const tr = editorView.state.tr.setMeta('spellcheckRefresh', result)
+        if (missing.size) tr.setMeta('spellcheckRetry', true)
+        editorView.dispatch(tr)
       }, delay)
     }
 
