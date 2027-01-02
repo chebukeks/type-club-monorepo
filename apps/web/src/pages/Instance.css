@@ -1,6 +1,6 @@
 .instance-panel {
   --panel-line: var(--color-gray-200);
-  --panel-fill: white;
+  --panel-fill: var(--color-white);
   --panel-muted: var(--color-gray-600);
   --panel-tint: var(--color-blue-50);
   --panel-link: var(--color-blue-700);

@@ -29,7 +29,7 @@
   @media (hover: hover) and (pointer: fine) {
     article.article-card:hover:not(.tc-card-wrap *) {
       translate: 0 -2px;
-      box-shadow: 0 4px 14px rgb(0 0 0 / 8%);
+      box-shadow: 0 4px 14px rgb(var(--shadow-ink, 0 0 0) / 8%);
     }
 
     article.article-card:has(a:active):not(.tc-card-wrap *) {

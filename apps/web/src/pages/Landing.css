@@ -1,20 +1,20 @@
 .tc-landing {
-  --paper: #fff;
+  --paper: var(--bg-base);
   --ink: #17213a;
   --muted: #53617b;
   --line: #e2e7f0;
-  --wash: #f3f6fc;
+  --wash: var(--bg-elevated);
   --accent: #435bc3;
   color: var(--ink);
   background: var(--paper);
   min-height: 100vh;
 }
 .dark .tc-landing {
-  --paper: #16181e;
+  --paper: var(--bg-base);
   --ink: #f5f6ff;
   --muted: #b6bfd5;
-  --line: #353949;
-  --wash: #202431;
+  --line: var(--border-default);
+  --wash: var(--bg-surface);
   --accent: #adbcff;
 }
 .tc-landing :is(button, summary) { cursor: pointer; }

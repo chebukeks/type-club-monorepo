@@ -1,7 +1,7 @@
 .tc-project.tc-project-page:not(.tc-project-index) {
   --bg-base: var(--color-gray-50);
-  --bg-surface: white;
-  --bg-elevated: white;
+  --bg-surface: var(--color-white);
+  --bg-elevated: var(--color-white);
   --bg-hover: var(--color-gray-100);
   --border-default: var(--color-gray-200);
   --accent: var(--color-blue-600);
@@ -97,7 +97,7 @@
   overflow-wrap: anywhere;
   transition: border-color .15s, box-shadow .15s;
 }
-.pm-card:hover, .pm-card:focus-within { border-color: var(--accent); box-shadow: 0 3px 12px #0000000a; }
+.pm-card:hover, .pm-card:focus-within { border-color: var(--accent); box-shadow: 0 3px 12px rgb(var(--shadow-ink, 0 0 0) / 4%); }
 .pm-meta { font-size: 11px; color: var(--article-cover-text,var(--text-secondary)); gap: 6px; }
 .pm-meta span { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; background: var(--bg-hover); color: var(--text-secondary); padding: 3px 8px; border-radius: 20px; }
 .pm-meta time { white-space: nowrap; margin-left: auto; }

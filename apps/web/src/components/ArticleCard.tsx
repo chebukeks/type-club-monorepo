@@ -74,7 +74,7 @@ export default function ArticleCard({ article, personalAccessLabel, isModerator,
           )}
         </div>
       </div>
-      <div className="article-cover-text flex items-center gap-4 text-xs text-gray-400 pt-3 border-t border-gray-100 dark:border-gray-800/60 mt-3">
+      <div className="article-cover-text flex items-center gap-4 text-xs text-gray-400 mt-3">
         <span className="flex items-center gap-1">
           <Eye size={13} />
           {article.view_count ?? 0}
