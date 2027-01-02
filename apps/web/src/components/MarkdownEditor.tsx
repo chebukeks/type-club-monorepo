@@ -733,11 +733,12 @@ export function MarkdownEditor({
 
   return (
     <div
-      className="flex-1 flex flex-col overflow-auto bg-[var(--bg-base)] scroll-pt-20"
+      className="flex-1 flex flex-col overflow-auto bg-[var(--bg-base)]"
       onContextMenu={handleContextMenu}
       onClick={() => closeCtxMenu()}
     >
       <EditorCore
+        className="scroll-pt-[var(--article-anchor-offset)] [--heading-scroll-margin:0px]"
         content={content}
         editorMode={editorMode}
         nativeTextAssistance={navigator.maxTouchPoints > 0}

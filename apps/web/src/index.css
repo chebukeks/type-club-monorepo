@@ -294,8 +294,21 @@
   }
 }
 
+@media (width < 48rem) {
+  .site-header {
+    transition: transform 200ms ease;
+  }
+  .site-header[data-hidden=true]:not(:has([aria-expanded=true], :focus-visible)) {
+    transform: translateY(-100%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .site-header { transition: none; }
+}
+
 html {
-  scroll-padding-top: 80px;
+  --article-anchor-offset: 80px;
+  scroll-padding-top: var(--article-anchor-offset);
 }
 
 body {

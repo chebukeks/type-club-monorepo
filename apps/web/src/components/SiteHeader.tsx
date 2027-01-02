@@ -4,7 +4,7 @@ import { useInstance } from "../context/InstanceContext"
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { Shield, PenTool, BookOpen, User, LogOut, LogIn, Menu, X, Download } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import ThemeSwitcher from "./ThemeSwitcher";
 import NotificationBell from "./NotificationBell";
 
@@ -18,6 +18,23 @@ export default function SiteHeader({ onLogoClick }: SiteHeaderProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
+
+  const [hidden, setHidden] = useState(false);
+  useEffect(() => {
+    setHidden(false);
+    if (menuOpen) return;
+    const mobile = window.matchMedia("(width < 48rem)");
+    let previous = window.scrollY;
+    const track = () => {
+      if (!mobile.matches) return;
+      const y = Math.max(0, Math.min(window.scrollY, document.documentElement.scrollHeight - window.innerHeight));
+      if (y > 56 && Math.abs(y - previous) < 6) return;
+      setHidden(y > 56 && y > previous);
+      previous = y;
+    };
+    window.addEventListener("scroll", track, { passive: true });
+    return () => window.removeEventListener("scroll", track);
+  }, [menuOpen, location.pathname]);
 
   const instance = useInstance()
   const home = location.pathname === "/" || location.pathname === "/home";
@@ -38,7 +55,7 @@ export default function SiteHeader({ onLogoClick }: SiteHeaderProps) {
   );
 
   return (
-    <header className="border-b border-gray-200 dark:border-gray-800 bg-white/80 dark:bg-gray-950/80 backdrop-blur sticky top-0 z-50">
+    <header data-hidden={hidden} className="site-header border-b border-gray-200 dark:border-gray-800 bg-white/80 dark:bg-gray-950/80 backdrop-blur sticky top-0 z-50">
       <div className="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between">
         {onLogoClick ? (
           <button onClick={onLogoClick} className="hover:opacity-80">

@@ -10,6 +10,7 @@ import { MarkdownEditor } from "../components/MarkdownEditor";
 import TableOfContents from "../components/TableOfContents";
 import ArticleStats from "../components/ArticleStats";
 import CommentSection from "../components/CommentSection";
+import { scrollBehavior } from "../motion";
 import { Edit, Lightbulb, Shield } from "lucide-react";
 import type { TocItem } from "@type-club/editor";
 
@@ -24,6 +25,10 @@ export default function ReadArticle() {
   const [downloadError, setDownloadError] = useState("");
   const [taskError, setTaskError] = useState("");
   const navigate = useNavigate();
+
+  const scrollToComments = () => {
+    document.getElementById("article-comments")?.scrollIntoView({ behavior: scrollBehavior() });
+  };
 
   const accessLabels: Record<string, string> = {
     public: t('publish.public'),
@@ -277,13 +282,13 @@ export default function ReadArticle() {
         }}
         className="right-toc-sidebar fixed z-30 pointer-events-none flex flex-col"
       >
-        <div className="pointer-events-auto w-full h-full flex flex-col overflow-hidden">
-          <TableOfContents variant="sidebar" toc={toc} />
+        <div className="pointer-events-auto w-full h-full flex flex-col overflow-hidden empty:hidden">
+          <TableOfContents variant="sidebar" toc={toc} onComments={scrollToComments} />
         </div>
       </div>
 
       {/* Mobile / Tablet floating ToC button */}
-      <TableOfContents variant="floating" toc={toc} className="right-toc-floating-button" />
+      <TableOfContents variant="floating" toc={toc} onComments={scrollToComments} className="right-toc-floating-button" />
     </div>
   );
 }

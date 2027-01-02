@@ -145,7 +145,7 @@ export default function CommentSection({ articleId }: Props) {
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   return (
-    <div className="mt-8 pt-6 border-t border-gray-200 dark:border-gray-800" ref={listRef}>
+    <div className="mt-8 pt-6 border-t border-gray-200 dark:border-gray-800" id="article-comments" ref={listRef}>
       <div className="flex items-center justify-between mb-6">
         <h3 className="text-lg font-semibold">
           {t('comments.title')} {total > 0 && <span className="text-gray-400 font-normal">({total})</span>}
@@ -201,7 +201,7 @@ export default function CommentSection({ articleId }: Props) {
         </form>
       ) : (
         <div className="mb-6 p-4 rounded-xl bg-gray-50 dark:bg-gray-900 text-center text-sm text-gray-500">
-          <Link to="/login" className="text-blue-600 hover:underline">{t('auth.login')}</Link> {t('comments.signInToComment')}
+          <Link to="/login" className="text-blue-600 hover:underline">{t('comments.signInToComment')}</Link>
         </div>
       )}
 

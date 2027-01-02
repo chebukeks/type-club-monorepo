@@ -6,6 +6,7 @@ import { useLanguage } from "../context/LanguageContext";
 
 interface TableOfContentsProps {
   toc: TocItem[];
+  onComments?: () => void;
   suggestions?: SuggestionItem[];
   isEditor?: boolean;
   variant?: "floating" | "sidebar";
@@ -14,6 +15,7 @@ interface TableOfContentsProps {
 
 export default function TableOfContents({
   toc,
+  onComments,
   suggestions = [],
   isEditor = false,
   variant = "floating",
@@ -88,14 +90,29 @@ export default function TableOfContents({
     }
   }, [toc, suggestions, hasToc, showSuggestions, activePos]);
 
-  if (!hasToc && !showSuggestions) return null;
+  if (!hasToc && !showSuggestions) {
+    if (!onComments || variant === "sidebar") return null;
+    return (
+      <button type="button" aria-label={t('comments.title')} title={t('comments.title')}
+        onClick={onComments}
+        className="fixed bottom-6 right-6 z-40 rounded-full p-3.5 bg-blue-600 hover:bg-blue-700 text-white shadow-xl">
+        <MessageSquare size={20} />
+      </button>
+    );
+  }
+
+  const closeMobile = () => {
+    if (window.matchMedia("(max-width: 1239px)").matches) setOpen(false);
+  };
 
   const handleSelectToc = (item: TocItem) => {
+    closeMobile();
     setActivePos(item.pos);
     window.dispatchEvent(new CustomEvent("editor-scroll-to", { detail: { pos: item.pos } }));
   };
 
   const handleSelectSuggestion = (sug: SuggestionItem) => {
+    closeMobile();
     setActivePos(sug.pos);
     window.dispatchEvent(
       new CustomEvent("editor-scroll-to-suggestion", {
@@ -119,6 +136,7 @@ export default function TableOfContents({
         return (
           <button
             key={item.id}
+            onPointerDown={e => e.preventDefault()}
             aria-current={isActive ? "location" : undefined}
             onClick={() => handleSelectToc(item)}
             style={{ padding: '6px 10px', paddingLeft: `${levelIndent}px` }}
@@ -164,6 +182,7 @@ export default function TableOfContents({
           return (
             <button
               key={sug.id}
+              onPointerDown={e => e.preventDefault()}
               onClick={() => handleSelectSuggestion(sug)}
               className={`w-full text-left p-2 rounded-lg text-xs transition-all flex flex-col gap-1 group ${
                 isActive
@@ -193,6 +212,16 @@ export default function TableOfContents({
 
   const totalCount = (hasToc ? toc.length : 0) + (showSuggestions ? suggestions.length : 0);
 
+  const comments = onComments && (
+    <button
+      type="button"
+      onClick={() => { closeMobile(); onComments(); }}
+      className="flex items-center gap-2 mx-4 py-3 border-t border-gray-200 dark:border-gray-800 text-sm font-medium hover:text-blue-500"
+    >
+      <MessageSquare size={16} />{t('comments.title')}
+    </button>
+  );
+
   if (variant === "sidebar") {
     return (
       <nav className={`w-full h-full overflow-hidden rounded-2xl border border-gray-200/80 dark:border-gray-800/80 bg-white/80 dark:bg-gray-900/80 backdrop-blur-md shadow-xs flex flex-col ${className}`}>
@@ -208,6 +237,7 @@ export default function TableOfContents({
           )}
           {showSuggestions && <SuggestionsList />}
         </div>
+        {comments}
       </nav>
     );
   }
@@ -221,16 +251,12 @@ export default function TableOfContents({
         } ${keyboardOpen || toolbarPopupOpen ? "opacity-0 pointer-events-none translate-y-2" : "opacity-100"} ${className}`}
       >
         <button
+          onPointerDown={e => e.preventDefault()}
           onClick={() => setOpen(!open)}
           className="relative p-3.5 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-xl shadow-blue-500/25 transition-all duration-200 flex items-center justify-center group"
-          title={t('toc.tocAndSuggestions')}
+          title={t(showSuggestions ? 'toc.tocAndSuggestions' : 'toc.title')}
         >
           <List size={20} className="transition-transform group-hover:rotate-6" />
-          {totalCount > 0 && (
-            <span className="absolute -top-1 -right-1 px-1.5 py-0.5 text-[10px] font-bold bg-amber-500 text-white rounded-full border-2 border-white dark:border-gray-950">
-              {totalCount}
-            </span>
-          )}
         </button>
 
         {/* Popover / Sheet Drawer */}
@@ -261,6 +287,7 @@ export default function TableOfContents({
                 </h3>
               </div>
               <button
+                onPointerDown={e => e.preventDefault()}
                 onClick={() => setOpen(false)}
                 className="p-1 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors"
               >
@@ -275,6 +302,7 @@ export default function TableOfContents({
               )}
               {showSuggestions && <SuggestionsList />}
             </div>
+            {comments}
           </div>
         )}
       </div>

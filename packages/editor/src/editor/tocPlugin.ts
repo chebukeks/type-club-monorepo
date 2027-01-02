@@ -112,7 +112,9 @@ export function tocPlugin(onUpdate: (toc: TocItem[], suggestions: SuggestionItem
           !/(auto|scroll)/.test(getComputedStyle(parent).overflowY))) parent = parent.parentElement
         const scroller = parent ?? document.scrollingElement!
         const top = parent?.getBoundingClientRect().top ?? 0
-        const threshold = Math.max(0, top) + Math.min(140, scroller.clientHeight * 0.25)
+        // Match the web scroll padding, allowing for fractional pixel rounding.
+        const offset = parseFloat(getComputedStyle(editorView.dom).getPropertyValue('--article-anchor-offset'))
+        const threshold = Math.max(0, top) + (offset || Math.min(140, scroller.clientHeight * 0.25)) + 1
         const atEnd = scroller.scrollTop > 0 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2
         let index = 0
         for (let i = 0; i < headings.length; i++) {
