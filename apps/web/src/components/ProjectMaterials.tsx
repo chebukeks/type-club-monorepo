@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { ChevronRight, Files, Folder, FolderOpen, FolderPlus, FolderInput, Folders, Columns3, Settings2, Pencil, Lightbulb, Trash2, Plus, Search, GripVertical } from "lucide-react";
 import { folderTrail, projectFolders } from "./projectFolders";
 import { ProjectBoard, type ProjectMaterialsProps } from "@type-club/editor";
+import { useBoardTouch } from "./useBoardTouch";
 import ArticleCover from "./ArticleCover";
 import "./projectMaterials.css";
 
@@ -17,6 +18,7 @@ export default function ProjectMaterials(props: ProjectMaterialsProps) {
     try { return sessionStorage.getItem(viewKey) === "board"; } catch { return false; }
   });
   const board = props.board && kanban;
+  const startTouch = useBoardTouch();
   const { counts, children, folders } = useMemo(() => projectFolders(paths, articles), [paths, articles]);
   const [collapsed, setCollapsed] = useState(new Set<string>());
   const [treeOpen, setTreeOpen] = useState(false);
@@ -70,7 +72,10 @@ export default function ProjectMaterials(props: ProjectMaterialsProps) {
       [FolderInput, "project.move", props.move, "move"],
       [Trash2, "project.detach", props.remove, "remove"],
     ] as const;
-    return <article key={a.id} className="article-card pm-card">
+    return <article key={a.id} className="article-card pm-card"
+      onTouchStart={movable && props.moveCard ? e => startTouch(e, a.title || a.slug, stage => {
+        if (stage !== a.board_stage) props.moveCard?.(a, stage);
+      }) : undefined}>
       <ArticleCover src={a.cover_url}/>
       <div className="pm-meta">
         {movable && <GripVertical/>}
